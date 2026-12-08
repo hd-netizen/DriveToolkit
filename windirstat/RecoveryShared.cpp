@@ -9,6 +9,9 @@
 #include "RecoveryNtfs.h"
 #include "RecoveryExFat.h"
 #include "RecoveryFat.h"
+#include <objbase.h>
+
+#pragma comment(lib, "ole32.lib")
 
 // Recycle Bin $I layouts have no padding between their on-disk fields.
 #pragma pack(push, 1)

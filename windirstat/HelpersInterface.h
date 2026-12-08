@@ -93,6 +93,10 @@ class CItem;
 class CProgressDlg;
 PIDLIST_ABSOLUTE CreateShellPidl(const std::wstring& path);
 PIDLIST_ABSOLUTE CreateShellPidl(const CItem* item);
+// Menu IDs below the application's 0x8000 command range are reserved by Win32.
+constexpr auto CONTENT_MENU_MINCMD = 0x1ul;
+constexpr auto CONTENT_MENU_MAXCMD = 0x7FFFul;
+
 // Application info
 std::wstring GetAppTitle();
 std::wstring GetAppFileName(const std::wstring& ext = L"");

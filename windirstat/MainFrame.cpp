@@ -758,7 +758,8 @@ void CMainFrame::OnTimer(const UINT_PTR nIDEvent)
     if (m_fontChangePending && ::IsWindowEnabled(m_hWnd)) OnFontSizeChanged(0, 0);
 
     static unsigned int updateCounter = 0;
-    if (updateCounter++ % 15 == 0 && !IsIconic()) UpdatePaneText();
+    const bool doInfrequentUpdate = updateCounter++ % 15 == 0;
+    if (doInfrequentUpdate && !IsIconic()) UpdatePaneText();
 
     if (!CWinDirStatModel::Get()->IsRootDone() && !IsScanSuspended())
     {
