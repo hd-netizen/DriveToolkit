@@ -10,15 +10,18 @@ See [TESTING.md](TESTING.md) for validation coverage. Use an external destinatio
 
 ## Workspace
 
-Use the left sidebar to open Disk Analyzer, browse the Explorer tree, launch Photo Audit Sampling, inspect duplicates, search through Discovery, export Reports, load saved Snapshots, or open Settings. Disk Analyzer shows scanned and allocated bytes, file and folder counts, and a storage map grouped by file extension category. Select **File treemap** to switch to the interactive per-file view or **By category** to return to the summary.
+The sidebar opens **Disk Analyzer**, **Explorer**, **Transfer**, **Photo Audit**, and **Reports**. Each workspace shows its main actions. **Advanced** opens settings, scan filters, visualization choices, duplicate and activity views, and snapshot tools.
 
-The Transfer workspace links to copy-only raw recovery. Choose the source and a different local destination volume in the recovery dialog. The bulk transfer queue and live transfer metrics are planned for the verified transfer milestone.
+- **Disk Analyzer** scans drives and folders and shows size and counts alongside a storage map grouped by file category. Use **Advanced → Visualization** for the interactive file treemap and pane layout.
+- **Explorer** gives the file tree the full workspace. Use **Find files** to search the current scan.
+- **Transfer** opens copy-only raw recovery. Choose the source volume and a different local destination volume in the recovery dialog. Bulk copy and live transfer metrics are planned.
+- **Photo Audit** sets up the JPEG sampling workflow. **Reports** exports inventory or opens a saved snapshot.
 
 ## Inventory workflow
 
 1. Scan one or more drives or folders. Elevation is optional for protected locations.
-2. When the scan settles, choose **Export** in Disk Analyzer or **File → Export Inventory Package**. Choose the row limit and a destination parent folder. DriveToolkit creates a separate output directory.
-3. Start with `Summary.txt` and review `Scan_Errors.txt` and `Export_Manifest.json`. Use **File → Save Results** and **Load Results** for separately reopenable CSV/JSON scan snapshots.
+2. When the scan settles, choose **Export inventory** in Disk Analyzer or Reports. Choose the row limit and a destination parent folder. DriveToolkit creates a separate output directory.
+3. Start with `Summary.txt` and review `Scan_Errors.txt` and `Export_Manifest.json`. Use **Advanced → Scan and snapshots** for separately reopenable CSV/JSON scan snapshots.
 
 For script use, run `DriveToolkit-portable.exe /inventoryto "D:\NewInventory" "C:\Source"` with a destination folder that does not exist. Wait for the process to exit. Code 0 represents a successful export of the enumerated scope. Code 2 represents a completed export with limited scan scope. Code 1 indicates invalid input or failure. This command runs without requesting elevation.
 
@@ -44,7 +47,7 @@ Sizes are bytes. File allocation is the scanner’s raw value when present. Mult
 
 ## Photo audit
 
-Select a drive or folder or use the whole scan, then choose **Tools → Photo Audit Sampling**. Enter a percentage and optional 64-bit seed. Review the counts before choosing a destination. The app produces population and sample registers, folder statistics, and a methodology JSON.
+Select a drive or folder or use the whole scan, then open **Photo Audit** and select **Set up sampling**. Enter a percentage and optional 64-bit seed. Review the counts before choosing a destination. The app produces population and sample registers, folder statistics, and a methodology JSON.
 
 The module ports Photo Cleaner’s case-insensitive JPEG sampling and chooses independently from each folder. It rounds ties to even, skips singleton folders and samples at most N minus one files from every folder. At 1%, a folder of two can yield one photo. At 100%, every eligible folder still leaves one photo outside the sample. The same folder paths, eligible names, percentage and seed reproduce the selection. This workflow writes audit registers and preserves source photos. Copying selected photos is planned for the verified transfer milestone. See [ROADMAP.md](ROADMAP.md).
 

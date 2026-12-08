@@ -489,21 +489,10 @@ int CMainFrame::OnCreate(const LPCREATESTRUCT lpCreateStruct)
 
     UpdatePaneText();
 
-    m_wndToolBar.Create(this);
-    m_wndToolBar.ModifyStyle(0, WS_CLIPCHILDREN);
-    if (!m_watcherFilter.Create(WS_CHILD | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL,
-        CRect(), &m_wndToolBar, ID_WATCHER_FILTER)) return -1;
-    const auto filterHint = Localization::Lookup(IDS_WATCHER_FILTER);
-    m_watcherFilter.SendNativeMessage(EM_SETCUEBANNER, true, filterHint.c_str());
-
-    // Save the unscaled default button size before any SetMetrics call
-    m_defaultButtonSize = m_wndToolBar.GetButtonSize();
-    RebuildToolBar();
     if (!CreateWorkspace()) return -1;
 
     // Show or hide status bar if requested
     if (!COptions::ShowStatusBar) m_wndStatusBar.ShowWindow(SW_HIDE);
-    if (!COptions::ShowToolBar) m_wndToolBar.ShowWindow(SW_HIDE);
 
     // apply dark mode to main frame window
     DarkMode::AdjustControls(Handle());
@@ -571,7 +560,6 @@ void CMainFrame::SavePersistentAttributes() const
     GetWindowPlacement(&wp);
     COptions::MainWindowPlacement = wp;
 
-    COptions::ShowToolBar = (m_wndToolBar.GetStyle() & WS_VISIBLE) != 0;
     COptions::ShowStatusBar = (m_wndStatusBar.GetStyle() & WS_VISIBLE) != 0;
     COptions::ShowFileTypes = GetExtensionView()->IsShowTypes();
     COptions::ShowVisualization = IsVisualizationShown();
@@ -686,7 +674,7 @@ void CMainFrame::RestoreSplitterPositions()
 
 void CMainFrame::ApplyPaneVisibility(const bool restoreDuringScan)
 {
-    if (!restoreDuringScan && CWinDirStatModel::Get()->IsScanRunning())
+    if (ShowsExplorer() || (!restoreDuringScan && CWinDirStatModel::Get()->IsScanRunning()))
     {
         ExpandFileTabbedView();
         return;

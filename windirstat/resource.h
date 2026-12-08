@@ -18,6 +18,9 @@
 #define IDD_SELECTDRIVES                113
 #define IDR_LANGS                       114
 #define IDR_LICENSE                     115
+#define IDR_WORKSPACE_ADVANCED          128
+#define ID_WORKSPACE_ADVANCED           33014
+#define ID_WORKSPACE_TREEMAP            33013
 #define IDR_MAINFRAME                   116
 #define IDR_POPUP_MAP                   117
 #define IDR_POPUP_TREE                  118

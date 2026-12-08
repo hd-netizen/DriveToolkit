@@ -23,6 +23,9 @@ try {
 using System;
 using System.Runtime.InteropServices;
 public static class WorkspaceUi {
+    [DllImport("user32.dll")] public static extern IntPtr GetMenu(IntPtr window);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(
+        IntPtr parent, IntPtr after, string className, string title);
     [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr parent, int id);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr window);
@@ -96,19 +99,32 @@ public static class WorkspaceUi {
     $scan = [WorkspaceUi]::GetDlgItem($window, 33010)
     $export = [WorkspaceUi]::GetDlgItem($window, 33011)
     $recover = [WorkspaceUi]::GetDlgItem($window, 33012)
-    $graph = [WorkspaceUi]::GetDlgItem($window, 33013)
+    $advanced = [WorkspaceUi]::GetDlgItem($window, 33014)
+    $audit = [WorkspaceUi]::GetDlgItem($window, 33004)
+    $reports = [WorkspaceUi]::GetDlgItem($window, 33007)
+    if ([WorkspaceUi]::GetMenu($window) -ne [IntPtr]::Zero -or
+        [WorkspaceUi]::FindWindowEx($window, [IntPtr]::Zero, 'ToolbarWindow32', $null) -ne [IntPtr]::Zero) {
+        throw 'The legacy menu bar or toolbar is still attached to the main window.'
+    }
+    if (![WorkspaceUi]::IsWindowVisible($advanced)) { throw 'Advanced is missing.' }
     Wait-For { [WorkspaceUi]::IsWindowVisible($scan) -and [WorkspaceUi]::IsWindowEnabled($export) }
     if ([WorkspaceUi]::IsWindowVisible($recover)) { throw 'Recovery button is visible in the analyzer.' }
     # Dispatch the standard button-click notification through the native frame.
-    Wait-For { [WorkspaceUi]::IsWindowEnabled($graph) -and (Get-ControlText $graph) -eq 'File treemap' }
     Save-WorkspacePreview 'disk-analyzer.png'
-    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33013, $graph)
-    Wait-For { (Get-ControlText $graph) -eq 'By category' }
-    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33013, $graph)
-    Wait-For { (Get-ControlText $graph) -eq 'File treemap' }
+    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33014, $advanced)
+    Wait-For { [WorkspaceUi]::FindWindowEx([IntPtr]::Zero, [IntPtr]::Zero, '#32768', $null) -ne [IntPtr]::Zero }
+    [void][WorkspaceUi]::PostMessage($window, 0x001F, [IntPtr]::Zero, [IntPtr]::Zero)
+    Wait-For { [WorkspaceUi]::FindWindowEx([IntPtr]::Zero, [IntPtr]::Zero, '#32768', $null) -eq [IntPtr]::Zero }
+    # The advanced menu's treemap command can be routed without opening another dialog.
+    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33013, [IntPtr]::Zero)
+    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33013, [IntPtr]::Zero)
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33003, $transfer)
     Wait-For { [WorkspaceUi]::IsWindowVisible($recover) -and ![WorkspaceUi]::IsWindowVisible($scan) }
     Save-WorkspacePreview 'transfer.png'
+    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33004, $audit)
+    Wait-For { (Get-ControlText $scan) -eq 'Set up sampling' -and ![WorkspaceUi]::IsWindowVisible($export) }
+    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33007, $reports)
+    Wait-For { (Get-ControlText $scan) -eq 'Export inventory' -and (Get-ControlText $export) -eq 'Open snapshot' }
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33001, $analyzer)
     Wait-For { [WorkspaceUi]::IsWindowVisible($scan) -and ![WorkspaceUi]::IsWindowVisible($recover) }
     [void][WorkspaceUi]::PostMessage($window, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)

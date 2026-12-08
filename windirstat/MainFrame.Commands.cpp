@@ -20,14 +20,16 @@
 namespace
 {
 constexpr UINT NavFirst = 33000;
-constexpr std::array NavLabels{ L"Overview", L"Disk Analyzer", L"Explorer", L"Transfer", L"Audit Sampling",
-    L"Duplicates", L"Discovery", L"Reports", L"Snapshots", L"Settings" };
+enum Workspace : UINT { Analyzer = 1, Explorer, Transfer, Audit, Reports = 7 };
+struct WorkspaceLabel { UINT id; const wchar_t* title; };
+constexpr std::array Workspaces{
+    WorkspaceLabel{ Analyzer, L"Disk Analyzer" }, WorkspaceLabel{ Explorer, L"Explorer" },
+    WorkspaceLabel{ Transfer, L"Transfer" }, WorkspaceLabel{ Audit, L"Photo Audit" },
+    WorkspaceLabel{ Reports, L"Reports" }
+};
 constexpr UINT ScanButton = NavFirst + 10;
 constexpr UINT ExportButton = ScanButton + 1;
 constexpr UINT RecoverButton = ExportButton + 1;
-constexpr UINT GraphButton = RecoverButton + 1;
-
-enum Workspace { Overview, Analyzer, Explorer, Transfer, Audit, Duplicates, Discovery, Reports, Snapshots, Settings };
 
 COLORREF Surface(bool sidebar)
 {
@@ -89,65 +91,118 @@ void CWorkspaceButton::DrawItem(LPDRAWITEMSTRUCT item)
 bool CMainFrame::CreateWorkspace()
 {
     constexpr DWORD style = WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW;
-    for (UINT i = 0; i < NavLabels.size(); ++i)
+    for (size_t i = 0; i < Workspaces.size(); ++i)
     {
         auto& button = m_navigation[i];
         button.nav = true;
-        button.active = i == Analyzer;
-        if (!button.Create(NavLabels[i], style, CRect(), this, NavFirst + i)) return false;
+        button.active = Workspaces[i].id == m_workspacePage;
+        if (!button.Create(Workspaces[i].title, style, CRect(), this, NavFirst + Workspaces[i].id))
+            return false;
     }
     m_scanButton.active = true;
-    return m_scanButton.Create(L"Scan drive", style, CRect(), this, ScanButton) &&
+    m_recoverButton.active = true;
+    if (!m_watcherFilter.Create(WS_CHILD | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL, CRect(), this, ID_WATCHER_FILTER))
+        return false;
+    m_watcherFilter.SendNativeMessage(EM_SETCUEBANNER, true, Localization::Lookup(IDS_WATCHER_FILTER).c_str());
+    return m_scanButton.Create(L"Scan", style, CRect(), this, ScanButton) &&
         m_exportButton.Create(L"Export", style | WS_DISABLED, CRect(), this, ExportButton) &&
-        m_recoverButton.Create(IsElevationActive() ? L"Recover files" : L"Run elevated", style & ~WS_VISIBLE, CRect(), this, RecoverButton) &&
-        m_graphButton.Create(L"File treemap", style | WS_DISABLED, CRect(), this, GraphButton);
+        m_recoverButton.Create(IsElevationActive() ? L"Recover files" : L"Run elevated",
+            style & ~WS_VISIBLE, CRect(), this, RecoverButton) &&
+        m_advancedButton.Create(L"Advanced  ▾", style, CRect(), this, ID_WORKSPACE_ADVANCED);
+}
+
+bool CMainFrame::ShowsExplorer() const
+{
+    return m_workspacePage == Explorer;
 }
 
 void CMainFrame::LayoutClient(const CRect& client)
 {
-    if (!m_scanButton.Handle()) return CFrameWnd::LayoutClient(client);
+    if (!m_advancedButton.Handle()) return CFrameWnd::LayoutClient(client);
     m_workspace = client;
-    const int gutter = ScaleForDpi(12);
-    const int rail = std::min(ScaleForDpi(138), client.Width() / 3);
-    const int x = rail + gutter;
-    const int top = client.top;
-    const int height = std::max(0, client.Height());
-    const int buttonHeight = std::clamp((height - gutter * 2) / static_cast<int>(NavLabels.size()),
-        ScaleForDpi(18), ScaleForDpi(34));
+    const int gutter = ScaleForDpi(18), rail = std::min(ScaleForDpi(168), client.Width() / 3);
+    const int x = rail + gutter, top = client.top;
+    const int height = client.Height();
+    const int buttonHeight = std::clamp((height - ScaleForDpi(56)) / static_cast<int>(Workspaces.size()),
+        ScaleForDpi(26), ScaleForDpi(40));
     constexpr UINT position = SWP_NOZORDER | SWP_NOACTIVATE;
+
     for (size_t i = 0; i < m_navigation.size(); ++i)
-        m_navigation[i].SetWindowPos(nullptr, gutter / 2, top + gutter + static_cast<int>(i) * buttonHeight,
+        m_navigation[i].SetWindowPos(nullptr, gutter / 2, top + ScaleForDpi(38) + static_cast<int>(i) * buttonHeight,
             std::max(0, rail - gutter), buttonHeight, position);
-    const int toolbarY = top + ScaleForDpi(42);
-    m_scanButton.SetWindowPos(nullptr, x, toolbarY, ScaleForDpi(100), ScaleForDpi(28), position);
-    m_exportButton.SetWindowPos(nullptr, x + ScaleForDpi(108), toolbarY, ScaleForDpi(75), ScaleForDpi(28), position);
-    m_recoverButton.SetWindowPos(nullptr, x, top + ScaleForDpi(166), ScaleForDpi(132), ScaleForDpi(30), position);
-    m_graphButton.SetWindowPos(nullptr, std::max(x, client.Width() - gutter - ScaleForDpi(112)),
-        top + ScaleForDpi(8), ScaleForDpi(112), ScaleForDpi(28), position);
+
+    const int actionsY = top + ScaleForDpi(56);
+    const int primaryWidth = ScaleForDpi(130), actionHeight = ScaleForDpi(32);
+    m_scanButton.SetWindowPos(nullptr, x, actionsY, primaryWidth, actionHeight, position);
+    m_exportButton.SetWindowPos(nullptr, x + primaryWidth + ScaleForDpi(8), actionsY,
+        ScaleForDpi(130), actionHeight, position);
+    m_recoverButton.SetWindowPos(nullptr, x, actionsY, primaryWidth, actionHeight, position);
+    m_advancedButton.SetWindowPos(nullptr, std::max(x, client.Width() - gutter - ScaleForDpi(106)),
+        top + ScaleForDpi(16), ScaleForDpi(106), actionHeight, position);
+
     const bool transfer = m_workspacePage == Transfer;
-    m_graphButton.ShowWindow(transfer ? SW_HIDE : SW_SHOW);
-    m_scanButton.ShowWindow(transfer ? SW_HIDE : SW_SHOW);
-    m_exportButton.ShowWindow(transfer ? SW_HIDE : SW_SHOW);
-    m_recoverButton.ShowWindow(transfer ? SW_SHOW : SW_HIDE);
-    const int headerHeight = ScaleForDpi(height >= ScaleForDpi(350) ? 212 : 80);
+    const bool watcher = ShowsExplorer() && m_fileTabbedView->IsActive(FileTab::Watcher);
+    const bool secondary = m_workspacePage == Analyzer || m_workspacePage == Reports;
+    m_scanButton.ShowWindow(transfer || watcher ? SW_HIDE : SW_SHOWNA);
+    m_exportButton.ShowWindow(secondary ? SW_SHOWNA : SW_HIDE);
+    m_recoverButton.ShowWindow(transfer ? SW_SHOWNA : SW_HIDE);
+    m_watcherFilter.ShowWindow(watcher ? SW_SHOWNA : SW_HIDE);
+    if (watcher)
+        m_watcherFilter.SetWindowPos(nullptr, x, actionsY, std::max(0, client.Width() - x - gutter),
+            actionHeight, position);
+
+    const int headerHeight = ScaleForDpi(m_workspacePage == Analyzer && height >= ScaleForDpi(380) ? 228 : 118);
     m_splitter.SetWindowPos(nullptr, x, top + headerHeight, std::max(0, client.Width() - x - gutter),
         std::max(0, height - headerHeight - gutter), position);
-    m_splitter.ShowWindow(transfer ? SW_HIDE : SW_SHOW);
-    Invalidate(FALSE);
+    m_splitter.ShowWindow(m_workspacePage == Analyzer || ShowsExplorer() ? SW_SHOWNA : SW_HIDE);
+    Invalidate(false);
+}
+
+void CMainFrame::SelectWorkspace(UINT page)
+{
+    m_workspacePage = page;
+    for (size_t i = 0; i < Workspaces.size(); ++i)
+    {
+        m_navigation[i].active = Workspaces[i].id == page;
+        m_navigation[i].Invalidate(false);
+    }
+    if (ShowsExplorer()) m_fileTabbedView->SetActiveTab(FileTab::Tree);
+    ApplyPaneVisibility();
+    RefreshWorkspace();
+    UpdateLayout();
+}
+
+void CMainFrame::ShowAdvancedMenu()
+{
+    auto resource = CMenu::LoadResource(IDR_WORKSPACE_ADVANCED);
+    const auto menu = resource.GetSubMenu(0);
+    if (menu == nullptr) return;
+    Localization::UpdateMenu(menu);
+    const auto update = [this](this const auto& walk, MenuRef node) -> void
+    {
+        UpdateMenuCommands(node);
+        for (int i = 0; i < node.GetItemCount(); ++i)
+            if (const auto submenu = node.GetSubMenu(i); submenu != nullptr) walk(submenu);
+    };
+    update(menu);
+    const auto anchor = m_advancedButton.GetWindowRect();
+    const auto command = menu.ShowPopup(TPM_RETURNCMD | TPM_RIGHTALIGN | TPM_TOPALIGN | TPM_LEFTBUTTON,
+        POINT{ anchor.right, anchor.bottom }, this);
+    if (command != 0) SendMessage(WM_COMMAND, command, 0);
 }
 
 void CMainFrame::OnWorkspaceCommand(UINT id)
 {
-    if (id == ScanButton || id == ExportButton || id == RecoverButton)
+    const auto* model = CWinDirStatModel::Get();
+    if (id == ID_WORKSPACE_ADVANCED)
     {
-        const UINT command = id == ScanButton ? ID_FILE_SELECT : id == ExportButton ? ID_TOOLKIT_INVENTORY :
-            IsElevationActive() ? ID_TOOLS_RECOVERY : ID_RUN_ELEVATED;
-        RouteCommand(command, CommandCode, nullptr);
+        ShowAdvancedMenu();
         return;
     }
-    if (id == GraphButton)
+    if (id == ID_WORKSPACE_TREEMAP)
     {
-        if (!CWinDirStatModel::Get()->IsScanSettled()) return;
+        if (!model->IsScanSettled()) return;
+        SelectWorkspace(Analyzer);
         if (m_visualizationPane->ShowsStorageCategories()) SelectGraphPane(GraphPane::TreeMap);
         else
         {
@@ -158,43 +213,57 @@ void CMainFrame::OnWorkspaceCommand(UINT id)
         RefreshWorkspace();
         return;
     }
-    const auto page = id - NavFirst;
-    if (page == Audit || page == Reports || page == Snapshots || page == Settings || page == Discovery)
+
+    UINT command = 0;
+    if (id == ScanButton)
     {
-        const UINT command = page == Audit ? ID_TOOLKIT_PHOTO_AUDIT : page == Reports ? ID_TOOLKIT_INVENTORY :
-            page == Snapshots ? ID_LOAD_RESULTS : page == Settings ? ID_CONFIGURE : ID_SEARCH;
-        if ((page == Audit || page == Reports || page == Discovery) && !CWinDirStatModel::Get()->IsScanSettled())
+        switch (m_workspacePage)
         {
-            ShowMessageBox(Handle(), L"Finish a drive or folder scan first.", L"DriveToolkit", MB_OK | MB_ICONINFORMATION);
-            return;
+            case Analyzer: command = model->IsScanRunning() ? ID_SCAN_STOP : ID_FILE_SELECT; break;
+            case Explorer: command = ID_SEARCH; break;
+            case Audit: command = ID_TOOLKIT_PHOTO_AUDIT; break;
+            case Reports: command = ID_TOOLKIT_INVENTORY; break;
         }
-        RouteCommand(command, CommandCode, nullptr);
+    }
+    else if (id == ExportButton) command = m_workspacePage == Reports ? ID_LOAD_RESULTS : ID_TOOLKIT_INVENTORY;
+    else if (id == RecoverButton) command = IsElevationActive() ? ID_TOOLS_RECOVERY : ID_RUN_ELEVATED;
+    else
+    {
+        const auto page = id - NavFirst;
+        if (std::ranges::contains(Workspaces, page, &WorkspaceLabel::id)) SelectWorkspace(page);
         return;
     }
-    m_navigation[m_workspacePage].active = false;
-    m_navigation[m_workspacePage].Invalidate(FALSE);
-    m_workspacePage = page;
-    m_navigation[page].active = true;
-    m_navigation[page].Invalidate(FALSE);
-    UpdateLayout();
-    if (page == Explorer) GetFileTabbedView()->SetActiveTab(FileTab::Tree);
-    if (page == Duplicates)
-    {
-        if (GetFileTabbedView()->IsTabVisible(FileTab::Duplicates)) GetFileTabbedView()->SetActiveTab(FileTab::Duplicates);
-        else ShowMessageBox(Handle(), L"Enable duplicate scanning in Settings and scan a drive or folder.",
-            L"DriveToolkit", MB_OK | MB_ICONINFORMATION);
-    }
+    if (command != 0) SendMessage(WM_COMMAND, command, 0);
+}
+
+void CMainFrame::OnUpdateWorkspaceTreemap(CCmdUI* action) const
+{
+    action->Enable(CWinDirStatModel::Get()->IsScanSettled());
 }
 
 void CMainFrame::RefreshWorkspace()
 {
-    if (!m_exportButton.Handle()) return;
+    if (!m_advancedButton.Handle()) return;
     const auto* model = CWinDirStatModel::Get();
     const bool settled = model && model->IsScanSettled();
-    m_exportButton.EnableWindow(settled);
-    m_graphButton.EnableWindow(settled);
-    const wchar_t* graphAction = m_visualizationPane->ShowsStorageCategories() ? L"File treemap" : L"By category";
-    if (m_graphButton.GetText() != graphAction) m_graphButton.SetText(graphAction);
+    const bool running = model && model->IsScanRunning();
+    const auto label = [](CWorkspaceButton& button, const wchar_t* text)
+    {
+        if (button.GetText() != text) button.SetText(text);
+    };
+    const wchar_t* primary = L"Analyze storage";
+    switch (m_workspacePage)
+    {
+        case Analyzer: primary = running ? L"Stop scan" : L"Scan drive or folder"; break;
+        case Explorer: primary = L"Find files"; break;
+        case Audit: primary = L"Set up sampling"; break;
+        case Reports: primary = L"Export inventory"; break;
+    }
+    label(m_scanButton, primary);
+    label(m_exportButton, m_workspacePage == Reports ? L"Open snapshot" : L"Export inventory");
+    m_scanButton.EnableWindow(m_workspacePage == Analyzer || settled);
+    m_exportButton.EnableWindow(m_workspacePage == Reports || settled);
+    m_recoverButton.EnableWindow(IsElevationActive() || IsElevationAvailable());
     if (settled != std::exchange(m_workspaceScanSettled, settled))
         m_visualizationPane->Invalidate(false);
     ::InvalidateRect(Handle(), &m_workspace, FALSE);
@@ -205,14 +274,17 @@ void CMainFrame::OnWorkspacePaint()
     CPaintDC dc(this);
     if (!m_scanButton.Handle()) return;
     const auto bounds = m_workspace;
-    const int rail = std::min(ScaleForDpi(138), bounds.Width() / 3);
-    const int gap = ScaleForDpi(8), top = bounds.top, x = rail + ScaleForDpi(12);
-    const int right = bounds.right - ScaleForDpi(12);
+    const int rail = std::min(ScaleForDpi(168), bounds.Width() / 3);
+    const int gap = ScaleForDpi(8), top = bounds.top, x = rail + ScaleForDpi(18);
+    const int right = bounds.right - ScaleForDpi(18);
     dc.FillSolidRect(bounds, Surface(false));
     dc.FillSolidRect(CRect(bounds.left, top, rail, bounds.bottom), Surface(true));
     if (right - x < gap * 6) return;
 
     const HDC hdc = dc;
+    const GdiObjectSelection navigationFont(hdc, GetAppFont(Handle()));
+    DrawWorkspaceText(hdc, CRect(ScaleForDpi(16), top + gap, rail - gap, top + ScaleForDpi(34)), L"Workspace",
+        DarkMode::Color(DarkMode::ColorRole::WindowText));
     const GdiObjectSelection font(hdc, GetAppFont(Handle()));
     const auto text = DarkMode::Color(DarkMode::ColorRole::WindowText);
     LOGFONTW heading{};
@@ -222,8 +294,9 @@ void CMainFrame::OnWorkspacePaint()
     const auto headingFont = CreateFontIndirectW(&heading);
     {
         const GdiObjectSelection titleFont(hdc, headingFont);
-        DrawWorkspaceText(hdc, CRect(x, top + gap, right, top + ScaleForDpi(38)),
-            m_workspacePage == Transfer ? L"Transfer Manager" : NavLabels[m_workspacePage], text);
+        const auto page = std::ranges::find(Workspaces, m_workspacePage, &WorkspaceLabel::id);
+        DrawWorkspaceText(hdc, CRect(x, top + gap, right - ScaleForDpi(118), top + ScaleForDpi(48)),
+            m_workspacePage == Transfer ? L"Transfer Manager" : page->title, text);
     }
     DeleteObject(headingFont);
 
@@ -241,31 +314,40 @@ void CMainFrame::OnWorkspacePaint()
 
     if (m_workspacePage == Transfer)
     {
-        row(46, L"Source", L"Choose a volume in Recovery", L"Destination", L"Choose a different local volume");
-        DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(102), right, top + ScaleForDpi(130)),
-            L"Recover deleted files · Copy only", text);
-        DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(128), right, top + ScaleForDpi(154)),
-            L"Original files stay intact. Existing destination files are preserved.", text);
+        row(114, L"Source", L"Choose the original volume", L"Destination", L"Choose a different local volume");
+        DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(174), right, top + ScaleForDpi(200)),
+            L"Recover deleted files to another drive. Existing destination files stay intact.", text);
+        return;
+    }
+    if (m_workspacePage == Audit || m_workspacePage == Reports)
+    {
+        const bool audit = m_workspacePage == Audit;
+        DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(106), right, top + ScaleForDpi(132)),
+            audit ? L"Select a reproducible sample of JPEGs from each folder." :
+                L"Export the current inventory or open a previously saved scan.", text);
+        DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(140), right, top + ScaleForDpi(168)),
+            model && model->IsScanSettled() ? source : L"Scan a drive or folder first to generate reports.", text);
         return;
     }
 
-    DrawWorkspaceText(hdc, CRect(x + ScaleForDpi(195), top + ScaleForDpi(42), right, top + ScaleForDpi(70)),
-        source, text);
-    if (bounds.Height() < ScaleForDpi(350)) return;
+    if (!ShowsExplorer() || !m_fileTabbedView->IsActive(FileTab::Watcher))
+        DrawWorkspaceText(hdc, CRect(x + ScaleForDpi(276), top + ScaleForDpi(56), right, top + ScaleForDpi(88)),
+            source, text);
+    if (m_workspacePage != Analyzer || bounds.Height() < ScaleForDpi(380)) return;
     const bool settled = root && model->IsScanSettled();
     const auto unavailable = root ? L"Scanning…" : L"—";
-    row(80, L"Scanned size", settled ? FormatBytes(root->GetSizeLogical()) : unavailable,
+    row(96, L"Scanned size", settled ? FormatBytes(root->GetSizeLogical()) : unavailable,
         L"Allocated size", settled && root->HasSizePhysical() ? FormatBytes(root->GetSizePhysical()) :
             settled ? L"—" : unavailable);
-    row(132, L"Total files", settled ? FormatCount(root->GetFilesCount()) : unavailable,
+    row(148, L"Total files", settled ? FormatCount(root->GetFilesCount()) : unavailable,
         L"Folders", settled ? FormatCount(root->GetFoldersCount()) : unavailable);
-    const int track = top + ScaleForDpi(186);
+    const int track = top + ScaleForDpi(202);
     const int height = ScaleForDpi(4);
     dc.FillSolidRect(x, track, right - x, height, DarkMode::Color(DarkMode::ColorRole::Shadow));
     const double progress = settled ? 1.0 : m_progressVisible && m_progressRange > 0 ?
         std::clamp(static_cast<double>(m_progressPos) / m_progressRange, 0.0, 1.0) : 0.0;
     if (progress > 0) dc.FillSolidRect(x, track, static_cast<int>((right - x) * progress), height, Accent());
-    DrawWorkspaceText(hdc, CRect(x, track + height, right, top + ScaleForDpi(212)),
+    DrawWorkspaceText(hdc, CRect(x, track + height, right, top + ScaleForDpi(228)),
         m_visualizationPane->ShowsStorageCategories() ? L"Storage distribution · By category" : L"Storage distribution · By file", text);
 }
 
@@ -392,7 +474,6 @@ void CMainFrame::OnSize(const UINT nType, const int cx, const int cy)
 {
     CFrameWnd::OnSize(nType, cx, cy);
     LayoutProgress();
-    LayoutWatcherFilter();
 }
 
 void CMainFrame::LayoutProgress()
@@ -550,6 +631,7 @@ static GraphPane GraphPaneForCommand(const UINT commandId)
 
 void CMainFrame::OnViewGraphPane(const UINT commandId)
 {
+    SelectWorkspace(Analyzer);
     SelectGraphPane(GraphPaneForCommand(commandId));
 }
 
@@ -637,152 +719,6 @@ static void PaintWatcherAutoScroll(Gdiplus::Graphics& g, const bool enabled)
     }
 }
 
-void CMainFrame::RebuildToolBar(const bool rebuildButtons)
-{
-    constexpr int baseImageSize = 20;
-    const int imageSize = ScaleForToolBarDpi(baseImageSize, m_wndToolBar);
-    const SIZE buttonSize
-    {
-        ScaleForToolBarDpi(m_defaultButtonSize.cx, m_wndToolBar),
-        ScaleForToolBarDpi(m_defaultButtonSize.cy, m_wndToolBar)
-    };
-
-    if (CDirStatApp::Get()->m_pMainWnd == nullptr) return;
-    m_wndToolBar.SetFont(GetAppFont(m_wndToolBar));
-    m_watcherFilter.SetFont(GetAppFont(m_wndToolBar));
-    const auto toolTip = reinterpret_cast<HWND>(m_wndToolBar.SendNativeMessage(TB_GETTOOLTIPS));
-    ::SendMessageW(toolTip, WM_SETFONT, reinterpret_cast<WPARAM>(GetAppFont(toolTip)), true);
-    if (!rebuildButtons)
-    {
-        m_wndToolBar.SetButtonSize(buttonSize);
-        m_wndToolBar.UpdateLayout();
-        LayoutWatcherFilter();
-        return;
-    }
-
-    // Remove all existing buttons
-    m_wndToolBar.ClearButtons();
-
-    // Resize buttons and images to match the selected toolbar size
-    m_wndToolBar.SetMetrics(buttonSize, imageSize);
-
-    using Painter = std::function<void(Gdiplus::Graphics&)>;
-    static const auto toolbarButtons = std::to_array<std::tuple<UINT, std::wstring_view, Painter>>({
-        { ID_FILE_SELECT,             IDS_FILE_SELECT,             Icons::PaintFileSelect},
-        { ID_SEPARATOR,               {},{}},
-        { ID_SCAN_RESUME,             IDS_RESUME,                  Icons::Char(L'▶', RGB( 50, 205,  50))},
-        { ID_SCAN_SUSPEND,            IDS_SUSPEND,                 Icons::PaintPause},
-        { ID_SCAN_STOP,               IDS_STOP,                    Icons::Char(L'■', RGB(220,  20,  60))},
-        { ID_SEPARATOR,               {},{}},
-        { ID_REFRESH_ALL,             IDS_REFRESH_ALL,             Icons::Char(L'↻', RGB(  0, 156, 221))},
-        { ID_REFRESH_SELECTED,        IDS_REFRESH_SELECTED,        Icons::PaintRefreshSelected},
-        { ID_SEPARATOR,               {},{}},
-        { ID_SEARCH,                  IDS_SEARCH_TITLE,            [](auto& g) { Icons::PaintCharacter(g, L'⌕', Icons::NeutralRef()); }},
-        { ID_FILTER,                  IDS_PAGE_FILTERING_TITLE,    [](auto& g){ Icons::PaintFilter(g, CFiltering::IsFilterActive()); } },
-        { ID_SEPARATOR,               {},{}},
-        { ID_EDIT_COPY_CLIPBOARD,     IDS_EDIT_COPY_CLIPBOARD,     Icons::PaintEditCopyClipboard},
-        { ID_SEPARATOR,               {},{}},
-        { ID_TREEMAP_ZOOMIN,          IDS_TREEMAP_ZOOMIN,          [](auto& g) { Icons::PaintMagnifier(g, true);}},
-        { ID_TREEMAP_ZOOMOUT,         IDS_TREEMAP_ZOOMOUT,         [](auto& g){ Icons::PaintMagnifier(g, false);}},
-        { ID_SEPARATOR,               {},{}},
-        { ID_VIEW_WINDOW_LAYOUT,      IDS_WINDOW_LAYOUT,           Icons::PaintWindowLayout},
-        { ID_SEPARATOR,               {},{}},
-        { ID_CONFIGURE,               IDS_MENU_SETTINGS,           Icons::PaintGear},
-        { ID_HELP_MANUAL,             IDS_HELP_MANUAL,             Icons::PaintHelp},
-        { ID_SEPARATOR,               {},{}},
-        { ID_WATCHER_LABEL,           IDS_WATCHER,                 {}},
-        { ID_WATCHER_START,           {},                          Icons::Char(L'▶', RGB( 50, 205,  50))},
-        { ID_WATCHER_PAUSE,           {},                          Icons::PaintPause},
-        { ID_WATCHER_AUTOSCROLL,      {},                          {}},
-        { ID_WATCHER_CLEAR,           {},                          Icons::PaintDelete},
-    });
-
-    for (const auto& [id, text, painter] : toolbarButtons)
-    {
-        if (id == ID_SEPARATOR)
-        {
-            m_wndToolBar.AddSeparator();
-            continue;
-        }
-
-        if (id == ID_WATCHER_LABEL)
-        {
-            m_wndToolBar.AddButton(CToolBarButton(id, Localization::Lookup(text) + L":"));
-            continue;
-        }
-
-        int index = 0;
-        if (id == ID_WATCHER_AUTOSCROLL)
-        {
-            CBitmap onBitmap(Icons::MakeBitmap(imageSize,
-                [](auto& g) { PaintWatcherAutoScroll(g, true); }));
-            CBitmap offBitmap(Icons::MakeBitmap(imageSize,
-                [](auto& g) { PaintWatcherAutoScroll(g, false); }));
-            m_watcherAutoScrollOnImage = m_wndToolBar.AddImage(onBitmap);
-            m_watcherAutoScrollOffImage = m_wndToolBar.AddImage(offBitmap);
-            index = COptions::WatcherAutoScroll ? m_watcherAutoScrollOnImage : m_watcherAutoScrollOffImage;
-        }
-        else if (painter)
-        {
-            CBitmap bitmap(Icons::MakeBitmap(imageSize, painter));
-            index = m_wndToolBar.AddImage(bitmap);
-        }
-
-        m_wndToolBar.AddButton(CToolBarButton(id, index,
-            text.empty() ? std::wstring{} : Localization::Lookup(text)));
-    }
-
-    // The watcher buttons are contextual and only shown while its tab is active
-    SetWatcherToolBarButtons(m_fileTabbedView != nullptr &&
-        m_fileTabbedView->IsActive(FileTab::Watcher), false);
-
-    m_wndToolBar.UpdateLayout();
-    LayoutWatcherFilter();
-}
-
-void CMainFrame::SetWatcherToolBarButtons(const bool visible, const bool updateLayout)
-{
-    if (m_wndToolBar.Handle() == nullptr) return;
-
-    // The group spans the separator before the caption label through the last button
-    const int labelIndex = m_wndToolBar.GetButtonIndex(ID_WATCHER_LABEL);
-    if (labelIndex < 1) return;
-
-    bool changed = false;
-    for (const int index : std::views::iota(labelIndex - 1, labelIndex + 5))
-        changed |= m_wndToolBar.SetButtonVisible(index, visible);
-
-    // Recompute button locations and repaint; a size-only adjustment does
-    // not refresh the layout when the docked toolbar extents are unchanged
-    if (changed && updateLayout) m_wndToolBar.UpdateLayout();
-    LayoutWatcherFilter();
-}
-
-void CMainFrame::LayoutWatcherFilter()
-{
-    if (m_watcherFilter.Handle() == nullptr) return;
-
-    CRect button;
-    const bool active = m_wndToolBar.SendNativeMessage(TB_ISBUTTONHIDDEN, ID_WATCHER_CLEAR) == 0;
-    const bool hasButton = m_wndToolBar.GetButtonRect(m_wndToolBar.GetButtonIndex(ID_WATCHER_CLEAR), button);
-    CRect rect = m_wndToolBar.GetClientRect();
-    rect.Deflate(ScaleForToolBarDpi(4, m_wndToolBar), ScaleForToolBarDpi(2, m_wndToolBar));
-    rect.left = button.right + ScaleForToolBarDpi(6, m_wndToolBar);
-    rect.right = std::min<LONG>(rect.right, rect.left + ScaleForToolBarDpi(220, m_wndToolBar));
-    const bool visible = active && hasButton && rect.Height() > 0 &&
-        rect.Width() >= ScaleForToolBarDpi(80, m_wndToolBar);
-    if (!visible && m_watcherFilter.HasFocus()) m_fileTabbedView->FocusActiveTabContent();
-    m_watcherFilter.ShowWindow(visible ? SW_SHOWNA : SW_HIDE);
-    if (!visible) return;
-
-    CClientDC dc(&m_watcherFilter);
-    const GdiObjectSelection font(&dc, GetAppFont(m_wndToolBar));
-    const int height = std::min<int>(rect.Height(), dc.GetTextExtent(L"Ag").cy + ScaleForToolBarDpi(6, m_wndToolBar));
-    rect.top += (rect.Height() - height) / 2;
-    rect.bottom = rect.top + height;
-    m_watcherFilter.MoveWindow(rect);
-}
-
 void CWatcherFilterEdit::OnChange()
 {
     auto* watcher = CFileWatcherControl::Get();
@@ -848,19 +784,10 @@ void CMainFrame::OnUpdateWatcherPause(CCmdUI* pCmdUI)
 void CMainFrame::OnWatcherAutoScroll()
 {
     COptions::WatcherAutoScroll = !COptions::WatcherAutoScroll;
-    const int image = COptions::WatcherAutoScroll ? m_watcherAutoScrollOnImage : m_watcherAutoScrollOffImage;
-    if (image < 0 || !m_wndToolBar.SendNativeMessage(TB_CHANGEBITMAP, ID_WATCHER_AUTOSCROLL, image))
-    {
-        RebuildToolBar();
-        return;
-    }
-    m_wndToolBar.Invalidate(false);
-}
-
 void CMainFrame::OnUpdateWatcherAutoScroll(CCmdUI* pCmdUI)
 {
     pCmdUI->Enable(true);
-    pCmdUI->SetCheck(false);
+    pCmdUI->SetCheck(COptions::WatcherAutoScroll);
 }
 
 void CMainFrame::OnWatcherClear()
@@ -876,32 +803,13 @@ void CMainFrame::OnUpdateWatcherClear(CCmdUI* pCmdUI)
 
 static constexpr auto sizePercents = std::to_array<int>({ 100, 125, 150, 175, 200, 0 });
 static_assert(ID_VIEW_FONT_SIZE_200 - ID_VIEW_FONT_SIZE_100 == 4 &&
-    ID_VIEW_FONT_SIZE_USE_WINDOWS - ID_VIEW_FONT_SIZE_100 == 5 &&
-    ID_VIEW_TOOLBAR_SIZE_200 - ID_VIEW_TOOLBAR_SIZE_100 == 4 &&
-    ID_VIEW_TOOLBAR_SIZE_USE_WINDOWS - ID_VIEW_TOOLBAR_SIZE_100 == 5);
+    ID_VIEW_FONT_SIZE_USE_WINDOWS - ID_VIEW_FONT_SIZE_100 == 5);
 
 static constexpr int SizePercentFromCommand(const UINT commandId, const UINT firstCommand) noexcept
 {
     const UINT index = commandId - firstCommand;
     assert(commandId >= firstCommand && std::cmp_less(index, sizePercents.size()));
     return sizePercents[index];
-}
-
-void CMainFrame::OnViewToolBarSize(const UINT commandId)
-{
-    const int percent = SizePercentFromCommand(commandId, ID_VIEW_TOOLBAR_SIZE_100);
-    if (COptions::ToolBarSizePercent == percent) return;
-
-    COptions::ToolBarSizePercent = percent;
-    SetToolBarSizePercent(ResolveTextScalePercent(percent));
-    RebuildToolBar();
-}
-
-void CMainFrame::OnUpdateViewToolBarSize(CCmdUI* pCmdUI) const
-{
-    const int percent = SizePercentFromCommand(pCmdUI->m_nID, ID_VIEW_TOOLBAR_SIZE_100);
-    pCmdUI->SetRadio(COptions::ToolBarSizePercent == percent);
-    pCmdUI->Enable((m_wndToolBar.GetStyle() & WS_VISIBLE) != 0);
 }
 
 void CMainFrame::OnViewFontSize(const UINT commandId)
@@ -923,8 +831,6 @@ void CMainFrame::OnConfigure()
 {
     const bool restart = CSettingsSheet::ShowSettings();
 
-    // Rebuild the toolbar so icons (e.g. the filter indicator) reflect the new settings
-    RebuildToolBar();
 
     // Save settings in case the application exits abnormally
     PersistedSetting::WritePersistedProperties();
@@ -945,16 +851,12 @@ void CMainFrame::OnFontSizeChanged(const int oldPercent, const int newPercent)
 
     const int previousPercent = GetFontSizePercent();
     const int fontPercent = ResolveTextScalePercent(COptions::FontSizePercent);
-    const int toolBarPercent = ResolveTextScalePercent(COptions::ToolBarSizePercent);
-    const bool toolBarChanged = toolBarPercent != GetToolBarSizePercent();
     // Menu item measurements remain cached until the menu closes.
     if (fontPercent != previousPercent) EndMenu();
     COptions::RescaleFontDependentState(previousPercent, fontPercent);
     SetFontSizePercent(fontPercent);
-    SetToolBarSizePercent(toolBarPercent);
     DrawTextCache::Get().ClearCache();
     ApplyAppFont(m_hWnd, previousPercent);
-    RebuildToolBar(toolBarChanged);
     UpdatePaneText();
     RedrawWindow(RDW_INVALIDATE | RDW_UPDATENOW | RDW_ERASE | RDW_ALLCHILDREN);
 }
@@ -964,7 +866,6 @@ void CMainFrame::OnSysColorChange()
     // Redraw menus for dark mode
     if (DarkMode::SetAppDarkMode()) EndMenu();
     DrawTextCache::Get().ClearCache();
-    RebuildToolBar();
     EnumThreadWindows(GetCurrentThreadId(), [](const HWND window, LPARAM) -> BOOL
     {
         if (CWnd::FindAttached(window) == nullptr && !IsWindowClass(window, TOOLTIPS_CLASSW)) return TRUE;
@@ -1017,20 +918,19 @@ bool CMainFrame::CreateFromResource(const UINT nIDResource)
         return false;
     }
 
-    Localization::UpdateMenu(GetMenu());
-    ApplyMenuFont(m_hWnd);
     Localization::UpdateDialogs(*this);
     UpdateFrameTitleForScan();
 
     return true;
 }
 
-void CMainFrame::OnToolsWatcher() const
+void CMainFrame::OnToolsWatcher()
 {
     const bool visible = !GetFileTabbedView()->IsTabVisible(FileTab::Watcher);
     GetFileTabbedView()->SetTabVisible(FileTab::Watcher, visible);
     if (visible)
     {
+        SelectWorkspace(Explorer);
         GetFileTabbedView()->SetActiveTab(FileTab::Watcher);
     }
 }
@@ -1040,12 +940,16 @@ static FileTab ToolTabForCommand(const UINT commandId)
     return commandId == ID_TOOLS_PERMISSIONS ? FileTab::Permissions : FileTab::StorageAnalytics;
 }
 
-void CMainFrame::OnToolsTab(const UINT commandId) const
+void CMainFrame::OnToolsTab(const UINT commandId)
 {
     const FileTab tab = ToolTabForCommand(commandId);
     m_fileTabbedView->SetTabVisible(tab, !m_fileTabbedView->IsTabVisible(tab));
     // A canceled permissions scan leaves the tab hidden.
-    if (m_fileTabbedView->IsTabVisible(tab)) m_fileTabbedView->SetActiveTab(tab);
+    if (m_fileTabbedView->IsTabVisible(tab))
+    {
+        SelectWorkspace(Explorer);
+        m_fileTabbedView->SetActiveTab(tab);
+    }
 }
 
 void CMainFrame::OnUpdateToolsTab(CCmdUI* pCmdUI) const
@@ -1057,11 +961,7 @@ void CMainFrame::OnUpdateToolsTab(CCmdUI* pCmdUI) const
 
 void CMainFrame::OnViewWindowLayout()
 {
-    const int idx = m_wndToolBar.GetButtonIndex(ID_VIEW_WINDOW_LAYOUT);
-    CRect btnRect;
-    m_wndToolBar.GetButtonRect(idx, btnRect);
-    btnRect = m_wndToolBar.ToScreen(btnRect);
-    m_layoutPopup.ShowAtButton(btnRect);
+    m_layoutPopup.ShowAtButton(m_advancedButton.GetWindowRect());
 }
 
 void CMainFrame::BuildSplitterLayout()

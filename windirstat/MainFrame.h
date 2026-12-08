@@ -227,12 +227,16 @@ public:
     CItem* m_workingItem = nullptr;
 
     CWdsSplitterWnd m_subSplitter{ COptions::SubSplitterPos.Ptr() }; // Nested splitter holding two of the panes
-    std::array<CWorkspaceButton, 10> m_navigation;
-    CWorkspaceButton m_scanButton, m_exportButton, m_recoverButton, m_graphButton;
+    std::array<CWorkspaceButton, 5> m_navigation;
+    CWorkspaceButton m_scanButton, m_exportButton, m_recoverButton, m_advancedButton;
     bool m_workspaceScanSettled = false;
     unsigned m_workspacePage = 1;
     CRect m_workspace;
     bool CreateWorkspace();
+    bool ShowsExplorer() const;
+    void SelectWorkspace(UINT page);
+    void ShowAdvancedMenu();
+    void OnUpdateWorkspaceTreemap(CCmdUI* action) const;
     void LayoutClient(const CRect& client) override;
     void OnWorkspaceCommand(UINT id);
     void RefreshWorkspace();
@@ -242,11 +246,7 @@ public:
     CLayoutPopup m_layoutPopup;                                        // Floating layout-picker popup
 
     CStatusBar m_wndStatusBar; // Status bar
-    CToolBar m_wndToolBar;     // Toolbar
     CWatcherFilterEdit m_watcherFilter;
-    CSize m_defaultButtonSize;  // Toolbar button size at creation, before DPI and size scaling
-    int m_watcherAutoScrollOnImage = -1;
-    int m_watcherAutoScrollOffImage = -1;
     CWdsProgressCtrl m_progress;  // Progress control. Is Create()ed and Destroy()ed again every time.
     CPacmanControl m_pacman;      // Static control for Pacman
     LOGICAL_FOCUS m_logicalFocus = LF_NONE; // Which view has the logical focus
@@ -298,11 +298,9 @@ protected:
     void OnViewLargestFiles() const { GetFileTabbedView()->SetActiveTab(FileTab::Largest); }
     void OnViewDuplicateFiles() const { GetFileTabbedView()->SetActiveTab(FileTab::Duplicates); }
     void OnViewSearchResults() const { GetFileTabbedView()->SetActiveTab(FileTab::Search); }
-    void OnViewToolBarSize(UINT commandId);
-    void OnUpdateViewToolBarSize(CCmdUI* pCmdUI) const;
     void OnViewFontSize(UINT commandId);
     void OnUpdateViewFontSize(CCmdUI* pCmdUI) const;
-    void OnToolsWatcher() const;
+    void OnToolsWatcher();
     void OnWatcherStart();
     void OnUpdateWatcherStart(CCmdUI* pCmdUI);
     void OnWatcherPause();
@@ -313,7 +311,7 @@ protected:
     void OnUpdateWatcherClear(CCmdUI* pCmdUI);
     void OnToolsRecovery();
     void OnUpdateToolsRecovery(CCmdUI* pCmdUI) const;
-    void OnToolsTab(UINT commandId) const;
+    void OnToolsTab(UINT commandId);
     void OnUpdateToolsTab(CCmdUI* pCmdUI) const;
     void OnViewWindowLayout();
     void OnConfigure();
@@ -332,13 +330,10 @@ public:
     static std::wstring GetFullBaseTitle();
     void UpdateFrameTitleForScan(std::wstring_view scanName = {});
     void UpdateAllPanes(CWnd* sender, MODEL_CHANGE change, CItem* item) const;
-    void RebuildToolBar(bool rebuildButtons = true);
-    void SetWatcherToolBarButtons(bool visible, bool updateLayout = true);
     void RebuildLayout(bool resetPositions = false);
     bool CreateFromResource(UINT nIDResource) override;
 
 private:
-    void LayoutWatcherFilter();
     void OnFontSizeChanged(int oldPercent, int newPercent) override;
     void BuildSplitterLayout();
 };
@@ -388,7 +383,9 @@ inline std::span<const RouteEntry> CMainFrame::Routes()
 {
     static constexpr std::array entries
     {
-        Route::Control<&OnWorkspaceCommand>(BN_CLICKED, 33000, 33013),
+        Route::Control<&OnWorkspaceCommand>(BN_CLICKED, 33000, ID_WORKSPACE_ADVANCED),
+        Route::Command<&OnWorkspaceCommand>(ID_WORKSPACE_TREEMAP),
+        Route::Update<&OnUpdateWorkspaceTreemap>(ID_WORKSPACE_TREEMAP),
         Route::Window<&OnWorkspacePaint>(WM_PAINT),
         Route::Command<&OnConfigure>(ID_CONFIGURE),
         Route::Command<&OnViewShowFileTypes>(ID_VIEW_SHOWFILETYPES),
@@ -438,8 +435,6 @@ inline std::span<const RouteEntry> CMainFrame::Routes()
         Route::Command<&OnViewLargestFiles>(ID_VIEW_LARGEST_FILES),
         Route::Command<&OnViewDuplicateFiles>(ID_VIEW_DUPLICATE_FILES),
         Route::Command<&OnViewSearchResults>(ID_VIEW_SEARCH_RESULTS),
-        Route::Command<&OnViewToolBarSize>(ID_VIEW_TOOLBAR_SIZE_100, ID_VIEW_TOOLBAR_SIZE_USE_WINDOWS),
-        Route::Update<&OnUpdateViewToolBarSize>(ID_VIEW_TOOLBAR_SIZE_100, ID_VIEW_TOOLBAR_SIZE_USE_WINDOWS),
         Route::Command<&OnViewFontSize>(ID_VIEW_FONT_SIZE_100, ID_VIEW_FONT_SIZE_USE_WINDOWS),
         Route::Update<&OnUpdateViewFontSize>(ID_VIEW_FONT_SIZE_100, ID_VIEW_FONT_SIZE_USE_WINDOWS),
         Route::Command<&OnToolsWatcher>(ID_TOOLS_WATCHER),

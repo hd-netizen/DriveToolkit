@@ -100,10 +100,10 @@ LRESULT CFileTabbedView::OnChangeActiveTab(const WPARAM wp, const LPARAM lp)
         CFileDupeControl::Get()->SortItems();
     }
 
-    // Show the contextual watcher toolbar buttons only while its tab is active
+    // Reposition the activity filter when its tab changes
     if (CMainFrame::Get() != nullptr)
     {
-        CMainFrame::Get()->SetWatcherToolBarButtons(wp == static_cast<WPARAM>(FileTab::Watcher));
+        CMainFrame::Get()->UpdateLayout();
     }
 
     // Route keyboard focus to the newly active tab's content when focus is
