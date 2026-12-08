@@ -230,8 +230,6 @@ void CFiltering::CompileFilters()
                    SizeMinimumCalculated != 0  ||
                    std::bit_cast<ULONGLONG>(MaxAgeFileTimeCutoff) != 0;
 
-    // Rebuild toolbar to reflect status
-    if (auto* frame = CMainFrame::Get(); frame != nullptr) frame->RebuildToolBar();
 }
 
 std::wstring_view CFiltering::WithoutTrailingBackslashes(std::wstring_view path)

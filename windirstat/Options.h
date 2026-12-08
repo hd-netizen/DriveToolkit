@@ -199,7 +199,7 @@ public:
     inline static Setting<bool> ShowDeleteToRecycleBinWarning{ OptionsGeneral,
         L"ShowDeleteToRecycleBinWarning", true, CheckboxBind(IDC_DELETION_BIN_WARNING) };
     inline static Setting<bool> ShowElevationPrompt{ OptionsGeneral,
-        L"ShowElevationPrompt", true, CheckboxBind(IDC_ELEVATION_PROMPT) };
+        L"ShowElevationPrompt", false, CheckboxBind(IDC_ELEVATION_PROMPT) };
     inline static Setting<bool> ShowEmptyRecycleBinPrompt{ OptionsGeneral,
         L"ShowEmptyRecycleBinPrompt", true, CheckboxBind(IDC_PROMPT_EMPTY_BIN) };
     inline static Setting<bool> ShowCreateHardlinkPrompt{ OptionsGeneral,

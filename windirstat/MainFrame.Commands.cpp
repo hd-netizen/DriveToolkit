@@ -154,7 +154,7 @@ void CMainFrame::LayoutClient(const CRect& client)
     const int headerHeight = ScaleForDpi(m_workspacePage == Analyzer && height >= ScaleForDpi(380) ? 228 : 118);
     m_splitter.SetWindowPos(nullptr, x, top + headerHeight, std::max(0, client.Width() - x - gutter),
         std::max(0, height - headerHeight - gutter), position);
-    m_splitter.ShowWindow(m_workspacePage == Analyzer || ShowsExplorer() ? SW_SHOWNA : SW_HIDE);
+    m_splitter.ShowWindow(m_workspaceHasRoot && (m_workspacePage == Analyzer || ShowsExplorer()) ? SW_SHOWNA : SW_HIDE);
     Invalidate(false);
 }
 
@@ -219,7 +219,15 @@ void CMainFrame::OnWorkspaceCommand(UINT id)
     {
         switch (m_workspacePage)
         {
-            case Analyzer: command = model->IsScanRunning() ? ID_SCAN_STOP : ID_FILE_SELECT; break;
+            case Analyzer:
+                if (model->IsScanRunning()) command = ID_SCAN_STOP;
+                else
+                {
+                    if (const auto folder = CDialog::PickFolder(this))
+                        CWinDirStatModel::Get()->StartScan(*folder);
+                    return;
+                }
+                break;
             case Explorer: command = ID_SEARCH; break;
             case Audit: command = ID_TOOLKIT_PHOTO_AUDIT; break;
             case Reports: command = ID_TOOLKIT_INVENTORY; break;
@@ -263,7 +271,8 @@ void CMainFrame::RefreshWorkspace()
     label(m_exportButton, m_workspacePage == Reports ? L"Open snapshot" : L"Export inventory");
     m_scanButton.EnableWindow(m_workspacePage == Analyzer || settled);
     m_exportButton.EnableWindow(m_workspacePage == Reports || settled);
-    m_recoverButton.EnableWindow(IsElevationActive() || IsElevationAvailable());
+    if ((model && model->HasRootItem()) != std::exchange(m_workspaceHasRoot, model && model->HasRootItem()))
+        UpdateLayout();
     if (settled != std::exchange(m_workspaceScanSettled, settled))
         m_visualizationPane->Invalidate(false);
     ::InvalidateRect(Handle(), &m_workspace, FALSE);
@@ -302,7 +311,8 @@ void CMainFrame::OnWorkspacePaint()
 
     const auto* model = CWinDirStatModel::Get();
     const auto* root = model ? model->GetRootItem() : nullptr;
-    const std::wstring source = model && !model->GetScanTitle().empty() ? model->GetScanTitle() : L"No scan selected";
+    auto source = model && !model->GetScanTitle().empty() ? model->GetScanTitle() : L"No scan selected";
+    if (CFiltering::IsFilterActive()) source += L" · Filters active";
     const int middle = x + (right - x) / 2;
     const auto row = [&](int y, const std::wstring& leftLabel, const std::wstring& leftValue,
         const std::wstring& rightLabel, const std::wstring& rightValue)
@@ -326,10 +336,16 @@ void CMainFrame::OnWorkspacePaint()
             audit ? L"Select a reproducible sample of JPEGs from each folder." :
                 L"Export the current inventory or open a previously saved scan.", text);
         DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(140), right, top + ScaleForDpi(168)),
-            model && model->IsScanSettled() ? source : L"Scan a drive or folder first to generate reports.", text);
+            model && model->IsScanSettled() ? source : (audit ? L"Scan a drive or folder before sampling." : L"Scan a drive or folder before exporting."), text);
         return;
     }
 
+    if (!root)
+    {
+        DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(106), right, top + ScaleForDpi(134)),
+            L"Start a scan to see what is using your storage.", text);
+        return;
+    }
     if (!ShowsExplorer() || !m_fileTabbedView->IsActive(FileTab::Watcher))
         DrawWorkspaceText(hdc, CRect(x + ScaleForDpi(276), top + ScaleForDpi(56), right, top + ScaleForDpi(88)),
             source, text);
@@ -405,8 +421,9 @@ void CMainFrame::MoveFocus(const LOGICAL_FOCUS logicalFocus)
 void CMainFrame::UpdatePaneText()
 {
     const auto focus = GetLogicalFocus();
-    std::wstring fileSelectionText = !CWinDirStatModel::Get()->IsScanRunning() ?
-        Localization::Lookup(IDS_IDLEMESSAGE) : wds::strEmpty;
+    const auto* model = CWinDirStatModel::Get();
+    std::wstring fileSelectionText = model->IsScanRunning() ? L"" :
+        model->IsScanSettled() ? L"Scan complete" : L"Ready";
     ULONGLONG size = MAXULONGLONG;
     bool logicalSize = COptions::TreeMapUseLogical;
 
@@ -466,7 +483,7 @@ void CMainFrame::UpdatePaneText()
     SetStatusPaneText(dc, CStatusBar::PaneId::Size, (size == MAXULONGLONG) ? wds::strEmpty :
         std::format(L"{}: \u2211 {}", Localization::Lookup(logicalSize ?
             IDS_COL_SIZE_LOGICAL : IDS_COL_SIZE_PHYSICAL), FormatBytes(size)), 175);
-    SetStatusPaneText(dc, CStatusBar::PaneId::Ram, CDirStatApp::GetCurrentProcessMemoryInfo(), 175);
+
     LayoutProgress();
 }
 
@@ -784,6 +801,8 @@ void CMainFrame::OnUpdateWatcherPause(CCmdUI* pCmdUI)
 void CMainFrame::OnWatcherAutoScroll()
 {
     COptions::WatcherAutoScroll = !COptions::WatcherAutoScroll;
+}
+
 void CMainFrame::OnUpdateWatcherAutoScroll(CCmdUI* pCmdUI)
 {
     pCmdUI->Enable(true);

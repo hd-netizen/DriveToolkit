@@ -230,6 +230,7 @@ public:
     std::array<CWorkspaceButton, 5> m_navigation;
     CWorkspaceButton m_scanButton, m_exportButton, m_recoverButton, m_advancedButton;
     bool m_workspaceScanSettled = false;
+    bool m_workspaceHasRoot = false;
     unsigned m_workspacePage = 1;
     CRect m_workspace;
     bool CreateWorkspace();

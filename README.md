@@ -10,9 +10,9 @@ See [TESTING.md](TESTING.md) for validation coverage. Use an external destinatio
 
 ## Workspace
 
-The sidebar opens **Disk Analyzer**, **Explorer**, **Transfer**, **Photo Audit**, and **Reports**. Each workspace shows its main actions. **Advanced** opens settings, scan filters, visualization choices, duplicate and activity views, and snapshot tools.
+The sidebar opens **Disk Analyzer**, **Explorer**, **Transfer**, **Photo Audit**, and **Reports**. Each workspace shows its main actions. **Advanced** opens settings, scan filters, visualization choices, duplicate and activity views, and snapshot tools. Use **Scan and snapshots** for a multi-drive scan or scan-specific options.
 
-- **Disk Analyzer** scans drives and folders and shows size and counts alongside a storage map grouped by file category. Use **Advanced → Visualization** for the interactive file treemap and pane layout.
+- **Disk Analyzer** opens a simple drive or folder picker and shows size and counts alongside a storage map grouped by file category. Use **Advanced → Visualization** for the interactive file treemap and pane layout.
 - **Explorer** gives the file tree the full workspace. Use **Find files** to search the current scan.
 - **Transfer** opens copy-only raw recovery. Choose the source volume and a different local destination volume in the recovery dialog. Bulk copy and live transfer metrics are planned.
 - **Photo Audit** sets up the JPEG sampling workflow. **Reports** exports inventory or opens a saved snapshot.

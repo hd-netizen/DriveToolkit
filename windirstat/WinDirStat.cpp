@@ -475,16 +475,9 @@ bool CDirStatApp::InitInstance()
         return true;
     }
 
-    // Reject unsupported quiet roots instead of leaving a hidden process idle.
-    if (cmdInfo.GetPath().empty())
-    {
-        OnSelectScanRoots();
-    }
-    else if (!CWinDirStatModel::Get()->StartScan(cmdInfo.GetPath()))
-    {
-        if (hideApp) ExitProcess(1);
-        OnSelectScanRoots();
-    }
+    // An interactive launch without a path opens the workspace.
+    if (!cmdInfo.GetPath().empty() && !CWinDirStatModel::Get()->StartScan(cmdInfo.GetPath()) && hideApp)
+        ExitProcess(1);
 
     return true;
 }
