@@ -32,7 +32,7 @@ void CFolderGraph::Reset()
     m_pageOffsets.clear();
     m_layers = 1;
     m_scroll = 0;
-    Invalidate(false);
+    if (Handle()) Invalidate(false);
 }
 
 CItem* CFolderGraph::Scope() const
@@ -49,10 +49,9 @@ std::vector<CItem*> CFolderGraph::Selection() const
     std::vector<CItem*> items;
     auto* scope = Scope();
     if (!scope) return items;
-    CItem::ChildNameIndex index;
     for (const auto& path : m_selection)
     {
-        auto* item = scope->FindItemByPath(path, false, IT_DIRECTORY | IT_DRIVE | IT_FILE, &index);
+        auto* item = scope->FindItemByPath(path, false, IT_DIRECTORY | IT_DRIVE | IT_FILE);
         if (item) items.push_back(item);
     }
     return items;
@@ -129,7 +128,7 @@ int CFolderGraph::AddBranch(const CItem& item, int parent, int column, int& row)
         AddBranch(*child, id, column + 1, row);
         ++shown;
     }
-    if (start && shown < 4 && (m_nodes.back().parent != id || !m_nodes.back().more))
+    if (start && (m_nodes.back().parent != id || !m_nodes.back().more))
         m_nodes.push_back({ path, L"…  First 3", id, column + 1, row++, false, true, 0 });
     m_nodes[id].y = firstRow == row ? row++ : (firstRow + row - 1) / 2;
     return id;
@@ -164,7 +163,7 @@ void CFolderGraph::OnPaint()
     m_scroll = std::clamp(m_scroll, 0, std::max(0, m_contentHeight - area.Height()));
     const SCROLLINFO scroll{ sizeof(SCROLLINFO), SIF_RANGE | SIF_PAGE | SIF_POS,
         0, m_contentHeight - 1, static_cast<UINT>(area.Height()), m_scroll, 0 };
-    SetScrollInfo(Handle(), SB_VERT, &scroll, TRUE);
+    ::SetScrollInfo(Handle(), SB_VERT, &scroll, TRUE);
 
     const auto x = [&](const Node& node) { return pad + node.column * width; };
     const auto y = [&](const Node& node) { return pad + gap / 2 + node.y * gap - m_scroll; };
@@ -242,7 +241,7 @@ void CFolderGraph::OnVScroll(UINT code, UINT, WindowRef)
         case SB_PAGEDOWN: ScrollTo(m_scroll + GetClientRect().Height()); break;
         case SB_THUMBTRACK:
         case SB_THUMBPOSITION:
-            if (GetScrollInfo(Handle(), SB_VERT, &scroll)) ScrollTo(scroll.nTrackPos);
+            if (::GetScrollInfo(Handle(), SB_VERT, &scroll)) ScrollTo(scroll.nTrackPos);
             break;
     }
 }

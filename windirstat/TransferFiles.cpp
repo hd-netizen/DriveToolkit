@@ -334,9 +334,7 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
             {
                 path = DecodeLine(line);
                 if (!IsFilingListPath(path) || path.ends_with(L'\\')) Error(ERROR_INVALID_NAME);
-                auto key = std::wstring(DosPath(path));
-                std::ranges::transform(key, key.begin(), [](wchar_t c) { return static_cast<wchar_t>(towlower(c)); });
-                if (seen.insert(std::move(key)).second) transfer.CopyListedFile(path, job);
+                if (seen.emplace(DosPath(path)).second) transfer.CopyListedFile(path, job);
             }
             catch (const std::system_error& failure)
             {

@@ -341,7 +341,7 @@ public:
     static CMainFrame* Get() { return s_Singleton; }
     static std::wstring GetFullBaseTitle();
     void UpdateFrameTitleForScan(std::wstring_view scanName = {});
-    void UpdateAllPanes(CWnd* sender, MODEL_CHANGE change, CItem* item) const;
+    void UpdateAllPanes(CWnd* sender, MODEL_CHANGE change, CItem* item);
     void RebuildLayout(bool resetPositions = false);
     bool CreateFromResource(UINT nIDResource) override;
 

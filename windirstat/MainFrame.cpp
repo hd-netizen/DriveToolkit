@@ -602,8 +602,9 @@ bool CMainFrame::OnCreateClient()
     return true;
 }
 
-void CMainFrame::UpdateAllPanes(CWnd* sender, const MODEL_CHANGE change, CItem* item) const
+void CMainFrame::UpdateAllPanes(CWnd* sender, const MODEL_CHANGE change, CItem* item)
 {
+    if (change == MODEL_CHANGE_NEW_ROOT) m_folderGraph.Reset();
     const std::array<CWinDirStatPane*, 3> panes{
         m_fileTabbedView.get(), m_extensionView.get(), m_visualizationPane.get()
     };

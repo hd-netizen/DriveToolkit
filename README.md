@@ -4,23 +4,30 @@ DriveToolkit is a portable Windows disk inventory and data-discovery application
 
 ## Download and run
 
-Open the [portable build checks for the safety-audited PR](https://github.com/hd-netizen/DriveToolkit/pull/1/checks) and use the successful run for the current revision. Under **Artifacts**, choose **DriveToolkit-portable-x64** for 64-bit Windows or **DriveToolkit-portable-x86** for 32-bit Windows. Sign in to GitHub to download, then extract the artifact and the portable ZIP inside it. Run `DriveToolkit-portable.exe` from a writable folder or USB drive. The app stores its settings beside the executable.
+Open the [portable build checks for the safety-audited PR](https://github.com/hd-netizen/DriveToolkit/pull/1/checks) and use the successful run for the current revision. Under **Artifacts**, choose **DriveToolkit-portable-x64** for 64-bit Windows. Sign in to GitHub to download, then extract the artifact and the portable ZIP inside it. Run `DriveToolkit-portable.exe` from a writable folder or USB drive. The app stores its settings beside the executable.
 
 See [TESTING.md](TESTING.md) for validation coverage. Use an external destination on a different local volume for raw recovery.
 
 ## Workspace
 
-The sidebar opens **Disk Analyzer**, **Explorer**, **Transfer**, **Photo Audit**, and **Reports**. Each workspace shows its main actions. **Advanced** opens settings, scan filters, visualization choices, duplicate and activity views, and snapshot tools. Use **Scan and snapshots** for a multi-drive scan or scan-specific options. Press **Alt+A** for Advanced or **Alt+1** through **Alt+5** to switch workspaces.
+The sidebar opens **Disk Analyzer**, **Explorer**, **Transfer**, and **Photo Audit**. Press **Alt+A** for Advanced or **Alt+1** through **Alt+4** to switch workspaces. Use **Advanced → Scan and snapshots** to open a saved scan or configure a multi-drive scan.
 
-- **Disk Analyzer** opens a simple drive or folder picker and shows size and counts alongside a storage map grouped by file category. Use **Advanced → Visualization** for the interactive file treemap and pane layout.
-- **Explorer** gives the file tree the full workspace. Use **Find files** to search the current scan.
-- **Transfer** opens copy-only raw recovery. Choose the source volume and a different local destination volume in the recovery dialog. Bulk copy and live transfer metrics are planned.
-- **Photo Audit** sets up the JPEG sampling workflow. **Reports** exports inventory or opens a saved snapshot.
+- **Disk Analyzer** exports the complete inventory. **View layout** offers the file treemap, category map, flame graph, sunburst, and pane arrangement. The file treemap is the default on a fresh setup.
+- **Explorer** and **Photo Audit** show a left-to-right folder map. Each parent shows up to three children at a time. Select **…** to page through the rest. **Expand layer** and **Collapse layer** change the displayed depth up to five layers. Focus a folder to continue deeper.
+- Click a node to select it, or Ctrl+click several nodes. **Folder options** can focus one selected folder, return to the full scan, hide selected folder branches, or restore them. The Explorer options also include the detailed file list.
+- **Export filing list** includes selected files and all inventoried files under selected folders, including nested folders. If you have focused a folder and selected nothing, it uses the focused folder. Hidden branches only affect the view. Scan limitations and skipped paths can make a list incomplete.
+
+## Transfer
+
+- **Copy folder** copies the chosen folder and its subfolders into a new job folder at the destination.
+- **Copy from list** takes a DriveToolkit filing list and copies only its listed files. The output preserves paths beneath a folder named for each source drive. Filing lists use UTF-8, one absolute local drive path per line, with DriveToolkit format and completion markers.
+- Ordinary copies run with the current Windows account's access. The app leaves existing files intact, skips reparse points, preserves file timestamps, and checks output sizes. A failed or cancelled copy can leave a `.partial` file in its new job folder. The completion summary shows copied and failed counts.
+- **Recover deleted files** uses a separate workflow. It needs administrator access to read raw filesystem records and requires a destination on a different local volume.
 
 ## Inventory workflow
 
 1. Scan one or more drives or folders. Elevation is optional for protected locations.
-2. When the scan settles, choose **Export inventory** in Disk Analyzer or Reports. Choose the row limit and a destination parent folder. DriveToolkit creates a separate output directory.
+2. When the scan settles, choose **Export inventory** in Disk Analyzer. Choose the row limit and a destination parent folder. DriveToolkit creates a separate output directory.
 3. Start with `Summary.txt` and review `Scan_Errors.txt` and `Export_Manifest.json`. Use **Advanced → Scan and snapshots** for separately reopenable CSV/JSON scan snapshots.
 
 For script use, run `DriveToolkit-portable.exe /inventoryto "D:\NewInventory" "C:\Source"` with a destination folder that does not exist. Wait for the process to exit. Code 0 represents a successful export of the enumerated scope. Code 2 represents a completed export with limited scan scope. Code 1 indicates invalid input or failure. This command runs without requesting elevation.
@@ -47,9 +54,9 @@ Sizes are bytes. File allocation is the scanner’s raw value when present. Mult
 
 ## Photo audit
 
-Select a drive or folder or use the whole scan, then open **Photo Audit** and select **Set up sampling**. Enter a percentage and optional 64-bit seed. Review the counts before choosing a destination. The app produces population and sample registers, folder statistics, and a methodology JSON.
+Select a drive or folder or use the whole scan, then open **Photo Audit** and select **Set up sampling**. Enter a percentage and optional 64-bit seed. Review the counts before choosing a destination. The app produces population and sample registers, folder statistics, a methodology JSON, and a filing list for the sampled local files.
 
-The module ports Photo Cleaner’s case-insensitive JPEG sampling and chooses independently from each folder. It rounds ties to even, skips singleton folders and samples at most N minus one files from every folder. At 1%, a folder of two can yield one photo. At 100%, every eligible folder still leaves one photo outside the sample. The same folder paths, eligible names, percentage and seed reproduce the selection. This workflow writes audit registers and preserves source photos. Copying selected photos is planned for the verified transfer milestone. See [ROADMAP.md](ROADMAP.md).
+The module ports Photo Cleaner’s case-insensitive JPEG sampling and chooses independently from each folder. It rounds ties to even, skips singleton folders and samples at most N minus one files from every folder. At 1%, a folder of two can yield one photo. At 100%, every eligible folder still leaves one photo outside the sample. The same folder paths, eligible names, percentage and seed reproduce the selection. This workflow writes audit registers and preserves source photos. Open the audit’s `Filing_List.txt` in **Transfer → Copy from list** to extract the sampled files.
 
 ## Build and attribution
 
