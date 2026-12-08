@@ -47,19 +47,6 @@ static bool IsRemappedCharacter(const wchar_t c) noexcept
 
 // Decodes a Linux name as \\wsl.localhost shows it: Windows decodes the share's UTF-8 names with this same
 // conversion, which decides how many U+FFFD replace an invalid sequence.
-static void AppendLinuxName(std::vector<wchar_t>& out, const std::string_view name)
-{
-    // UTF-16 never needs more code units than UTF-8 needs bytes
-    const size_t offset = out.size();
-    out.resize(offset + name.size());
-    const int length = MultiByteToWideChar(CP_UTF8, 0, name.data(), static_cast<int>(name.size()),
-        out.data() + offset, static_cast<int>(name.size()));
-    out.resize(offset + static_cast<size_t>(std::max(length, 0)));
-    for (wchar_t& c : std::span(out).subspan(offset))
-        if (IsRemappedCharacter(c)) c = static_cast<wchar_t>(c + 0xF000);
-}
-
-// Converts the part of a \\wsl.localhost path after the distribution name to a Linux path.
 static std::wstring ToLinuxPath(const std::wstring_view relative)
 {
     std::wstring mapped(relative);
@@ -267,48 +254,6 @@ public:
     }
 };
 
-// Picks the embedded helper matching the processor that WSL 2 virtualizes.
-static std::span<const BYTE> GetHelperBinary()
-{
-    USHORT processMachine = 0, nativeMachine = IMAGE_FILE_MACHINE_UNKNOWN;
-    using IsWow64Process2Fn = BOOL(WINAPI*)(HANDLE, USHORT*, USHORT*);
-    if (const auto isWow64Process2 = reinterpret_cast<IsWow64Process2Fn>(
-        GetProcAddress(GetModuleHandle(L"kernel32.dll"), "IsWow64Process2"));
-        isWow64Process2 == nullptr || !isWow64Process2(GetCurrentProcess(), &processMachine, &nativeMachine))
-        return {};
-
-    const UINT id = nativeMachine == IMAGE_FILE_MACHINE_ARM64 ? IDR_WSLSCAN_ARM64 :
-        nativeMachine == IMAGE_FILE_MACHINE_AMD64 ? IDR_WSLSCAN_X64 : 0;
-    if (id == 0) return {};
-    const HRSRC resource = FindResource(nullptr, MAKEINTRESOURCE(id), RT_RCDATA);
-    const auto data = resource != nullptr ?
-        static_cast<const BYTE*>(LockResource(LoadResource(nullptr, resource))) : nullptr;
-    return data != nullptr ? std::span(data, SizeofResource(nullptr, resource)) : std::span<const BYTE>{};
-}
-
-template <typename T> static T ReadValue(const BYTE* data) noexcept
-{
-    T value;
-    std::memcpy(&value, data, sizeof(value));
-    return value;
-}
-
-static FILETIME ToFileTime(const LONGLONG seconds, const ULONG nanoseconds) noexcept
-{
-    constexpr LONGLONG epochDifference = 11644473600ll;
-    if (seconds < -epochDifference) return {};
-    const auto ticks = static_cast<ULONGLONG>(seconds + epochDifference) * 10000000ull + nanoseconds / 100;
-    return std::bit_cast<FILETIME>(ticks);
-}
-
-static std::wstring LinuxErrorText(const int error)
-{
-    // Linux and the Windows C runtime share error numbers only up to ERANGE (34)
-    std::array<wchar_t, 128> text{};
-    if (error > 0 && error < 35 && _wcserror_s(text.data(), text.size(), error) == 0) return text.data();
-    return std::format(L"Linux error {}", error);
-}
-
 bool FinderWsl::IsPath(const std::wstring_view path) noexcept
 {
     const auto rest = AfterPrefix(path);
@@ -462,179 +407,12 @@ bool FinderWsl::IsDistroRunning(const std::wstring_view name)
 
 // --- Tree loading ---
 
-std::unique_ptr<FinderWslContext::Tree> FinderWslContext::Load(const std::wstring& path,
-    BlockingQueue<CItem*>* queue, std::wstring& error)
+std::unique_ptr<FinderWslContext::Tree> FinderWslContext::Load(const std::wstring&,
+    BlockingQueue<CItem*>*, std::wstring& error)
 {
-    const auto rest = AfterPrefix(path);
-    const auto helper = GetHelperBinary();
-    if (!rest || helper.empty())
-    {
-        error = TranslateError(ERROR_NOT_SUPPORTED);
-        return nullptr;
-    }
-    const auto separator = rest->find(L'\\');
-    const std::wstring_view distro = rest->substr(0, separator);
-    const std::wstring linuxPath = ToLinuxPath(separator == std::wstring_view::npos ? L"" : rest->substr(separator));
-
-    // Copy the helper from standard input into the first temporary directory that permits execution;
-    // exit code 126 from the shell means a directory refused to run it, so the next one is tried.
-    constexpr std::wstring_view script =
-        L"s=; for d in \"${TMPDIR:-/tmp}\" /dev/shm /run /root; do "
-        L"f=$(mktemp \"$d/wds-wsl-scan.XXXXXX\" 2>/dev/null) || continue; "
-        L"if [ -z \"$s\" ]; then cat >\"$f\" || { rm -f \"$f\"; exit 125; }; s=$f; "
-        L"else cp \"$s\" \"$f\" || { rm -f \"$f\"; continue; }; fi; "
-        L"chmod 700 \"$f\"; \"$f\" --self-delete \"$1\"; r=$?; "
-        L"if [ $r -ne 126 ]; then rm -f \"$s\" \"$f\"; exit $r; fi; "
-        L"if [ \"$f\" != \"$s\" ]; then rm -f \"$f\"; fi; done; rm -f \"$s\"; exit 126";
-    const std::wstring arguments = std::format(L"--distribution {} --user root --exec /bin/sh -c {} wds-wsl-scan {}",
-        QuoteArgument(distro), QuoteArgument(script), QuoteArgument(linuxPath));
-
-    WslProcess process;
-    if (!process.Start(arguments, static_cast<DWORD>(helper.size()) + 4096) || !process.Write(helper))
-    {
-        error = TranslateError();
-        return nullptr;
-    }
-
-    auto tree = std::make_unique<Tree>();
-    std::unordered_set<ULONGLONG> directories;
-    std::vector<BYTE> pending;
-    std::vector<BYTE> buffer(1024 * 1024);
-    bool headerSeen = false, ended = false, rootSeen = false;
-    std::string preamble;
-
-    for (;;)
-    {
-        const int read = process.Read(buffer.data(), static_cast<DWORD>(buffer.size()), queue);
-        if (read == -1)
-        {
-            error = TranslateError();
-            return nullptr;
-        }
-        if (read < 0)
-        {
-            // A stopping scan cancels reads before it asks workers to wait; stopping throws from here.
-            queue->WaitIfSuspended();
-            continue;
-        }
-        if (read == 0) break;
-        if (queue->IsPauseOrCancelRequested()) queue->WaitIfSuspended();
-        pending.insert(pending.end(), buffer.data(), buffer.data() + read);
-
-        size_t offset = 0;
-        if (!headerSeen)
-        {
-            if (pending.size() < sizeof(WslStreamHeader)) continue;
-            const auto header = ReadValue<WslStreamHeader>(pending.data());
-            if (std::memcmp(header.magic, WslStreamHeaderValue.magic, sizeof(header.magic)) != 0)
-            {
-                // Not the helper speaking: keep the text for the error message.
-                preamble.assign(pending.begin(), pending.begin() + std::min<size_t>(pending.size(), 4096));
-                break;
-            }
-            if (header.version != WslStreamHeaderValue.version)
-            {
-                error = TranslateError(ERROR_INVALID_DATA);
-                return nullptr;
-            }
-            headerSeen = true;
-            offset = sizeof(header);
-        }
-
-        while (offset < pending.size())
-        {
-            if (ended)
-            {
-                error = TranslateError(ERROR_INVALID_DATA);
-                return nullptr;
-            }
-            const BYTE* record = pending.data() + offset;
-            const size_t available = pending.size() - offset;
-            if (record[0] == WslKindEntry)
-            {
-                if (available < sizeof(WslEntryRecord)) break;
-                const auto wire = ReadValue<WslEntryRecord>(record);
-                const auto nameLength = wire.nameLength;
-                if (available < sizeof(wire) + nameLength) break;
-
-                // Directory identities must be unique: renames during traversal can otherwise create a cyclic tree.
-                const std::string_view name(reinterpret_cast<const char*>(record + sizeof(wire)), nameLength);
-                if (wire.type > WslTypeOther || (wire.flags & ~WslFlagMount) != 0 ||
-                    wire.inode == 0 || wire.inode == FinderWsl::MountIndex || wire.nanoseconds >= 1000000000 ||
-                    (!rootSeen ?
-                        wire.type != WslTypeDirectory || wire.flags != 0 || wire.parent != 0 || nameLength != 0 :
-                        wire.parent == 0 || nameLength == 0 || nameLength > 255 || name == "." || name == ".." ||
-                        name.contains('/') || name.contains('\0')) ||
-                    (wire.type == WslTypeDirectory && wire.flags == 0 && !directories.insert(wire.inode).second))
-                {
-                    error = TranslateError(ERROR_INVALID_DATA);
-                    return nullptr;
-                }
-
-                Record entry;
-                entry.type = wire.type;
-                entry.flags = wire.flags;
-                entry.inode = wire.inode;
-                entry.size = wire.size;
-                entry.allocated = wire.allocated;
-                entry.modified = ToFileTime(wire.seconds, wire.nanoseconds);
-                offset += sizeof(wire) + nameLength;
-
-                if (!rootSeen)
-                {
-                    // The first entry is the root itself.
-                    rootSeen = true;
-                    tree->rootInode = entry.inode;
-                    tree->children.try_emplace(entry.inode);
-                    continue;
-                }
-
-                entry.nameOffset = tree->names.size();
-                AppendLinuxName(tree->names, name);
-                entry.nameLength = static_cast<USHORT>(tree->names.size() - entry.nameOffset);
-                if (entry.type == WslTypeDirectory && (entry.flags & WslFlagMount) == 0)
-                    tree->children.try_emplace(entry.inode);
-                tree->children[wire.parent].push_back(static_cast<ULONG>(tree->records.size()));
-                tree->records.push_back(entry);
-            }
-            else if (record[0] == WslKindFailure || record[0] == WslKindEnd)
-            {
-                if (available < sizeof(WslShortRecord)) break;
-                const auto wire = ReadValue<WslShortRecord>(record);
-                if (wire.kind == WslKindFailure)
-                    tree->failures.try_emplace(wire.value, LinuxErrorText(static_cast<int>(wire.error)));
-                else
-                {
-                    if (wire.error != 0 || wire.value != tree->records.size() + 1)
-                    {
-                        error = TranslateError(ERROR_INVALID_DATA);
-                        return nullptr;
-                    }
-                    ended = true;
-                }
-                offset += sizeof(wire);
-            }
-            else
-            {
-                error = TranslateError(ERROR_INVALID_DATA);
-                return nullptr;
-            }
-        }
-        pending.erase(pending.begin(), pending.begin() + static_cast<std::ptrdiff_t>(offset));
-    }
-
-    const std::wstring errors = DecodeConsoleText(process.ReadErrors());
-    const DWORD exitCode = process.Wait(5000);
-    if (!rootSeen)
-    {
-        if (!preamble.empty()) error = DecodeConsoleText(preamble);
-        else if (!errors.empty()) error = errors;
-        else error = std::format(L"wsl.exe exit code {}", exitCode);
-        return nullptr;
-    }
-    if (!ended || exitCode != 0)
-        tree->result = { ScanOutcome::Partial, errors.empty() ? TranslateError(ERROR_INVALID_DATA) : errors };
-    return tree;
+    // Use the read-only Windows share fallback. Deploying a helper would write to the guest.
+    error = TranslateError(ERROR_NOT_SUPPORTED);
+    return nullptr;
 }
 
 const FinderWslContext::Tree* FinderWslContext::Resolve(CItem* item, BlockingQueue<CItem*>* queue)

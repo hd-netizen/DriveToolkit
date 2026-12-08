@@ -385,24 +385,8 @@ __asm__(".text\nStartWorker:\n"
 {
     const long argc = stack[0];
     char* const* argv = (char* const*)(stack + 1);
-    long argument = 1;
-    if (argc == 3)
-    {
-        constexpr char option[] = "--self-delete";
-        for (size_t i = 0; i < sizeof(option); ++i) if (argv[1][i] != option[i]) Fail();
-        std::array<char, PATH_MAX> path;
-        const long length = SystemCall(__NR_readlinkat, AT_FDCWD, (long)"/proc/self/exe",
-            (long)path.data(), path.size() - 1, 0, 0);
-        if (length > 0 && (size_t)length < path.size() - 1)
-        {
-            path[length] = '\0';
-            SystemCall(__NR_unlinkat, AT_FDCWD, (long)path.data(), 0, 0, 0, 0);
-        }
-        ++argument;
-    }
-    if (argc != argument + 1) Fail();
-
-    const long descriptor = OpenDirectory(AT_FDCWD, argv[argument], true);
+    if (argc != 2) Fail();
+    const long descriptor = OpenDirectory(AT_FDCWD, argv[1], true);
     struct statx root;
     if (descriptor < 0 || GetStatus(descriptor, "", &root) < 0) Fail();
     rootMount = root.stx_mnt_id;

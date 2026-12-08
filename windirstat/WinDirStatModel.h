@@ -164,7 +164,6 @@ private:
     std::atomic_bool m_heapMinPending = false;
     std::future<void> m_heapMinTask; // Heap cleanup that does not extend scan state
     std::jthread m_thread; // Wrapper thread so we do not occupy the UI thread
-    std::vector<std::wstring> m_requestedWslDisks; // Distributions whose virtual disks the next scan opens
 
     // Cache selected items so command-update handlers can use a non-owning view
     // without repeated queries or copies

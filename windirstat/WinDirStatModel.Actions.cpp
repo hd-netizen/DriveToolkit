@@ -550,7 +550,6 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
     // Stop any previous executions; a request to open virtual disks belongs to this scan alone
     CWaitCursor wc;
     StopScanningEngine();
-    auto requestedWslDisks = std::exchange(m_requestedWslDisks, {});
 
     // Watcher entries are detached snapshots; refresh the matching scan item or its nearest scanned ancestor.
     if (!HasRootItem()) return;
@@ -838,39 +837,12 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
         m_queues[basicFolder ? std::wstring() : volumePath].Push(item);
     }
 
-    // Discover WSL disks and start the workers off the UI thread.
+    // Start the scan workers off the UI thread.
     m_thread = std::jthread([this, items, visualInfo, recalcParents = std::move(recalcParents),
-        affectedWslRoots = std::move(affectedWslRoots), requestedWslDisks = std::move(requestedWslDisks),
+        affectedWslRoots = std::move(affectedWslRoots),
         folderContexts = std::move(folderContexts)] () mutable
     {
-        // Virtual disks of running WSL distributions are shown as their files when met during the scan
-        std::vector<WslDistro> wslDisks;
-        if (COptions::ScanWslDisks || !requestedWslDisks.empty())
-        {
-            // Only disks below the scanned folders matter, which spares other scans a call to wsl.exe
-            std::vector<std::wstring> folders;
-            for (const CItem* item : items)
-            {
-                if (item->IsLeaf() || !item->SupportsFilesystemApis() || item->IsTypeOrFlag(ITF_WSL)) continue;
-                std::wstring& folder = folders.emplace_back(FinderWsl::ExpandShortNames(item->GetPath()));
-                if (!folder.ends_with(L'\\')) folder += L'\\';
-            }
-            for (auto& distro : FinderWsl::GetDistros())
-            {
-                if (std::ranges::any_of(folders, [&](const std::wstring& folder)
-                {
-                    return distro.vhdPath.size() > folder.size() &&
-                        _wcsnicmp(distro.vhdPath.c_str(), folder.c_str(), folder.size()) == 0;
-                })) wslDisks.emplace_back(std::move(distro));
-            }
-
-            // Starting a stopped distribution takes seconds and memory, so only a request opens one
-            auto shown = std::move(requestedWslDisks);
-            if (COptions::ScanWslDisks && !wslDisks.empty()) shown.append_range(FinderWsl::GetRunningDistros());
-            std::erase_if(wslDisks, [&](const WslDistro& distro) { return !std::ranges::any_of(shown,
-                [&](const auto& name) { return _wcsicmp(name.c_str(), distro.name.c_str()) == 0; }); });
-        }
-
+        const std::vector<WslDistro> wslDisks;
         // Create subordinate threads if there is work to do
         std::unordered_map<std::wstring, FinderNtfsContext> queueContextNtfs;
         std::unordered_map<std::wstring, FinderBasicContext> queueContextBasic;

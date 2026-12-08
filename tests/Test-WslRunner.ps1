@@ -128,10 +128,10 @@ printf deep > leaf
         'The deep path was not scanned.'
     Assert-True (@($scan | Where-Object { $_.Path -like 'bulk*/*' -and $_.Size -eq 1 }).Count -eq 20000) `
         'Concurrent output lost or split records.'
-    $closed = Invoke-Runner @('--self-delete', "$root/tree") -CloseOutput
+    $closed = Invoke-Runner @("$root/tree") -CloseOutput
     Assert-True ($closed.Code -ne 0) 'The runner did not fail when its consumer disconnected.'
-    Invoke-Linux 'test ! -e "$1/runner"' @($root) | Out-Null
-    Write-Host 'PASS: concurrent streams, deep paths, consumer disconnect, and self-deletion.'
+    Invoke-Linux 'test -e "$1/runner"' @($root) | Out-Null
+    Write-Host 'PASS: concurrent streams, deep paths, consumer disconnect, and runner preservation.'
 }
 finally {
     Invoke-Linux @'

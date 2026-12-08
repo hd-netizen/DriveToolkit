@@ -8,7 +8,7 @@ forbidden = re.compile(
     r"FileDispositionInfo(?:Ex)?|MOVEFILE_REPLACE_EXISTING|"
     r"TRUNCATE_EXISTING|CREATE_ALWAYS|FILE_FLAG_DELETE_ON_CLOSE|FO_DELETE|FO_MOVE)\b"
     r"|->(?:DeleteItems|MoveItems|RunUserDefinedCleanup)\s*\("
-    r"|\b(?:std::filesystem|fs)::remove(?:_all)?\s*\("
+    r"|\b(?:std::filesystem|fs)::remove(?:_all)?\s*\(|\b__NR_unlinkat\b|\brm\s+-[rf]"
 )
 failures = []
 for path in root.rglob("*"):
