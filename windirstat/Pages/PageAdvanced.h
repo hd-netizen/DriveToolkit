@@ -54,7 +54,6 @@ public:
 protected:
     CComboBox m_priorityCombo;
 
-    void OnBnClickedResetPreferences();
 };
 
 inline std::span<const RouteEntry> CPageAdvanced::Routes()
@@ -69,7 +68,6 @@ inline std::span<const RouteEntry> CPageAdvanced::Routes()
         Route::Control<&OnSettingChanged>(CBN_SELENDOK, IDC_PROCESS_PRIORITY),
         Route::Control<&OnSettingChanged>(BN_CLICKED, IDC_SKIP_CLOUD_LINKS),
         Route::Control<&OnSettingChanged>(BN_CLICKED, IDC_PROCESS_HARDLINKS),
-        Route::Control<&OnBnClickedResetPreferences>(BN_CLICKED, IDC_RESET_PREFERENCES),
         Route::Control<&OnSettingChanged>(EN_CHANGE, IDC_LARGEST_FILE_COUNT),
         Route::Control<&OnSettingChanged>(EN_CHANGE, IDC_FOLDER_HISTORY_COUNT),
     };

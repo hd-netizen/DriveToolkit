@@ -71,8 +71,3 @@ std::optional<CPropertyPage::ValidationError> CPageAdvanced::PrepareSettings()
     });
     return {};
 }
-
-void CPageAdvanced::OnBnClickedResetPreferences()
-{
-    CDirStatApp::Get()->RestartApplication(true);
-}

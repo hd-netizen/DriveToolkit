@@ -530,31 +530,6 @@ void CMainFrame::InvokeInMessageThread(std::function<void()> callback) const
     else Get()->SendMessage(WM_CALLBACKUI, 0, &callback);
 }
 
-bool CMainFrame::RouteCommand(const UINT nID, const int nCode, void* pExtra, const bool execute)
-{
-    // While deletions run, the only operations left are further deletions
-    if (const auto* model = CWinDirStatModel::Get(); model != nullptr && model->IsDeleting() &&
-        (nCode == CommandCode || nCode == UpdateCode) &&
-        nID != ID_CLEANUP_DELETE && nID != ID_CLEANUP_DELETE_BIN && nID != ID_CLEANUP_EMPTY_FOLDER)
-    {
-        if (nCode == UpdateCode && pExtra != nullptr) static_cast<CCmdUI*>(pExtra)->Enable(false);
-        return true;
-    }
-    return CFrameWnd::RouteCommand(nID, nCode, pExtra, execute);
-}
-
-bool CMainFrame::PreprocessMessage(MSG* pMsg)
-{
-    // Escape cancels running deletions, whose progress dialog leaves the keyboard with this window
-    if (auto* model = CWinDirStatModel::Get(); pMsg->message == WM_KEYDOWN && pMsg->wParam == VK_ESCAPE &&
-        model != nullptr && model->IsDeleting())
-    {
-        model->CancelDeletions(false);
-        return true;
-    }
-    return CFrameWnd::PreprocessMessage(pMsg);
-}
-
 void CMainFrame::OnClose()
 {
     if (m_shuttingDown) return;
@@ -563,13 +538,8 @@ void CMainFrame::OnClose()
     // Mark process as shutting down
     m_shuttingDown = true;
 
-    // Stop deletions before the tree they read goes away
-    CWinDirStatModel::Get()->CancelDeletions(true);
-
     // Suspend the scan and wait for scan to complete
     CWinDirStatModel::Get()->StopScanningEngine(CWinDirStatModel::Abort);
-
-    if (m_cleanupThread.joinable()) CWinApp::RunTaskWithUiUpdates([this] { m_cleanupThread.join(); });
 
     // Stop icon queue
     GetIconHandler()->StopAsyncShellInfoQueue();
@@ -787,32 +757,9 @@ void CMainFrame::OnTimer(const UINT_PTR nIDEvent)
     if (nIDEvent != ID_WDS_CONTROL || m_shuttingDown) return;
     if (m_fontChangePending && ::IsWindowEnabled(m_hWnd)) OnFontSizeChanged(0, 0);
 
-    if (m_cleanupQuery.valid() && WaitForSingleObject(m_cleanupThread.native_handle(), 0) == WAIT_OBJECT_0)
-    {
-        m_cleanupThread.join();
-        try
-        {
-            const auto result = m_cleanupQuery.get();
-            m_recycleBinItems = result[0];
-            m_recycleBinBytes = result[1];
-            m_shadowCopyCount = result[2];
-            m_shadowCopyBytes = result[3];
-            const auto [menu, position] = LocateNamedMenu(GetMenu(), Localization::Lookup(IDS_MENU_CLEANUP), false);
-            if (menu != nullptr) UpdateCleanupMenu(menu, false);
-        }
-        catch (...) { VTRACE(L"Cleanup information query failed."); }
-    }
-
-    // Calculate UI updates that do not need to be processed frequently
     static unsigned int updateCounter = 0;
-    const bool doInfrequentUpdate = updateCounter++ % 15 == 0;
-    if (doInfrequentUpdate && !IsIconic())
-    {
-        // Update memory usage
-        UpdatePaneText();
-    }
+    if (updateCounter++ % 15 == 0 && !IsIconic()) UpdatePaneText();
 
-    // UI updates that do need to be processed frequently
     if (!CWinDirStatModel::Get()->IsRootDone() && !IsScanSuspended())
     {
         // Update the visual progress at the bottom of the screen

@@ -65,8 +65,6 @@ constexpr T* ByteOffset(void* ptr, const std::ptrdiff_t offset) noexcept
 // WMI helpers
 void QueryShadowCopies(ULONGLONG& count, ULONGLONG& bytesUsed);
 std::vector<std::wstring> QueryWmiStringProperty(const std::wstring& wmiClass, const std::wstring& property, const std::wstring& whereClause);
-void RemoveWmiInstances(const std::wstring& wmiClass, CProgressDlg* pdlg, const std::wstring& whereClause = L"__PATH IS NOT NULL");
-bool CreateShadowCopy(const std::wstring& volumePath);
 
 // Disk utilities
 std::vector<std::wstring> GetDriveList(
@@ -78,19 +76,12 @@ bool FolderExists(const std::wstring& path) noexcept;
 bool DriveExists(const std::wstring& path, bool checkAccess = true) noexcept;
 bool IsLocalDrive(const std::wstring& path) noexcept;
 std::wstring GetVolumeName(const std::wstring& rootPath);
-using DeletionHandle = SmartPointer<HANDLE, decltype(&CloseHandle)>;
-using ScannedDirectoryPins = std::unordered_map<const CItem*, DeletionHandle>;
-DeletionHandle OpenScannedEntry(const CItem* item, const std::wstring& path, bool remove, DWORD share);
-bool PinScannedDirectory(CItem* dir, ScannedDirectoryPins& pins, std::vector<CItem*>& refresh);
-bool DeleteEntry(HANDLE handle);
-
 // Path utilities
 std::wstring QueryDosDevicePath(const std::wstring& drive);
 bool IsSUBSTedDrive(const std::wstring& drive);
 inline auto GetDrive(const std::wstring_view& sv) { return std::wstring{ sv.substr(0, 2) }; }
 
 // Hibernation
-void DisableHibernate() noexcept;
 bool IsHibernateEnabled() noexcept;
 bool IsStorageSenseAvailable() noexcept;
 
@@ -104,14 +95,6 @@ void RunElevated(const std::wstring& cmdLine, bool waitForExit = false);
 // SID helpers
 std::wstring GetNameFromSid(PSID sid);
 
-// Compression
-bool CompressFileAllowed(const std::wstring& volumeName, CompressionAlgorithm algorithm);
-bool CompressFile(const std::wstring& filePath, CompressionAlgorithm algorithm);
-bool SparsifyFile(const std::wstring& path, CProgressDlg* pdlg = nullptr,
-    ULONGLONG chunkSize = wds::Mi, ULONGLONG minZeroRunSize = 64ull * wds::Ki);
-DWORD CreateHardlinkFromFile(const std::wstring& sourcePath, const std::wstring& targetPath,
-    const CProgressDlg& progress);
-
 // File hashing
 class CItem;
 HRESULT OpenMtpStream(const CItem* item, CComPtr<IStream>& stream);
@@ -121,7 +104,6 @@ std::wstring ComputeFileHashes(const CItem* item, CProgressDlg* pProgressDlg);
 
 // Process priority and VHD optimization
 void SetProcessPriority(int level) noexcept;
-bool OptimizeVhd(const std::wstring& vhdPath) noexcept;
 
 // Drive mappings
 void CopyAllDriveMappings() noexcept;

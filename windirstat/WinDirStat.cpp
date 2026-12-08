@@ -49,43 +49,19 @@ CIconHandler* CDirStatApp::GetIconHandler()
     return &m_iconList;
 }
 
-void CDirStatApp::RestartApplication(const bool resetPreferences)
+void CDirStatApp::RestartApplication()
 {
-    // Clear preferences if requested
-    if (resetPreferences)
-    {
-        // Only clean up registry preferences if not in portable mode
-        if (!InPortableMode())
-        {
-            RegDeleteTree(HKEY_CURRENT_USER, L"Software\\DriveToolkit");
-        }
-
-        // Enable portable mode by creating the file
-        if (InPortableMode())
-        {
-            const std::wstring ini = GetAppFileName(L"ini");
-            DeleteFile(ini.c_str());
-            SetPortableMode(true);
-        }
-    }
-
     // First, try to create the suspended process
     STARTUPINFO si = { .cb = sizeof(si) };
     PROCESS_INFORMATION pi = {};
     if (const bool success = CreateProcess(GetAppFileName().c_str(), nullptr, nullptr, nullptr, false,
-        resetPreferences ? 0 : CREATE_SUSPENDED, nullptr, nullptr, &si, &pi); !success)
+        CREATE_SUSPENDED, nullptr, nullptr, &si, &pi); !success)
     {
         DisplayError(Localization::Format(IDS_PROCESS_FAILEDss, GetAppFileName(), TranslateError()));
         return;
     }
 
     AllowSetForegroundWindow(pi.dwProcessId);
-
-    // If resetting preference, hard exit to prevent saving settings
-    if (resetPreferences)
-    {
-        ExitProcess(0);
-    }
 
     // We _send_ the WM_CLOSE here to ensure that all COptions settings
     // like column widths and so on are saved before the new instance is resumed.
@@ -173,41 +149,25 @@ bool CDirStatApp::InPortableMode()
     return IsForcedPortableMode() || GetFileAttributes(GetAppFileName(L"ini").c_str()) != INVALID_FILE_ATTRIBUTES;
 }
 
-DWORD CDirStatApp::SetPortableMode(const bool enable, const bool onlyOpen)
+DWORD CDirStatApp::SetPortableMode(const bool onlyOpen)
 {
     const std::wstring ini = GetAppFileName(L"ini");
-    if (enable)
+    // Enable portable mode by creating the file
+    const SmartPointer iniHandle(CloseHandle, CreateFile(ini.c_str(), GENERIC_WRITE | GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr, onlyOpen ? OPEN_EXISTING : OPEN_ALWAYS , 0, nullptr));
+    if (iniHandle != INVALID_HANDLE_VALUE)
     {
-        // Enable portable mode by creating the file
-        const SmartPointer iniHandle(CloseHandle, CreateFile(ini.c_str(), GENERIC_WRITE | GENERIC_READ,
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-            nullptr, onlyOpen ? OPEN_EXISTING : OPEN_ALWAYS , 0, nullptr));
-        if (iniHandle != INVALID_HANDLE_VALUE)
-        {
-            // Open successful, set up settings to store to file
-            PersistedSetting::UseIniStorage(ini);
-            return ERROR_SUCCESS;
-        }
-
-        const DWORD error = GetLastError();
-
-        // Forced portable mode must keep using local settings even on read-only media.
-        if (IsForcedPortableMode()) PersistedSetting::UseIniStorage(ini);
-        else PersistedSetting::UseRegistryStorage();
-        return error;
-    }
-
-    // Attempt to remove file succeeded
-    if (DeleteFile(ini.c_str()) != 0 || GetLastError() == ERROR_FILE_NOT_FOUND)
-    {
-        PersistedSetting::UseRegistryStorage();
+        // Open successful, set up settings to store to file
+        PersistedSetting::UseIniStorage(ini);
         return ERROR_SUCCESS;
     }
 
     const DWORD error = GetLastError();
 
-    // Deletion failed  - go back to ini mode
-    PersistedSetting::UseIniStorage(ini);
+    // Forced portable mode must keep using local settings even on read-only media.
+    if (IsForcedPortableMode()) PersistedSetting::UseIniStorage(ini);
+    else PersistedSetting::UseRegistryStorage();
     return error;
 }
 
@@ -391,7 +351,7 @@ bool CDirStatApp::InitInstance()
     Localization::LoadResource(MAKELANGID(LANG_ENGLISH, SUBLANG_NEUTRAL));
 
     // A portable executable creates its INI; other executables use an existing INI when available.
-    SetPortableMode(true, !IsForcedPortableMode());
+    SetPortableMode(!IsForcedPortableMode());
 
     COptions::LoadAppSettings();
     SetProcessPriority(COptions::ProcessPriority);
@@ -594,96 +554,4 @@ void CDirStatApp::OnReportBug()
 {
     ShellExecute(GetMainWindowHandle(), L"open", Localization::LookupNeutral(IDS_URL_REPORT_BUG).c_str(),
         nullptr, nullptr, SW_SHOWNORMAL);
-}
-
-void CDirStatApp::LegacyUninstall()
-{
-    namespace fs = std::filesystem;
-    std::error_code ec;
-
-    // Kill WinDirStat processes based on executable name
-    if (const SmartPointer snap(CloseHandle, CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)); snap.IsValid())
-    {
-        const std::wstring exeName = wds::strWinDirStat;
-        PROCESSENTRY32W pe{ .dwSize = sizeof(pe) };
-        for (bool hasProcess = Process32First(snap, &pe); hasProcess; hasProcess = Process32Next(snap, &pe))
-        {
-            if (_wcsnicmp(pe.szExeFile, exeName.c_str(), exeName.size()) != 0 ||
-                pe.th32ProcessID == GetCurrentProcessId()) continue;
-
-            SmartPointer h(CloseHandle, OpenProcess(PROCESS_TERMINATE, false, pe.th32ProcessID));
-            if (h.IsValid()) TerminateProcess(h, 0);
-        }
-    }
-
-    // Collect all registry keys from HKLM and HKU
-    struct RegInfo { HKEY rootKey; std::wstring subKey; };
-    std::vector<RegInfo> regKeys;
-
-    // Add HKLM key
-    regKeys.push_back({ HKEY_LOCAL_MACHINE, wds::strUninstall });
-
-    // Add HKU keys for all users
-    if (CRegKey key; key.Open(HKEY_USERS, nullptr, KEY_ENUMERATE_SUB_KEYS) == ERROR_SUCCESS)
-    {
-        std::array<WCHAR, SECURITY_MAX_SID_STRING_CHARACTERS> sidName;
-        for (DWORD sidSize = static_cast<DWORD>(sidName.size()), i = 0;
-            key.EnumKey(i, sidName.data(), &sidSize) == ERROR_SUCCESS;
-            i++, sidSize = static_cast<DWORD>(sidName.size()))
-        {
-            regKeys.push_back({ HKEY_USERS, std::wstring(sidName.data()) + L"\\" + wds::strUninstall });
-        }
-    }
-
-    // Process all registry keys - query InstallLocation, clean up files, and delete registry keys
-    for (const auto& regInfo : regKeys)
-    {
-        CRegKey key;
-        if (key.Open(regInfo.rootKey, regInfo.subKey.c_str(), KEY_READ) != ERROR_SUCCESS) continue;
-
-        // Query InstallLocation
-        std::array<WCHAR, MAX_PATH> installPath;
-        ULONG size = static_cast<ULONG>(installPath.size());
-        if (key.QueryStringValue(L"InstallLocation", installPath.data(), &size) == ERROR_SUCCESS)
-        {
-            // Clean up installation directory
-            if (fs::path dir(installPath.data()); fs::exists(dir))
-            {
-                for (auto& file : fs::directory_iterator(dir, ec))
-                {
-                    auto fname = MakeLower(file.path().filename().wstring());
-                    if (fname.starts_with(L"wdsh") || fname.starts_with(L"wdsr") ||
-                        fname.starts_with(L"windirstat") || fname == L"uninstall.exe")
-                    {
-                        fs::remove(file, ec);
-                    }
-                }
-                if (fs::is_empty(dir, ec)) fs::remove(dir, ec);
-            }
-        }
-
-        // Delete registry key
-        SHDeleteKey(regInfo.rootKey, regInfo.subKey.c_str());
-    }
-
-    // Remove shortcuts and start menu items for all users
-    constexpr auto startMenuLocation = L"Microsoft\\Windows\\Start Menu\\Programs\\WinDirStat";
-    CComHeapPtr<wchar_t> usersPath;
-    if (SHGetKnownFolderPath(FOLDERID_UserProfiles, 0, nullptr, &usersPath) != S_OK) return;
-    if (const fs::path usersDir(static_cast<LPWSTR>(usersPath)); fs::exists(usersDir, ec))
-    {
-        for (auto& userDir : fs::directory_iterator(usersDir, ec))
-        {
-            if (!userDir.is_directory()) continue;
-
-            fs::remove(userDir.path() / L"Desktop\\WinDirStat.lnk", ec);
-            fs::remove_all(userDir.path() / L"AppData\\Roaming" / startMenuLocation, ec);
-        }
-    }
-
-    // Remove ProgramData start menu items
-    std::array<WCHAR, MAX_PATH> programData;
-    if (SHGetFolderPath(nullptr, CSIDL_COMMON_APPDATA, nullptr, 0, programData.data()) != S_OK) return;
-    fs::remove_all(fs::path(programData.data()) / startMenuLocation, ec);
-    ExitProcess(0);
 }

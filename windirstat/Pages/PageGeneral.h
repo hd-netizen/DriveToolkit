@@ -55,7 +55,6 @@ inline std::span<const RouteEntry> CPageGeneral::Routes()
         Route::Control<&OnSettingChanged>(BN_CLICKED, IDC_COLUMN_AUTOSIZE),
         Route::Control<&OnSettingChanged>(BN_CLICKED, IDC_CONTEXT_MENU),
         Route::Control<&OnSettingChanged>(BN_CLICKED, IDC_FULL_ROW_SELECTION),
-        Route::Control<&OnSettingChanged>(BN_CLICKED, IDC_PORTABLE_MODE),
         Route::Control<&OnSettingChanged>(BN_CLICKED, IDC_SHOW_GRID),
         Route::Control<&OnSettingChanged>(BN_CLICKED, IDC_SHOW_STRIPES, IDC_SHOW_TIME_SECONDS),
         Route::Control<&OnSettingChanged>(BN_CLICKED, IDC_SIZE_SUFFIXES),

@@ -24,7 +24,7 @@ std::optional<std::wstring> CDialog::PickFile(const FilePickerMode mode, std::ws
     dialog.nMaxFile = static_cast<DWORD>(file.size());
     dialog.lpstrDefExt = L"csv";
     dialog.Flags = OFN_EXPLORER | OFN_DONTADDTORECENT |
-        (mode == FilePickerMode::Open ? OFN_PATHMUSTEXIST : OFN_OVERWRITEPROMPT);
+        (mode == FilePickerMode::Open ? OFN_PATHMUSTEXIST : OFN_PATHMUSTEXIST | OFN_NOTESTFILECREATE);
     if (!(mode == FilePickerMode::Open ? GetOpenFileNameW(&dialog) : GetSaveFileNameW(&dialog)))
         return std::nullopt;
     return file.c_str();

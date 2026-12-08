@@ -563,7 +563,7 @@ static constexpr size_t ReportBufferSize = 64 * 1024;
 // Open the report file, or standard output when the path is a dash.
 static std::ofstream OpenReport(const std::wstring& path)
 {
-    if (path != L"-") return std::ofstream(path, std::ios::binary);
+    if (path != L"-") return std::ofstream(path, std::ios::binary | std::ios::noreplace);
     const int fd = _fileno(stdout);
     if (fd < 0 || _setmode(fd, _O_BINARY) == -1) return {};
     return std::ofstream(stdout);

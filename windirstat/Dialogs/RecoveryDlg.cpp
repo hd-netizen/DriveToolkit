@@ -547,16 +547,6 @@ void RecoveryDlg::OnRecover()
         DisplayError(ErrorText(failure));
         return;
     }
-    // A same-volume pair shares one volume GUID; remember approval for this dialog session.
-    const auto& source = m_volume->Name();
-    if (_wcsnicmp(destination.c_str(), source.c_str(), source.size()) == 0 &&
-        std::ranges::none_of(m_confirmedVolumes, [&](const auto& volume)
-        { return _wcsicmp(volume.c_str(), source.c_str()) == 0; }))
-    {
-        if (CMessageBoxDlg::Show(Localization::Lookup(IDS_RECOVERY_SAME_VOLUME_CONFIRM),
-            MB_YESNO | MB_ICONWARNING, this) != IDYES) return;
-        m_confirmedVolumes.push_back(source);
-    }
     for (const auto index : selected) m_outcomes[index].clear();
     m_list.Invalidate(false);
     m_recovering = true;

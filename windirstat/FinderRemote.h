@@ -11,12 +11,6 @@
 
 class CProgressDlg;
 
-struct RemoteDeleteResult
-{
-    std::wstring error;
-    std::vector<CItem*> refresh;
-};
-
 class FinderRemote final : public Finder
 {
 public:
@@ -43,7 +37,6 @@ public:
     void UseFlatListing(bool flat) noexcept { m_flat = flat; }
 
     static bool PrepareRefresh(std::vector<CItem*>& items, std::unordered_set<const CItem*>& missing);
-    static RemoteDeleteResult Delete(std::span<CItem* const> items, CProgressDlg* progress, bool emptyOnly = false);
 
 private:
     struct Entry

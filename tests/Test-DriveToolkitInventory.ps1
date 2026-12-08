@@ -19,13 +19,28 @@ try {
     foreach ($file in $files.Keys) {
         [System.IO.File]::WriteAllText($file, $files[$file])
     }
-    $arguments = '/inventoryto "{0}" "{1}"' -f $destination, $source
-    $process = Start-Process -FilePath $exe -ArgumentList $arguments -PassThru
-    if (!$process.WaitForExit(60000)) {
-        $process.Kill()
-        throw 'The portable scan timed out.'
+    function Invoke-Toolkit([string]$arguments) {
+        $process = Start-Process -FilePath $exe -ArgumentList $arguments -PassThru
+        if (!$process.WaitForExit(60000)) {
+            $process.Kill()
+            throw 'DriveToolkit timed out.'
+        }
+        return $process.ExitCode
     }
-    if ($process.ExitCode -ne 0) { throw "Scan exited with code $($process.ExitCode)" }
+
+    $exitCode = Invoke-Toolkit ('/inventoryto "{0}" "{1}"' -f $destination, $source)
+    if ($exitCode -ne 0) { throw "Scan exited with code $exitCode" }
+
+    # CLI report destinations must never replace a file, even when it is in the scan.
+    $guard = Join-Path $fixture 'must survive.txt'
+    [System.IO.File]::WriteAllText($guard, 'preserve this content')
+    $exitCode = Invoke-Toolkit ('/saveto "{0}" "{1}"' -f $guard, $source)
+    if ($exitCode -ne 1 -or [System.IO.File]::ReadAllText($guard) -cne 'preserve this content') {
+        throw 'Legacy report export failed to protect an existing file.'
+    }
+    $exitCode = Invoke-Toolkit ('/inventoryto "{0}" "{1}"' -f $destination, $source)
+    if ($exitCode -ne 1) { throw 'The inventory command accepted an existing destination directory.' }
+    if ((Invoke-Toolkit '/legacyuninstall') -ne 1) { throw 'Legacy uninstall was accepted.' }
 
     $required = @('Summary.txt', 'Directory_Tree.txt', 'Directory_Summary.csv', 'All_Files.csv',
         'File_Types.csv', 'Largest_Files.csv', 'Recovery_Candidates.csv', 'Scan_Errors.txt', 'Export_Manifest.json')

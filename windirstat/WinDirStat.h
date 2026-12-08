@@ -33,7 +33,7 @@ public:
 
     static bool InPortableMode();
     static bool IsForcedPortableMode();
-    DWORD SetPortableMode(bool enable, bool onlyOpen = false);
+    DWORD SetPortableMode(bool onlyOpen);
 
     bool IsFollowingAllowed(DWORD reparseTag = 0) const;
 
@@ -44,9 +44,8 @@ public:
     CIconHandler* GetIconHandler();
 
     static void LaunchHelp();
-    void RestartApplication(bool resetPreferences = false);
+    void RestartApplication();
 
-    static void LegacyUninstall();
     static std::tuple<ULONGLONG, ULONGLONG> GetFreeDiskSpace(const std::wstring& pszRootPath);
     static CDirStatApp* Get() { return &s_singleton; }
     const std::wstring& GetInventoryPath() const { return m_inventoryPath; }

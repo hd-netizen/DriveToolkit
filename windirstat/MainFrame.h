@@ -162,8 +162,6 @@ public:
 
     void InitialShowWindow();
     void InvokeInMessageThread(std::function<void()> callback) const;
-    bool RouteCommand(UINT nID, int nCode, void* pExtra, bool execute = true) override;
-    bool PreprocessMessage(MSG* pMsg) override;
 
     void RestoreVisualizationPane(bool force = false);
     void ExpandFileTabbedView();
@@ -194,8 +192,6 @@ public:
     bool IsScanSuspended() const { return m_scanSuspend; }
 
     void UpdateProgress();
-    void UpdateDynamicMenuItems(MenuRef menu, MenuRef menuHeader = nullptr) const;
-    std::pair<MenuRef, int> LocateNamedMenu(MenuRef menu, const std::wstring& subMenuText, bool removeItems = true) const;
 
     void SetLogicalFocus(LOGICAL_FOCUS lf);
     LOGICAL_FOCUS GetLogicalFocus() const { return m_logicalFocus; }
@@ -211,7 +207,6 @@ public:
     void DestroyProgress();
 
     void SetStatusPaneText(const CDC& cdc, CStatusBar::PaneId pane, const std::wstring& text, int minWidth = 0);
-    void UpdateCleanupMenu(MenuRef menu, bool triggerAsync = true);
 
     UINT_PTR m_timer = 0;           // Timer for updating the display
     bool m_progressVisible = false; // True while progress must be shown (either pacman or progress bar)
@@ -242,12 +237,6 @@ public:
     TBPFLAG m_taskbarButtonPreviousState = TBPF_INDETERMINATE;
 
     // Cached values for cleanup menu queries (updated asynchronously)
-    ULONGLONG m_recycleBinItems = 0;
-    ULONGLONG m_recycleBinBytes = 0;
-    ULONGLONG m_shadowCopyCount = 0;
-    ULONGLONG m_shadowCopyBytes = 0;
-    std::future<std::array<ULONGLONG, 4>> m_cleanupQuery;
-    std::jthread m_cleanupThread;
 
 static std::span<const RouteEntry> Routes();
 
@@ -264,8 +253,6 @@ protected:
     LRESULT OnCallbackRequest(WPARAM, LPARAM lParam);
     void OnTimer(UINT_PTR nIDEvent);
     void OnClose();
-    void OnInitMenuPopup(MenuRef pPopupMenu, UINT nIndex, bool bSysMenu);
-    LRESULT OnMenuCommand(WPARAM position, LPARAM menuHandle);
     void OnSize(UINT nType, int cx, int cy);
     void OnUpdateViewShowVisualization(CCmdUI* pCmdUI) const;
     void OnUpdateViewTreeMapSize(CCmdUI* pCmdUI);
@@ -296,9 +283,6 @@ protected:
     void OnUpdateViewToolBarSize(CCmdUI* pCmdUI) const;
     void OnViewFontSize(UINT commandId);
     void OnUpdateViewFontSize(CCmdUI* pCmdUI) const;
-    void OnAdvancedShadowCopy(UINT nID);
-    void OnAdvancedDefrag(UINT nID);
-    void OnAdvancedChkdsk(UINT nID);
     void OnToolsWatcher() const;
     void OnWatcherStart();
     void OnUpdateWatcherStart(CCmdUI* pCmdUI);
@@ -312,7 +296,6 @@ protected:
     void OnUpdateToolsRecovery(CCmdUI* pCmdUI) const;
     void OnToolsTab(UINT commandId) const;
     void OnUpdateToolsTab(CCmdUI* pCmdUI) const;
-    void UpdateToolsMenu(MenuRef menu) const;
     void OnViewWindowLayout();
     void OnConfigure();
     void OnDestroy();
@@ -420,8 +403,6 @@ inline std::span<const RouteEntry> CMainFrame::Routes()
         Route::Window<&OnEndSession>(WM_ENDSESSION),
         Route::Window<&OnCreate>(WM_CREATE),
         Route::Window<&OnDestroy>(WM_DESTROY),
-        Route::Window<&OnInitMenuPopup>(WM_INITMENUPOPUP),
-        Route::Window<&OnMenuCommand>(WM_MENUCOMMAND),
         Route::Window<&OnSize>(WM_SIZE),
         Route::Window<&OnSysColorChange>(WM_SYSCOLORCHANGE),
         Route::Window<&OnSettingChange>(WM_SETTINGCHANGE),

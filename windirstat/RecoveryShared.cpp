@@ -173,15 +173,15 @@ std::wstring RecoveryShared::ValidateDestination(const std::wstring& folder)
     DWORD size = GetFinalPathNameByHandleW(directory, path.data(), static_cast<DWORD>(path.size()),
         FILE_NAME_NORMALIZED | VOLUME_NAME_GUID);
 
-    // Network shares have no local volume GUID; DOS naming resolves mapped drives to canonical UNC paths.
-    if (size == 0) size = GetFinalPathNameByHandleW(directory, path.data(), static_cast<DWORD>(path.size()),
-        FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
     if (size == 0) throw Failure{ {}, GetLastError() };
     if (size >= path.size()) throw Failure{ {}, ERROR_FILENAME_EXCED_RANGE };
     std::wstring canonical(path.data(), size);
     const auto end = canonical.find(L'}');
-    if ((!canonical.starts_with(L"\\\\?\\Volume{") || end == std::wstring::npos) &&
-        !canonical.starts_with(L"\\\\?\\UNC\\")) throw Failure{ {}, ERROR_DIRECTORY };
+    if (!canonical.starts_with(L"\\\\?\\Volume{") || end == std::wstring::npos)
+        throw Failure{ {}, ERROR_DIRECTORY };
+    const auto root = canonical.substr(0, end + 1) + L"\\";
+    if (_wcsicmp(root.c_str(), Name().c_str()) == 0)
+        throw Failure{ {}, ERROR_NOT_SAME_DEVICE };
     BY_HANDLE_FILE_INFORMATION info = {};
     if (!GetFileInformationByHandle(directory, &info)) throw Failure{ {}, GetLastError() };
     if (!(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) throw Failure{ {}, ERROR_DIRECTORY };
@@ -329,20 +329,16 @@ RecoveryShared::OutputFile::OutputFile(const std::wstring& folder, const Record&
 
     // Keep record identifiers on temporary files so completed files retain their recovered names.
     m_path = (std::filesystem::path(folder) / SafeName(record.name)).wstring();
-    auto temporary = (std::filesystem::path(folder) /
-        std::format(L"{}-{}.partial", record.number, record.sequence)).wstring();
+    GUID id{};
+    if (const auto hr = CoCreateGuid(&id); FAILED(hr)) throw Failure{ {}, static_cast<DWORD>(hr) };
+    std::array<wchar_t, 40> idText{};
+    if (StringFromGUID2(id, idText.data(), static_cast<int>(idText.size())) == 0)
+        throw Failure{ {}, ERROR_INVALID_NAME };
+    auto temporary = (std::filesystem::path(folder) / idText.data()).wstring() + L".partial";
     if (_wcsicmp(temporary.c_str(), m_path.c_str()) == 0) temporary += L".partial";
     m_file = CreateFileW(temporary.c_str(), GENERIC_WRITE | DELETE,
         0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (!m_file.IsValid()) throw Failure{ {}, GetLastError() };
-}
-
-RecoveryShared::OutputFile::~OutputFile()
-{
-    // Delete an unfinished temporary file when recovery exits before commit.
-    if (m_committed) return;
-    FILE_DISPOSITION_INFO info{ TRUE };
-    SetFileInformationByHandle(m_file, FileDispositionInfo, &info, sizeof(info));
 }
 
 void RecoveryShared::OutputFile::Write(const std::span<const BYTE> bytes, Progress& progress) const
@@ -372,5 +368,4 @@ void RecoveryShared::OutputFile::Commit(const std::function<void()>& check,
     std::memcpy(rename.FileName, m_path.data(), rename.FileNameLength);
     if (!SetFileInformationByHandle(m_file, FileRenameInfo, &rename, static_cast<DWORD>(size)))
         throw Failure{ {}, GetLastError() };
-    m_committed = true;
 }

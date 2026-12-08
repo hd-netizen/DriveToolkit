@@ -138,7 +138,6 @@ protected:
     {
     public:
         OutputFile(const std::wstring& folder, const Record& record);
-        ~OutputFile();
         void Write(std::span<const BYTE> bytes, Progress& progress) const;
 
         const std::wstring& Path() const
@@ -153,7 +152,6 @@ protected:
     private:
         std::wstring m_path;
         SmartPointer<HANDLE, decltype(&CloseHandle)> m_file{ CloseHandle };
-        bool m_committed = false;
     };
 
     using Handle = SmartPointer<HANDLE, decltype(&CloseHandle)>;

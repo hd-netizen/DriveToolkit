@@ -26,6 +26,8 @@ jobs:
         with:
           fetch-depth: 0
       - uses: microsoft/setup-msbuild@v2
+      - name: Check for file deletion and overwrite primitives
+        run: python tests/Test-SafetySurface.py
       - name: Compile
         shell: pwsh
         run: |

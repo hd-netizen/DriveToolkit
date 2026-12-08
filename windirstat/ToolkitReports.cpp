@@ -56,7 +56,7 @@ void WriteText(const std::filesystem::path& path, std::string_view text)
 {
     std::ofstream stream;
     stream.exceptions(std::ios::badbit | std::ios::failbit);
-    stream.open(path, std::ios::binary);
+    stream.open(path, std::ios::binary | std::ios::noreplace);
     stream << text;
     stream.close();
 }

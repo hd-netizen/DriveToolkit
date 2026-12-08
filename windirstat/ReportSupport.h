@@ -84,7 +84,7 @@ private:
             filename.insert(filename.rfind('.'), "_part" + std::string(number.size() < 3 ? 3 - number.size() : 0, '0') + number);
         }
         m_stream.exceptions(std::ios::badbit | std::ios::failbit);
-        m_stream.open(m_directory / filename, std::ios::binary);
+        m_stream.open(m_directory / filename, std::ios::binary | std::ios::noreplace);
         if (!m_header.empty()) m_stream << m_header << "\r\n";
         m_rowsInPart = 0;
     }

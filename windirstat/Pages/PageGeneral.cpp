@@ -72,13 +72,6 @@ void CPageGeneral::InitializePage()
     const int darkMode = std::clamp<int>(COptions::DarkMode, std::to_underlying(DM_DISABLED), std::to_underlying(DM_USE_WINDOWS));
     SetCheckedRadioButton(IDC_DARK_MODE_DISABLED, IDC_DARK_MODE_USE_WINDOWS, IDC_DARK_MODE_DISABLED + darkMode);
 
-    SetChecked(IDC_PORTABLE_MODE, CDirStatApp::InPortableMode());
-
-    if (auto pWnd = GetDlgItem(IDC_PORTABLE_MODE); pWnd != nullptr && CDirStatApp::IsForcedPortableMode())
-    {
-        pWnd.EnableWindow(false);
-    }
-
     for (const auto& language : Localization::GetLanguageList())
     {
         const int i = m_combo.AddString(GetLocaleLanguage(language));
@@ -105,7 +98,6 @@ std::optional<CPropertyPage::ValidationError> CPageGeneral::PrepareSettings()
     assert(sheet != nullptr);
     sheet->SetRestartRequired(darkMode, language);
     const auto checkboxes = ReadBinds(CheckboxBindings).value();
-    const bool portableMode = IsChecked(IDC_PORTABLE_MODE);
 
     const bool formattingChanged = BindsChanged(checkboxes,
         { &COptions::UseWindowsLocaleSetting, &COptions::ShowTimeSeconds });
@@ -116,13 +108,8 @@ std::optional<CPropertyPage::ValidationError> CPageGeneral::PrepareSettings()
     Stage(COptions::DarkMode, darkMode);
 
     Stage(COptions::LanguageId, language);
-    StageEffect([portableMode, listChanged, formattingChanged]
+    StageEffect([listChanged, formattingChanged]
     {
-        if (const DWORD error = CDirStatApp::Get()->SetPortableMode(portableMode); error != ERROR_SUCCESS)
-        {
-            DisplayError(TranslateError(error));
-        }
-
         // Update the main window title to reflect portable mode and elevation status
         CMainFrame::Get()->SetBaseTitle(CMainFrame::GetFullBaseTitle());
 

@@ -329,19 +329,7 @@ void CTreeListControl::OnItemDoubleClick(const int i)
     auto* treeItem = GetItem(i);
     if (treeItem == nullptr) return;
 
-    // Get the linked item (for most controls this is the same as the tree item)
-    const auto* item = treeItem->GetLinkedItem();
-
-    // If it's a file, open it unless deletions still run
-    if (item != nullptr && item->IsTypeOrFlag(IT_FILE))
-    {
-        if (!CWinDirStatModel::Get()->IsDeleting()) CWinDirStatModel::OpenItem(item);
-    }
-    else
-    {
-        // Otherwise, toggle expansion
-        ToggleExpansion(i);
-    }
+    ToggleExpansion(i);
 }
 
 void CTreeListControl::InsertItem(const int i, CTreeListItem* item)
@@ -896,7 +884,6 @@ void CTreeListControl::OnItemContextMenu(const CPoint pt)
     {
         sub.Remove(0); // Remove "Expand/Collapse" item
         sub.Remove(0); // Remove separator
-        sub.SetDefaultItem(ID_CLEANUP_OPEN_SELECTED);
     }
     else
     {
@@ -904,16 +891,6 @@ void CTreeListControl::OnItemContextMenu(const CPoint pt)
         sub.Modify(ID_POPUP_TOGGLE, MF_BYCOMMAND | MF_STRING, ID_POPUP_TOGGLE, command);
         sub.SetDefaultItem(ID_POPUP_TOGGLE);
     }
-
-    // Deduplicating with hardlinks is only valid in the duplicate list, where
-    // entries are confirmed to share identical content; hide it elsewhere
-    if (m_logicalFocus != LF_DUPELIST)
-    {
-        sub.Remove(ID_CLEANUP_CREATE_HARDLINK, MF_BYCOMMAND);
-    }
-
-    // Update dynamic menu items
-    CMainFrame::Get()->UpdateDynamicMenuItems(sub, m_contextMenu);
 
     // Show popup menu and act accordingly.
     //

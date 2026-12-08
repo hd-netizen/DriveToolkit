@@ -58,7 +58,6 @@ private:
     std::array<std::wstring, 4> m_tooltipText;
     std::vector<SmartPointer<HICON, decltype(&DestroyIcon)>> m_icons;
     std::vector<std::wstring> m_roots;
-    std::vector<std::wstring> m_confirmedVolumes;
     std::wstring m_root;
     std::unique_ptr<RecoveryShared> m_volume;
     RecoveryShared::ScanResult m_scan;

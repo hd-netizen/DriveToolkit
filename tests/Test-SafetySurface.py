@@ -1,0 +1,23 @@
+"""Guard DriveToolkit production code against reintroducing file deletion or replacement."""
+import re
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[1] / "windirstat"
+forbidden = re.compile(
+    r"\b(?:DeleteFile[AW]?|RemoveDirectory[AW]?|SHEmptyRecycleBin[AW]?|"
+    r"FileDispositionInfo(?:Ex)?|MOVEFILE_REPLACE_EXISTING|"
+    r"TRUNCATE_EXISTING|CREATE_ALWAYS|FO_DELETE|FO_MOVE)\b"
+    r"|->(?:DeleteItems|MoveItems|RunUserDefinedCleanup)\s*\("
+    r"|\b(?:std::filesystem|fs)::remove(?:_all)?\s*\("
+)
+failures = []
+for path in root.rglob("*"):
+    if path.suffix not in {".cpp", ".h", ".rc"}:
+        continue
+    for line_number, line in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), 1):
+        if match := forbidden.search(line):
+            failures.append(f"{path.relative_to(root)}:{line_number}: {match.group()}")
+
+if failures:
+    raise SystemExit("\n".join(failures))
+print("No explicit file deletion, shell move or overwrite primitives found in production source.")

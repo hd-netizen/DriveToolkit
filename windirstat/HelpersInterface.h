@@ -94,20 +94,6 @@ class CItem;
 class CProgressDlg;
 PIDLIST_ABSOLUTE CreateShellPidl(const std::wstring& path);
 PIDLIST_ABSOLUTE CreateShellPidl(const CItem* item);
-CComPtr<IShellItemArray> CreateShellItemArray(const std::vector<CItem*>& items, const CProgressDlg* progress = nullptr,
-    bool partial = false);
-
-// Shell file operation; performing one tied to a progress dialog returns ERROR_CANCELLED when either side cancels
-CComPtr<IFileOperation> CreateFileOperation(HWND owner, DWORD flags);
-using ScannedShellFiles = std::unordered_map<std::wstring, const CItem*>; // keyed by lower-case long path
-HRESULT PerformFileOperation(IFileOperation* operation, DWORD flags, const CProgressDlg& progress,
-    const ScannedShellFiles* scannedFiles = nullptr);
-
-// Context menu
-constexpr auto CONTENT_MENU_MINCMD = 0x1ul;
-constexpr auto CONTENT_MENU_MAXCMD = 0x7FFFul; // Application commands begin at 0x8000.
-CComPtr<IContextMenu> GetContextMenu(const std::vector<CItem*>& items);
-
 // Application info
 std::wstring GetAppTitle();
 std::wstring GetAppFileName(const std::wstring& ext = L"");

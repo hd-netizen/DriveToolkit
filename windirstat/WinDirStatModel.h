@@ -113,32 +113,21 @@ public:
     const std::unordered_set<std::wstring>& GetHighlightExtensions() const { return m_highlightExtensions; }
 
     void UnlinkRoot();
-    bool UserDefinedCleanupWorksForItem(USERDEFINEDCLEANUP* udc, const CItem* item) const;
-    void RunUserDefinedCleanup(size_t index);
     void StartScanningEngine(std::vector<CItem*> items);
     enum StopReason : uint8_t { Default, Stop, Abort };
     void StopScanningEngine(StopReason stopReason = Stop);
     void RefreshItem(const std::vector<CItem*>& item) const;
     void RefreshItem(CItem* item) const { RefreshItem(std::vector{ item }); }
 
-    static void OpenItem(const CItem* item, const std::wstring& verb = {});
 
     void RecurseRefreshReparsePoints(CItem* items) const;
     void RebuildExtensionData();
     void RebuildRegisteredExtensions();
-    bool IsDeleting() const noexcept { return m_deleting; }
-    void CancelDeletions(bool abandon);
     void SetZoomItem(CItem* item);
-    void PerformUserDefinedCleanup(USERDEFINEDCLEANUP* udc, const CItem* item);
-    void RefreshAfterUserDefinedCleanup(const USERDEFINEDCLEANUP* udc, CItem* item, std::vector<CItem*> & refreshQueue) const;
-    void RecursiveUserDefinedCleanup(USERDEFINEDCLEANUP* udc, const std::wstring& rootPath, const std::wstring& currentPath);
-    static void CallUserDefinedCleanup(bool isDirectory, const std::wstring& format, const std::wstring& rootPath, const std::wstring& currentPath, bool showConsoleWindow, bool wait);
-    static std::wstring BuildUserDefinedCleanupCommandLine(const std::wstring& format, const std::wstring& rootPath, const std::wstring& currentPath);
     void PushReselectChild(CItem* item);
     CItem* PopReselectChild();
     void ClearReselectChildStack() { m_reselectChildStack.clear(); }
     bool IsReselectChildAvailable() const { return !m_reselectChildStack.empty(); }
-    static CompressionAlgorithm CompressionIdToAlg(UINT id);
     static bool FileTreeHasFocus();
     static bool DupeListHasFocus();
     static bool TopListHasFocus();
@@ -152,37 +141,7 @@ public:
     void NotifyPanes(MODEL_CHANGE change = MODEL_CHANGE_NONE, CItem* item = nullptr);
 
 private:
-    static bool TryOpenFileInExplorer(const CItem* item, const std::wstring& verb);
-    static bool ConfirmOperation(std::wstring_view operationId, Setting<bool>& prompt,
-        std::wstring_view detail = {});
-    static bool ConfirmOperation(std::wstring_view operationId, Setting<bool>& prompt,
-        std::span<CItem* const> affectedItems, std::wstring_view detail = {});
-    void RemoveLocalProfiles(std::wstring_view whereClause) const;
     void NotifyPanesExcept(CWnd* sender, MODEL_CHANGE change = MODEL_CHANGE_NONE, CItem* item = nullptr);
-
-    // Deletions queue in batches that one worker runs in order while the user selects more to delete; the scanned
-    // tree stays unchanged until the last batch ends and its items are refreshed
-    enum class DeletionKind : std::uint8_t { Remote, Shell, Native };
-    struct DeletionBatch
-    {
-        DeletionKind kind = DeletionKind::Native;
-        bool toTrashBin = false;
-        bool emptyOnly = false;
-        ULONGLONG estimate = 0;
-        std::vector<CItem*> items;
-    };
-    void RunDeletions(CProgressDlg& progress);
-    void FinishDeletions();
-    std::mutex m_deletionMutex;
-    std::deque<DeletionBatch> m_deletions;
-    std::vector<CItem*> m_deletionRefresh;
-    std::wstring m_deletionErrors;
-    std::unordered_set<const CItem*> m_deletionItems;
-    std::unique_ptr<CProgressDlg> m_deletionProgress;
-    bool m_deletionAborted = false;
-    bool m_deletionAbandoned = false;
-    bool m_deletionConfirming = false;
-    bool m_deleting = false;
 
     static CWinDirStatModel* s_singleton;
 
@@ -225,50 +184,19 @@ protected:
     void OnUpdateToolkitReport(CCmdUI* cmd) const;
     void OnLoadResults();
     void OnEditCopy();
-    void OnCleanupEmptyRecycleBin() const;
     void OnUpdateCentralHandler(CCmdUI* pCmdUI);
-    void OnUpdateCompressionHandler(CCmdUI* pCmdUI);
     void OnUpdateViewSpaceItem(CCmdUI* pCmdUI);
     void OnViewSpaceItem(UINT commandId);
     void OnTreeMapZoomIn();
     void OnTreeMapZoomOut();
     void OnTreeMapZoomReset();
-    void OnRemoveRoamingProfiles() const;
-    void OnRemoveLocalProfiles();
-    void OnDisableHibernateFile();
-    void OnExecuteDiskCleanupUtility();
-    void OnLaunchStorageSense();
-    void OnExecuteProgramsFeatures();
-    void OnExecuteDismAnalyze();
-    void OnExecuteDismReset();
-    void OnExecuteDism();
-    void OnExplorerSelect();
-    void OnCommandPromptHere();
-    void OnPowerShellHere();
-    void OnCleanupDelete(UINT id);
     void OnSearch();
-    void OnUpdateUserDefinedCleanup(CCmdUI* pCmdUI);
-    void OnUserDefinedCleanup(UINT id);
     void OnTreeMapSelectParent();
     void OnTreeMapReselectChild();
-    void OnCleanupOpenTarget();
-    void OnCleanupProperties();
     void OnComputeHash();
-    void OnCleanupCompress(UINT id);
-    void OnCleanupOptimizeVhd();
-    void OnScanWslDisk();
-    void OnCleanupSparsifyFile();
-    void OnCleanupRemoveEmpty();
-    void OnToolsSetDates();
     void OnScanSuspend();
     void OnScanResume();
     void OnScanStop();
-    void OnContextMenuExplore(UINT nID);
-    void OnRemoveShadowCopies() const;
-    void OnCleanupMoveTo();
-    void OnRemoveMarkOfTheWebTags();
-    void OnUpdateCreateHardlink(CCmdUI* pCmdUI);
-    void OnCreateHardlink();
     void OnFilterExcludeItem();
 };
 
@@ -296,26 +224,14 @@ inline std::span<const RouteEntry> CWinDirStatModel::Routes()
         Route::Update<&OnUpdateCentralHandler>(ID_TREEMAP_ZOOMOUT),
         Route::Command<&OnTreeMapZoomReset>(ID_TREEMAP_ZOOMRESET),
         Route::Update<&OnUpdateCentralHandler>(ID_TREEMAP_ZOOMRESET),
-        Route::Command<&OnExplorerSelect>(ID_CLEANUP_EXPLORER_SELECT),
-        Route::Update<&OnUpdateCentralHandler>(ID_CLEANUP_EXPLORER_SELECT),
-        Route::Command<&OnCommandPromptHere>(ID_CLEANUP_OPEN_IN_CONSOLE),
-        Route::Update<&OnUpdateCentralHandler>(ID_CLEANUP_OPEN_IN_CONSOLE),
-        Route::Command<&OnPowerShellHere>(ID_CLEANUP_OPEN_IN_PWSH),
-        Route::Update<&OnUpdateCentralHandler>(ID_CLEANUP_OPEN_IN_PWSH),
         Route::Command<&OnSearch>(ID_SEARCH),
         Route::Update<&OnUpdateCentralHandler>(ID_SEARCH),
         Route::Command<&OnTreeMapSelectParent>(ID_TREEMAP_SELECT_PARENT),
         Route::Update<&OnUpdateCentralHandler>(ID_TREEMAP_SELECT_PARENT),
         Route::Command<&OnTreeMapReselectChild>(ID_TREEMAP_RESELECT_CHILD),
         Route::Update<&OnUpdateCentralHandler>(ID_TREEMAP_RESELECT_CHILD),
-        Route::Command<&OnCleanupOpenTarget>(ID_CLEANUP_OPEN_SELECTED),
-        Route::Update<&OnUpdateCentralHandler>(ID_CLEANUP_OPEN_SELECTED),
-        Route::Command<&OnCleanupProperties>(ID_CLEANUP_PROPERTIES),
-        Route::Update<&OnUpdateCentralHandler>(ID_CLEANUP_PROPERTIES),
         Route::Command<&OnComputeHash>(ID_COMPUTE_HASH),
         Route::Update<&OnUpdateCentralHandler>(ID_COMPUTE_HASH),
-        Route::Command<&OnScanWslDisk>(ID_SCAN_WSL_DISK),
-        Route::Update<&OnUpdateCentralHandler>(ID_SCAN_WSL_DISK),
         Route::Command<&OnScanResume>(ID_SCAN_RESUME),
         Route::Update<&OnUpdateCentralHandler>(ID_SCAN_RESUME),
         Route::Command<&OnScanSuspend>(ID_SCAN_SUSPEND),
