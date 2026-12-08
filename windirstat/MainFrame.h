@@ -228,7 +228,8 @@ public:
 
     CWdsSplitterWnd m_subSplitter{ COptions::SubSplitterPos.Ptr() }; // Nested splitter holding two of the panes
     std::array<CWorkspaceButton, 10> m_navigation;
-    CWorkspaceButton m_scanButton, m_exportButton, m_recoverButton;
+    CWorkspaceButton m_scanButton, m_exportButton, m_recoverButton, m_graphButton;
+    bool m_workspaceScanSettled = false;
     unsigned m_workspacePage = 1;
     CRect m_workspace;
     bool CreateWorkspace();
@@ -387,7 +388,7 @@ inline std::span<const RouteEntry> CMainFrame::Routes()
 {
     static constexpr std::array entries
     {
-        Route::Control<&OnWorkspaceCommand>(BN_CLICKED, 33000, 33012),
+        Route::Control<&OnWorkspaceCommand>(BN_CLICKED, 33000, 33013),
         Route::Window<&OnWorkspacePaint>(WM_PAINT),
         Route::Command<&OnConfigure>(ID_CONFIGURE),
         Route::Command<&OnViewShowFileTypes>(ID_VIEW_SHOWFILETYPES),

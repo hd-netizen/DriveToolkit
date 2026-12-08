@@ -19,8 +19,10 @@ public:
     bool PreCreateWindow(CREATESTRUCT& cs) override;
     void OnDraw(CDC* pDC) override;
 
-GraphPane GetActivePaneType() const { return m_activePane; }
+    GraphPane GetActivePaneType() const { return m_activePane; }
     void SelectPane(GraphPane pane);
+    bool ShowsStorageCategories() const { return m_showStorageCategories; }
+    void ShowStorageCategories(bool show);
     void ShowVisualization(bool show);
     bool IsVisualizationShown() const { return m_showVisualization; }
     CGraphView* GetActiveView() const { return m_views[std::to_underlying(m_activePane)].get(); }
@@ -33,6 +35,7 @@ protected:
     std::array<std::unique_ptr<CGraphView>, 3> m_views{};
     GraphPane m_activePane = GraphPane::TreeMap;
     bool m_showVisualization = true;
+    bool m_showStorageCategories = true;
     unsigned int m_drawingSuspensionCount = 0;
 
 public:

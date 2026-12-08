@@ -220,6 +220,7 @@ public:
         L"ShowRemoveEmptyFoldersPrompt", true, CheckboxBind(IDC_PROMPT_REMOVE_EMPTY) };
     inline static Setting<bool> ShowMicrosoftProgress{ OptionsGeneral,
         L"ShowMicrosoftProgress", false, CheckboxBind(IDC_SHOW_MICROSOFT_PROGRESS) };
+    inline static Setting<bool> ShowStorageCategories{ OptionsGeneral, L"ShowStorageCategories", true };
     inline static Setting<bool> ShowFileTypes{ OptionsGeneral, L"ShowFileTypes", true };
     inline static Setting<bool> GroupUnregisteredTypes{ OptionsGeneral, L"GroupUnregisteredTypes", false };
     inline static Setting<bool> ShowFreeSpace{ OptionsGeneral, L"ShowFreeSpace", false };
@@ -333,7 +334,7 @@ public:
     inline static Setting<int> TreeMapMaxDepth{ OptionsTreeMap, L"TreeMapMaxDepth", 6, 1, 64 };
     inline static Setting<int> FolderHistoryCount{ OptionsDriveSelect,
         L"FolderHistoryCount", 10, 0, 100, IntegerBind(IDC_FOLDER_HISTORY_COUNT) };
-    inline static Setting<int> WindowLayout{ OptionsGeneral, L"WindowLayout", 0, 0, LayoutCount - 1 };
+    inline static Setting<int> WindowLayout{ OptionsGeneral, L"WindowLayout", 3, 0, LayoutCount - 1 };
     inline static Setting<RECT> AboutWindowRect{ OptionsGeneral, L"AboutWindowRect" };
     inline static Setting<RECT> DriveSelectWindowRect{ OptionsDriveSelect, L"WindowRect" };
     inline static Setting<RECT> CloudSelectWindowRect{ OptionsDriveSelect, L"CloudConnectionsRect" };

@@ -25,6 +25,7 @@ constexpr std::array NavLabels{ L"Overview", L"Disk Analyzer", L"Explorer", L"Tr
 constexpr UINT ScanButton = NavFirst + 10;
 constexpr UINT ExportButton = ScanButton + 1;
 constexpr UINT RecoverButton = ExportButton + 1;
+constexpr UINT GraphButton = RecoverButton + 1;
 
 enum Workspace { Overview, Analyzer, Explorer, Transfer, Audit, Duplicates, Discovery, Reports, Snapshots, Settings };
 
@@ -98,7 +99,8 @@ bool CMainFrame::CreateWorkspace()
     m_scanButton.active = true;
     return m_scanButton.Create(L"Scan drive", style, CRect(), this, ScanButton) &&
         m_exportButton.Create(L"Export", style | WS_DISABLED, CRect(), this, ExportButton) &&
-        m_recoverButton.Create(IsElevationActive() ? L"Recover files" : L"Run elevated", style & ~WS_VISIBLE, CRect(), this, RecoverButton);
+        m_recoverButton.Create(IsElevationActive() ? L"Recover files" : L"Run elevated", style & ~WS_VISIBLE, CRect(), this, RecoverButton) &&
+        m_graphButton.Create(L"File treemap", style | WS_DISABLED, CRect(), this, GraphButton);
 }
 
 void CMainFrame::LayoutClient(const CRect& client)
@@ -120,7 +122,10 @@ void CMainFrame::LayoutClient(const CRect& client)
     m_scanButton.SetWindowPos(nullptr, x, toolbarY, ScaleForDpi(100), ScaleForDpi(28), position);
     m_exportButton.SetWindowPos(nullptr, x + ScaleForDpi(108), toolbarY, ScaleForDpi(75), ScaleForDpi(28), position);
     m_recoverButton.SetWindowPos(nullptr, x, top + ScaleForDpi(166), ScaleForDpi(132), ScaleForDpi(30), position);
+    m_graphButton.SetWindowPos(nullptr, std::max(x, client.Width() - gutter - ScaleForDpi(112)),
+        top + ScaleForDpi(8), ScaleForDpi(112), ScaleForDpi(28), position);
     const bool transfer = m_workspacePage == Transfer;
+    m_graphButton.ShowWindow(transfer ? SW_HIDE : SW_SHOW);
     m_scanButton.ShowWindow(transfer ? SW_HIDE : SW_SHOW);
     m_exportButton.ShowWindow(transfer ? SW_HIDE : SW_SHOW);
     m_recoverButton.ShowWindow(transfer ? SW_SHOW : SW_HIDE);
@@ -138,6 +143,19 @@ void CMainFrame::OnWorkspaceCommand(UINT id)
         const UINT command = id == ScanButton ? ID_FILE_SELECT : id == ExportButton ? ID_TOOLKIT_INVENTORY :
             IsElevationActive() ? ID_TOOLS_RECOVERY : ID_RUN_ELEVATED;
         RouteCommand(command, CommandCode, nullptr);
+        return;
+    }
+    if (id == GraphButton)
+    {
+        if (!CWinDirStatModel::Get()->IsScanSettled()) return;
+        if (m_visualizationPane->ShowsStorageCategories()) SelectGraphPane(GraphPane::TreeMap);
+        else
+        {
+            m_visualizationPane->ShowStorageCategories(true);
+            ShowVisualization(true);
+            ApplyPaneVisibility();
+        }
+        RefreshWorkspace();
         return;
     }
     const auto page = id - NavFirst;
@@ -172,7 +190,13 @@ void CMainFrame::RefreshWorkspace()
 {
     if (!m_exportButton.Handle()) return;
     const auto* model = CWinDirStatModel::Get();
-    m_exportButton.EnableWindow(model && model->IsScanSettled());
+    const bool settled = model && model->IsScanSettled();
+    m_exportButton.EnableWindow(settled);
+    m_graphButton.EnableWindow(settled);
+    const wchar_t* graphAction = m_visualizationPane->ShowsStorageCategories() ? L"File treemap" : L"By category";
+    if (m_graphButton.GetText() != graphAction) m_graphButton.SetText(graphAction);
+    if (settled != std::exchange(m_workspaceScanSettled, settled))
+        m_visualizationPane->Invalidate(false);
     ::InvalidateRect(Handle(), &m_workspace, FALSE);
 }
 
@@ -242,7 +266,7 @@ void CMainFrame::OnWorkspacePaint()
         std::clamp(static_cast<double>(m_progressPos) / m_progressRange, 0.0, 1.0) : 0.0;
     if (progress > 0) dc.FillSolidRect(x, track, static_cast<int>((right - x) * progress), height, Accent());
     DrawWorkspaceText(hdc, CRect(x, track + height, right, top + ScaleForDpi(212)),
-        L"Storage distribution and files", text);
+        m_visualizationPane->ShowsStorageCategories() ? L"Storage distribution · By category" : L"Storage distribution · By file", text);
 }
 
 void CMainFrame::OnToolsRecovery()
@@ -437,7 +461,7 @@ void CMainFrame::SelectGraphPane(const GraphPane pane)
     // Accelerators still dispatch WM_COMMAND while the corresponding menu
     // item is disabled. Do not switch away from the pane suspended for a scan.
     if (CWinDirStatModel::Get()->IsScanRunning()) return;
-    if (GetGraphPaneType() == pane && IsVisualizationShown()) return;
+    if (GetGraphPaneType() == pane && IsVisualizationShown() && !m_visualizationPane->ShowsStorageCategories()) return;
 
     COptions::GraphPaneStyle = EncodeGraphPane(pane);
     m_visualizationPane->SelectPane(pane);
@@ -532,7 +556,7 @@ void CMainFrame::OnViewGraphPane(const UINT commandId)
 void CMainFrame::OnUpdateViewGraphPane(CCmdUI* pCmdUI) const
 {
     pCmdUI->Enable(!CWinDirStatModel::Get()->IsScanRunning());
-    pCmdUI->SetRadio(GetGraphPaneType() == GraphPaneForCommand(pCmdUI->m_nID));
+    pCmdUI->SetRadio(!m_visualizationPane->ShowsStorageCategories() && GetGraphPaneType() == GraphPaneForCommand(pCmdUI->m_nID));
 }
 
 static void SortItemRecursive(CItem* item)

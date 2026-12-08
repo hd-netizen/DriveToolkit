@@ -46,6 +46,12 @@ struct alignas(std::hardware_destructive_interference_size) SExtensionRecord
 //
 // Maps an extension to an SExtensionRecord.
 //
+namespace DriveToolkit
+{
+enum class StorageCategory : std::uint8_t { Videos, Photos, Archives, Documents, Apps, Other, Count };
+using StorageTotals = std::array<ULONGLONG, std::to_underlying(StorageCategory::Count)>;
+}
+
 using CExtensionData = std::unordered_map<std::wstring, SExtensionRecord>;
 
 //
@@ -91,6 +97,7 @@ public:
     COLORREF GetCushionColor(const std::wstring& ext);
     COLORREF GetZoomColor() const { return RGB(0, 0, 255); }
 
+    const DriveToolkit::StorageTotals& GetStorageTotals() const { return m_storageTotals; }
     CExtensionData* GetExtensionData() { return &m_extensionData; }
     SExtensionRecord* GetExtensionDataRecord(const std::wstring& ext);
     bool IsExtensionRegistered(const std::wstring& ext) const { return m_registeredExtensions.contains(ext); }
@@ -156,6 +163,7 @@ private:
     std::unordered_set<std::wstring> m_registeredExtensions; // Snapshot of HKEY_CLASSES_ROOT extensions, rebuilt per scan
 
     std::mutex m_extensionMutex;
+    DriveToolkit::StorageTotals m_storageTotals{};
     CExtensionData m_extensionData;    // Base for the extension view and cushion colors
 
     std::vector<CItem*> m_reselectChildStack; // Stack for the "Re-select Child"-Feature

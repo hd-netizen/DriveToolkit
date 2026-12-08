@@ -379,6 +379,26 @@ void CWinDirStatModel::RecurseRefreshReparsePoints(CItem* items) const
     }
 }
 
+namespace
+{
+DriveToolkit::StorageCategory ClassifyStorageExtension(std::wstring_view ext)
+{
+    using enum DriveToolkit::StorageCategory;
+    using namespace std::literals;
+    static constexpr std::array videos{ L".mp4"sv, L".mov"sv, L".avi"sv, L".mkv"sv, L".wmv"sv, L".webm"sv, L".m4v"sv, L".mpeg"sv };
+    static constexpr std::array photos{ L".jpg"sv, L".jpeg"sv, L".png"sv, L".heic"sv, L".webp"sv, L".gif"sv, L".tiff"sv, L".tif"sv, L".raw"sv, L".dng"sv };
+    static constexpr std::array backups{ L".bak"sv, L".zip"sv, L".7z"sv, L".rar"sv, L".tgz"sv, L".gz"sv, L".vhd"sv, L".vhdx"sv, L".iso"sv, L".tar"sv };
+    static constexpr std::array documents{ L".doc"sv, L".docx"sv, L".pdf"sv, L".xls"sv, L".xlsx"sv, L".ppt"sv, L".pptx"sv, L".txt"sv, L".csv"sv, L".odt"sv, L".md"sv, L".rtf"sv };
+    static constexpr std::array apps{ L".exe"sv, L".dll"sv, L".msi"sv, L".msix"sv, L".sys"sv, L".appx"sv };
+    if (std::ranges::contains(videos, ext)) return Videos;
+    if (std::ranges::contains(photos, ext)) return Photos;
+    if (std::ranges::contains(backups, ext)) return Archives;
+    if (std::ranges::contains(documents, ext)) return Documents;
+    if (std::ranges::contains(apps, ext)) return Apps;
+    return Other;
+}
+}
+
 void CWinDirStatModel::RebuildExtensionData()
 {
     // Snapshot the registered extensions up front so all registration tests below (and on
@@ -397,8 +417,10 @@ void CWinDirStatModel::RebuildExtensionData()
     std::vector<CExtensionData::iterator> individual;
     std::vector<CExtensionData::iterator> unregistered;
     individual.reserve(m_extensionData.size());
+    m_storageTotals.fill(0);
     for (auto it = m_extensionData.begin(); it != m_extensionData.end(); ++it)
     {
+        m_storageTotals[std::to_underlying(ClassifyStorageExtension(it->first))] += it->second.GetBytes();
         const bool grouped = group && !it->first.empty() && !IsExtensionRegistered(it->first);
         (grouped ? unregistered : individual).emplace_back(it);
     }

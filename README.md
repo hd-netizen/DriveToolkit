@@ -10,7 +10,7 @@ See [TESTING.md](TESTING.md) for validation coverage. Use an external destinatio
 
 ## Workspace
 
-Use the left sidebar to open Disk Analyzer, browse the Explorer tree, launch Photo Audit Sampling, inspect duplicates, search through Discovery, export Reports, load saved Snapshots, or open Settings. Disk Analyzer shows scanned and allocated bytes, file and folder counts, and the existing interactive storage visualization.
+Use the left sidebar to open Disk Analyzer, browse the Explorer tree, launch Photo Audit Sampling, inspect duplicates, search through Discovery, export Reports, load saved Snapshots, or open Settings. Disk Analyzer shows scanned and allocated bytes, file and folder counts, and a storage map grouped by file extension category. Select **File treemap** to switch to the interactive per-file view or **By category** to return to the summary.
 
 The Transfer workspace links to copy-only raw recovery. Choose the source and a different local destination volume in the recovery dialog. The bulk transfer queue and live transfer metrics are planned for the verified transfer milestone.
 

@@ -737,6 +737,7 @@ CWinDirStatPane* CMainFrame::GetVisualizationPane() const
 
 CWinDirStatPane* CMainFrame::GetActiveVisualization() const
 {
+    if (m_visualizationPane->ShowsStorageCategories()) return m_visualizationPane.get();
     return m_visualizationPane->GetActiveView();
 }
 
