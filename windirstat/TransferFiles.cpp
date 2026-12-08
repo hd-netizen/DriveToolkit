@@ -325,9 +325,14 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
     if (fromFilingList)
     {
         std::unordered_set<std::wstring> seen;
+        bool reachedEnd = false;
         while (!cancelled() && ReadListLine(list, line))
         {
-            if (line == FilingListFooter) break;
+            if (line == FilingListFooter)
+            {
+                reachedEnd = true;
+                break;
+            }
             if (line.empty()) continue;
             std::wstring path;
             try
@@ -341,7 +346,7 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
                 transfer.Failure(path.empty() ? L"Invalid filing list row" : path, failure.code().value());
             }
         }
-        if (list.bad() || (!list.eof() && !cancelled())) transfer.Failure(source.native(), ERROR_READ_FAULT);
+        if (!reachedEnd && !cancelled()) transfer.Failure(source.native(), ERROR_READ_FAULT);
     }
     else
     {

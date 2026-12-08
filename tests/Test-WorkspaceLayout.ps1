@@ -19,6 +19,9 @@ try {
         # File names and sizes exercise the extension grouping without using real media.
         [IO.File]::WriteAllBytes((Join-Path $source $sample.Key), [byte[]]::new($sample.Value * 1024))
     }
+    $nested = Join-Path $source 'Project\Archive'
+    New-Item -ItemType Directory -Path $nested -Force | Out-Null
+    [IO.File]::WriteAllBytes((Join-Path $nested 'Records.pdf'), [byte[]]::new(2MB))
     Add-Type @'
 using System;
 using System.Runtime.InteropServices;
