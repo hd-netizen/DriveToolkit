@@ -1,4 +1,7 @@
-param([Parameter(Mandatory)][string]$Executable)
+param(
+    [Parameter(Mandatory)][string]$Executable,
+    [string]$PreviewDirectory
+)
 
 $ErrorActionPreference = 'Stop'
 $fixture = Join-Path $env:RUNNER_TEMP ("workspace-" + [guid]::NewGuid())
@@ -10,7 +13,12 @@ try {
     Copy-Item -LiteralPath $Executable -Destination $app
     "[Options]`r`nShowElevationPrompt=0`r`nAutoElevate=0" |
         Set-Content -LiteralPath (Join-Path $fixture 'DriveToolkit-portable.ini') -Encoding ascii
-    Set-Content -LiteralPath (Join-Path $source 'sample.txt') -Value 'layout fixture'
+    $samples = @{ 'Video.mp4' = 920; 'Photo.jpg' = 480; 'Backup.zip' = 420
+        'Document.txt' = 250; 'App.msi' = 180; 'Other.bin' = 110 }
+    foreach ($sample in $samples.GetEnumerator()) {
+        # File names and sizes exercise the extension grouping without using real media.
+        [IO.File]::WriteAllBytes((Join-Path $source $sample.Key), [byte[]]::new($sample.Value * 1024))
+    }
     Add-Type @'
 using System;
 using System.Runtime.InteropServices;
@@ -18,6 +26,16 @@ public static class WorkspaceUi {
     [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr parent, int id);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr window);
+    [StructLayout(LayoutKind.Sequential)] public struct Rect {
+        public int Left, Top, Right, Bottom;
+    }
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr window, IntPtr insertAfter,
+        int x, int y, int cx, int cy, uint flags);
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect rect);
+    [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr window, IntPtr dc, uint flags);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessageTimeout(
+        IntPtr window, uint message, IntPtr wParam, System.Text.StringBuilder lParam,
+        uint flags, uint timeout, out IntPtr result);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
 }
 '@
@@ -31,18 +49,66 @@ public static class WorkspaceUi {
         }
         throw "Timed out waiting for layout: $condition"
     }
+    function Get-ControlText([IntPtr]$control) {
+        $buffer = [Text.StringBuilder]::new(128)
+        $result = [IntPtr]::Zero
+        [void][WorkspaceUi]::SendMessageTimeout(
+            $control, 0x000D, [IntPtr]$buffer.Capacity, $buffer, 2, 1000, [ref]$result)
+        return $buffer.ToString()
+    }
+
+    function Save-WorkspacePreview([string]$name) {
+        if (!$PreviewDirectory) { return }
+        $bitmap = $null
+        $graphics = $null
+        try {
+            Add-Type -AssemblyName System.Drawing
+            $rect = [WorkspaceUi+Rect]::new()
+            if (![WorkspaceUi]::GetWindowRect($window, [ref]$rect)) { throw 'Cannot read window size.' }
+            $bitmap = [Drawing.Bitmap]::new(($rect.Right - $rect.Left), ($rect.Bottom - $rect.Top))
+            $graphics = [Drawing.Graphics]::FromImage($bitmap)
+            $dc = $graphics.GetHdc()
+            try { $captured = [WorkspaceUi]::PrintWindow($window, $dc, 2) }
+            finally { $graphics.ReleaseHdc($dc) }
+            if (!$captured) { throw 'The runner did not provide a window capture.' }
+            $colors = [Collections.Generic.HashSet[int]]::new()
+            for ($y = 0; $y -lt $bitmap.Height; $y += 24) {
+                for ($x = 0; $x -lt $bitmap.Width; $x += 24) {
+                    [void]$colors.Add($bitmap.GetPixel($x, $y).ToArgb())
+                }
+            }
+            if ($colors.Count -lt 5) { throw 'The capture lacks enough rendered window detail.' }
+            New-Item -ItemType Directory -Path $PreviewDirectory -Force | Out-Null
+            $bitmap.Save([IO.Path]::GetFullPath((Join-Path $PreviewDirectory $name)), [Drawing.Imaging.ImageFormat]::Png)
+        }
+        catch { Write-Warning "Workspace preview unavailable. $_" }
+        finally {
+            if ($graphics) { $graphics.Dispose() }
+            if ($bitmap) { $bitmap.Dispose() }
+        }
+    }
+
     Wait-For { $process.MainWindowHandle -ne [IntPtr]::Zero }
     $window = $process.MainWindowHandle
+    [void][WorkspaceUi]::SetWindowPos($window, [IntPtr]::Zero, 20, 20, 940, 725, 0x0014)
     $analyzer = [WorkspaceUi]::GetDlgItem($window, 33001)
     $transfer = [WorkspaceUi]::GetDlgItem($window, 33003)
     $scan = [WorkspaceUi]::GetDlgItem($window, 33010)
     $export = [WorkspaceUi]::GetDlgItem($window, 33011)
     $recover = [WorkspaceUi]::GetDlgItem($window, 33012)
+    $graph = [WorkspaceUi]::GetDlgItem($window, 33013)
     Wait-For { [WorkspaceUi]::IsWindowVisible($scan) -and [WorkspaceUi]::IsWindowEnabled($export) }
     if ([WorkspaceUi]::IsWindowVisible($recover)) { throw 'Recovery button is visible in the analyzer.' }
     # Dispatch the standard button-click notification through the native frame.
+    Wait-For { [WorkspaceUi]::IsWindowEnabled($graph) -and (Get-ControlText $graph) -eq 'File treemap' }
+    Save-WorkspacePreview 'disk-analyzer.png'
+    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33013, $graph)
+    Wait-For { (Get-ControlText $graph) -eq 'By category' }
+    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33013, $graph)
+    Wait-For { (Get-ControlText $graph) -eq 'File treemap' }
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33003, $transfer)
     Wait-For { [WorkspaceUi]::IsWindowVisible($recover) -and ![WorkspaceUi]::IsWindowVisible($scan) }
+    Save-WorkspacePreview 'transfer.png'
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33001, $analyzer)
     Wait-For { [WorkspaceUi]::IsWindowVisible($scan) -and ![WorkspaceUi]::IsWindowVisible($recover) }
     [void][WorkspaceUi]::PostMessage($window, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)

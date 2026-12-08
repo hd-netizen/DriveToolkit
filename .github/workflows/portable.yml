@@ -44,7 +44,15 @@ jobs:
         run: ./tests/Test-DriveToolkitInventory.ps1 -Executable ./package/DriveToolkit-portable.exe
       - name: Smoke test the native workspace
         shell: pwsh
-        run: ./tests/Test-WorkspaceLayout.ps1 -Executable ./package/DriveToolkit-portable.exe
+        run: |
+          $preview = if ('${{ matrix.architecture }}' -eq 'x64') { './workspace-preview' } else { '' }
+          ./tests/Test-WorkspaceLayout.ps1 -Executable ./package/DriveToolkit-portable.exe -PreviewDirectory $preview
+      - uses: actions/upload-artifact@v6
+        if: matrix.architecture == 'x64'
+        with:
+          name: DriveToolkit-workspace-preview
+          path: workspace-preview/*.png
+          if-no-files-found: ignore
       - name: Test recovery output safety
         shell: pwsh
         run: |
