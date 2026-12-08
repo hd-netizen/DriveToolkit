@@ -1,0 +1,7 @@
+# Upstream
+
+DriveToolkit is based on WinDirStat 2.10.1, upstream commit `01186c90a19c39d842d0bc0a5e47697e6b38d451` and tag `beta/v2.10.1/2026-12-05`. The repository preserves the original history, licence terms and attribution. [Upstream source](https://github.com/windirstat/windirstat/tree/01186c90a19c39d842d0bc0a5e47697e6b38d451)
+
+Set the tracking remote in a clone with `git remote add upstream https://github.com/windirstat/windirstat.git`. Review upstream changes on a feature branch and repeat inventory and safety checks after integrating them.
+
+Downstream changes add portable packaging, isolated preferences, the inventory package and a native port of the provided Photo Cleaner sampling rules. The native scanner and upstream snapshot format remain in use. Destructive cleanup command routes are disabled in the app shell.

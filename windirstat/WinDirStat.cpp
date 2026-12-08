@@ -57,7 +57,7 @@ void CDirStatApp::RestartApplication(const bool resetPreferences)
         // Only clean up registry preferences if not in portable mode
         if (!InPortableMode())
         {
-            RegDeleteTree(HKEY_CURRENT_USER, L"Software\\WinDirStat");
+            RegDeleteTree(HKEY_CURRENT_USER, L"Software\\DriveToolkit");
         }
 
         // Enable portable mode by creating the file
@@ -219,6 +219,7 @@ class CWinDirStatCommandLineInfo final
     bool m_hasPathParam = false;
     bool m_malformedFlag = false;
     bool m_invalidPath = false;
+    static constexpr std::wstring_view inventoryFlag = L"inventoryto";
     static constexpr std::wstring_view saveToFlag = L"saveto";
     static constexpr std::wstring_view saveDupesToFlag = L"savedupesto";
     static constexpr std::wstring_view savePermsToFlag = L"savepermsto";
@@ -272,6 +273,10 @@ private:
             if (param.empty())
             {
                 m_malformedFlag = true;
+            }
+            else if (m_pendingFlag == inventoryFlag)
+            {
+                CDirStatApp::Get()->m_inventoryPath = param;
             }
             else if (m_pendingFlag == saveToFlag)
             {
@@ -352,7 +357,7 @@ private:
             return;
         }
         param = MakeLower(param);
-        static constexpr std::array operationFlags{ saveToFlag, saveDupesToFlag, savePermsToFlag, loadFromFlag };
+        static constexpr std::array operationFlags{ inventoryFlag, saveToFlag, saveDupesToFlag, savePermsToFlag, loadFromFlag };
         if (std::ranges::contains(operationFlags, param))
         {
             if (!m_operationFlag.empty()) m_malformedFlag = true;
@@ -407,27 +412,22 @@ bool CDirStatApp::InitInstance()
     const CWinDirStatCommandLineInfo cmdInfo;
     if (cmdInfo.HasMalformedCommandLine()) ExitProcess(1);
 
-    const bool hideApp = !m_saveToPath.empty() || !m_saveDupesToPath.empty() || !m_savePermsToPath.empty();
+    const bool hideApp = !m_inventoryPath.empty() || !m_saveToPath.empty() || !m_saveDupesToPath.empty() || !m_savePermsToPath.empty();
     const bool autoElevate = IsElevationAvailable() && COptions::AutoElevate && !COptions::ShowElevationPrompt;
 
     // Elevate non-interactive operations before rejecting protected paths or applying changes.
     // A relaunch cannot inherit standard output, so a dash save continues without elevating.
     const bool saveToStdout = m_saveToPath == L"-" || m_saveDupesToPath == L"-" || m_savePermsToPath == L"-";
-    if (autoElevate && ((hideApp && !saveToStdout) || cmdInfo.IsLegacyUninstallRequested()))
+    if (m_inventoryPath.empty() && autoElevate && (hideApp && !saveToStdout))
         RunElevated(m_lpCmdLine, hideApp);
 
-    if (cmdInfo.IsLegacyUninstallRequested())
-    {
-        LegacyUninstall();
-        // Terminate even if cleanup returned early.
-        ExitProcess(0);
-    }
+    if (cmdInfo.IsLegacyUninstallRequested()) ExitProcess(1);
 
     // Check if we should hide the app window
     if (hideApp && (cmdInfo.GetPath().empty() || cmdInfo.HasInvalidPath())) ExitProcess(1);
     if (hideApp) m_nCmdShow = SW_HIDE;
 
-    if (!m_saveToPath.empty()) COptions::ScanForDuplicates = false;
+    if (!m_inventoryPath.empty() || !m_saveToPath.empty()) COptions::ScanForDuplicates = false;
     else if (!m_saveDupesToPath.empty()) COptions::ScanForDuplicates = true;
 
     m_model = std::make_unique<CWinDirStatModel>();

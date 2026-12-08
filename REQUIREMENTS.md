@@ -1,0 +1,18 @@
+# DriveToolkit requirements
+
+DriveToolkit is a portable native Windows disk inventory, recovery and audit toolkit. Target Windows 10 and 11 on x64 and x86 where practical. Default workflows work offline without installation, compulsory elevation, registration or telemetry.
+
+| Module | Requirements |
+| --- | --- |
+| Dashboard and shell | Unified navigation, keyboard and context actions, appearance modes, DPI support, saved layout and adjustable panes and columns. |
+| Disk Analyzer | Reuse the scanner, directory tree, treemap and file statistics. Support multiple roots, search, cancellation, saved inventories, Unicode, long paths, large files, inaccessible folders, reparse points and hard links. |
+| File Explorer | Browse, filter and select from the shared inventory. |
+| Report and Export | Highest priority. Complete UTF-8 inventories, escaped CSV, JSON manifests, optional hashes, configurable splits, redacted sharing exports and reopenable scan snapshots. |
+| Transfer | Preview capacity and destination constraints. Preserve hierarchy and metadata, verify copies, handle conflicts, pause, resume, retry and report errors. Preserve source files. |
+| Audit | Preview and sample inventory, folders, searches or file lists. Support simple, fixed, percentage, stratified, systematic, date and filtered sampling. Record population, method, seed, parameters, selection and extraction results. |
+| Duplicate Finder | Staged size and hash checks, full SHA-256 verification, groups, exports and verified copy. Exclude hard-link aliases from reclaimable-space estimates. |
+| Discovery | Configurable metadata heuristics and priority suggestions linked to the copy queue. |
+| Snapshots | Offline comparisons for additions, removals, modifications, growth and backups. Label heuristic matches and use hashes where available. |
+| Settings | Portable configuration and persistent layout preferences. |
+
+Support large drives with asynchronous scanning, background operations, streaming output, bounded resource usage and clear failure reporting. Validate using TESTING.md before publishing releases.

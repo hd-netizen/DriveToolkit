@@ -18,6 +18,9 @@
 #include "SearchDlg.h"
 #include "ProgressDlg.h"
 #include "Filtering.h"
+#include "ToolkitReports.h"
+#include <random>
+#include <stdexcept>
 
 static std::optional<std::wstring> ChooseReportPath(const CDialog::FilePickerMode mode)
 {
@@ -288,6 +291,186 @@ void CWinDirStatModel::OnSaveReport(const UINT commandId) const
             case ID_SAVE_PERMISSIONS: SavePermissions(*path, CFilePermsControl::Get()->GetPermItems()); break;
         }
     }).ShowModal();
+}
+
+namespace
+{
+std::optional<std::uint64_t> ParseReportNumber(std::wstring_view input)
+{
+    if (input.empty()) return std::nullopt;
+    std::uint64_t value = 0;
+    for (const wchar_t c : input)
+    {
+        if (c < L'0' || c > L'9') return std::nullopt;
+        const auto digit = static_cast<unsigned>(c - L'0');
+        if (value > (std::numeric_limits<std::uint64_t>::max() - digit) / 10) return std::nullopt;
+        value = value * 10 + digit;
+    }
+    return value;
+}
+
+class ToolkitReportDialog final : public CDialog
+{
+public:
+    ToolkitReportDialog(WindowRef parent, bool audit, std::wstring scope = {})
+        : CDialog(audit ? IDD_TOOLKIT_PHOTO_AUDIT : IDD_TOOLKIT_INVENTORY, parent),
+          m_audit(audit), m_scope(std::move(scope))
+    {
+    }
+
+    DriveToolkit::InventoryOptions inventory;
+    DriveToolkit::PhotoAuditOptions photo;
+
+protected:
+    bool OnInitDialog() override
+    {
+        DarkMode::AdjustControls(Handle());
+        GetDlgItem(IDC_TOOLKIT_PARAMETER).SetText(std::to_wstring(m_audit ? photo.percentage : inventory.rowsPerPart));
+        if (m_audit) GetDlgItem(IDC_CAPTION).SetText(m_scope);
+        return CDialog::OnInitDialog();
+    }
+
+    void OnOK() override
+    {
+        const auto number = ParseReportNumber(GetDlgItem(IDC_TOOLKIT_PARAMETER).GetText());
+        const unsigned max = m_audit ? 100 : 10000000;
+        if (!number || *number == 0 || *number > max)
+        {
+            ShowMessageBox(Handle(), std::format(L"Enter a whole number from 1 to {}.", max), L"DriveToolkit", MB_ICONWARNING);
+            return;
+        }
+
+        if (m_audit)
+        {
+            const auto text = GetDlgItem(IDC_TOOLKIT_SEED).GetText();
+            if (text.empty())
+            {
+                std::random_device random;
+                photo.seed = (static_cast<std::uint64_t>(random()) << 32) | random();
+            }
+            else
+            {
+                const auto seed = ParseReportNumber(text);
+                if (!seed)
+                {
+                    ShowMessageBox(Handle(), L"Enter a seed from 0 to 18446744073709551615.", L"DriveToolkit", MB_ICONWARNING);
+                    return;
+                }
+                photo.seed = *seed;
+            }
+            photo.percentage = static_cast<unsigned>(*number);
+        }
+        else
+        {
+            inventory.rowsPerPart = static_cast<unsigned>(*number);
+            inventory.redactPaths = IsDlgButtonChecked(Handle(), IDC_TOOLKIT_REDACT) == BST_CHECKED;
+        }
+        CDialog::OnOK();
+    }
+
+private:
+    bool m_audit;
+    std::wstring m_scope;
+};
+
+std::wstring NewReportPath(std::wstring_view parent, std::wstring_view prefix)
+{
+    SYSTEMTIME time{};
+    GetSystemTime(&time);
+    const auto name = std::format(L"DriveToolkit-{}-{:04}{:02}{:02}-{:02}{:02}{:02}-{:03}Z", prefix,
+        time.wYear, time.wMonth, time.wDay, time.wHour, time.wMinute, time.wSecond, time.wMilliseconds);
+    return (std::filesystem::path(parent) / name).wstring();
+}
+
+void ShowReportResult(DriveToolkit::ReportResult result, const std::wstring& path, const std::wstring& error)
+{
+    if (!error.empty())
+        ShowMessageBox(GetMainWindowHandle(),
+            std::format(L"The report could not be completed. Check the destination and available space.\n\n{}\n{}", path, error),
+            L"DriveToolkit", MB_ICONERROR | MB_OK);
+    else if (result == DriveToolkit::ReportResult::Cancelled)
+        ShowMessageBox(GetMainWindowHandle(), L"Report cancelled. Any files in the output folder are incomplete.",
+            L"DriveToolkit", MB_ICONINFORMATION | MB_OK);
+    else
+        ShowMessageBox(GetMainWindowHandle(),
+            std::format(L"Report written to:\n{}{}", path, result == DriveToolkit::ReportResult::Partial ?
+                L"\n\nReview Summary.txt and Scan_Errors.txt for scan limitations." : L""),
+            L"DriveToolkit", MB_ICONINFORMATION | MB_OK);
+}
+}
+
+void CWinDirStatModel::OnUpdateToolkitReport(CCmdUI* cmd) const
+{
+    cmd->Enable(IsScanSettled());
+}
+
+void CWinDirStatModel::OnExportInventory() const
+{
+    if (!IsScanSettled()) return;
+    ToolkitReportDialog dialog(GetMainWindow(), false);
+    if (dialog.ShowModal() != IDOK) return;
+    const auto parent = CDialog::PickFolder(GetMainWindow());
+    if (!parent) return;
+
+    const auto path = NewReportPath(*parent, L"Inventory");
+    const auto* root = GetRootItem();
+    auto result = DriveToolkit::ReportResult::Cancelled;
+    std::wstring error;
+    CProgressDlg(root->GetItemsCount() + 1, CProgressDlg::Flags::None, GetMainWindow(), [&](auto* progress)
+    {
+        try { result = DriveToolkit::ExportInventory(*root, path, dialog.inventory, progress); }
+        catch (const std::exception& failure) { error = Localization::ConvertToWideString(failure.what()); }
+    }).ShowModal();
+    ShowReportResult(result, path, error);
+}
+
+void CWinDirStatModel::OnPhotoAudit() const
+{
+    if (!IsScanSettled()) return;
+    const auto items = GetSelectedItemsView();
+    const auto* root = GetRootItem();
+    if (items.size() == 1 && items.front()->IsTypeOrFlag(IT_DRIVE, IT_DIRECTORY))
+        root = items.front();
+    const auto scope = root->IsTypeOrFlag(IT_MYCOMPUTER) ? L"All scanned drives and folders" : root->GetPath();
+    ToolkitReportDialog dialog(GetMainWindow(), true, scope);
+    if (dialog.ShowModal() != IDOK) return;
+
+    DriveToolkit::PhotoAuditCounts counts;
+    std::wstring error;
+    CProgressDlg preview(root->GetFoldersCount() + 1, CProgressDlg::Flags::None, GetMainWindow(), [&](auto* progress)
+    {
+        try { counts = DriveToolkit::PreviewPhotoAudit(*root, dialog.photo, progress); }
+        catch (const std::exception& failure) { error = Localization::ConvertToWideString(failure.what()); }
+    });
+    preview.ShowModal();
+    if (!error.empty())
+    {
+        ShowMessageBox(GetMainWindowHandle(), error, L"Photo Audit Sampling", MB_ICONERROR | MB_OK);
+        return;
+    }
+    if (preview.WasCancelled()) return;
+    if (counts.selected == 0)
+    {
+        ShowMessageBox(GetMainWindowHandle(), L"No scanned folder in this scope contains two eligible JPEGs.",
+            L"Photo Audit Sampling", MB_ICONINFORMATION | MB_OK);
+        return;
+    }
+    const auto message = std::format(
+        L"Scope: {}\nEligible JPEGs: {}\nSingleton folders skipped: {}\nSample size: {}\nSeed: {}\n"
+        L"\nChoose a destination for the population and sample registers?",
+        scope, counts.eligible, counts.singletonFolders, counts.selected, dialog.photo.seed);
+    if (ShowMessageBox(GetMainWindowHandle(), message, L"Photo Audit Sampling", MB_ICONQUESTION | MB_YESNO) != IDYES)
+        return;
+    const auto parent = CDialog::PickFolder(GetMainWindow());
+    if (!parent) return;
+    const auto path = NewReportPath(*parent, L"PhotoAudit");
+    auto result = DriveToolkit::ReportResult::Cancelled;
+    CProgressDlg(root->GetFoldersCount() + 1, CProgressDlg::Flags::None, GetMainWindow(), [&](auto* progress)
+    {
+        try { result = DriveToolkit::ExportPhotoAudit(*root, path, dialog.photo, progress); }
+        catch (const std::exception& failure) { error = Localization::ConvertToWideString(failure.what()); }
+    }).ShowModal();
+    ShowReportResult(result, path, error);
 }
 
 void CWinDirStatModel::OnLoadResults()
@@ -1428,6 +1611,19 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
         // Sorting and other finalization tasks
         CItem::ScanItemsFinalize(GetRootItem());
         Get()->RebuildExtensionData();
+
+        if (const auto& path = CDirStatApp::Get()->GetInventoryPath(); !path.empty())
+        {
+            try
+            {
+                const auto result = DriveToolkit::ExportInventory(*GetRootItem(), path);
+                ExitProcess(result == DriveToolkit::ReportResult::Complete ? 0 : 2);
+            }
+            catch (const std::exception&)
+            {
+                ExitProcess(1);
+            }
+        }
 
         // Handle quiet save mode if path is set
         if (const auto savePath = CDirStatApp::Get()->GetSaveToPath(); !savePath.empty())

@@ -79,18 +79,6 @@ void CPageGeneral::InitializePage()
         pWnd.EnableWindow(false);
     }
 
-    // Query checkbox status and then gray out if a system-level entry
-    // exists that cannot be changed without elevation
-    const bool contextMenuIntegration = IsContextMenuRegistered(HKEY_LOCAL_MACHINE) ||
-        IsContextMenuRegistered(HKEY_CURRENT_USER);
-    SetChecked(IDC_CONTEXT_MENU, contextMenuIntegration);
-
-    if (auto pWnd = GetDlgItem(IDC_CONTEXT_MENU); pWnd != nullptr &&
-        !IsElevationActive() && IsContextMenuRegistered(HKEY_LOCAL_MACHINE))
-    {
-        pWnd.EnableWindow(false);
-    }
-
     for (const auto& language : Localization::GetLanguageList())
     {
         const int i = m_combo.AddString(GetLocaleLanguage(language));
@@ -118,7 +106,6 @@ std::optional<CPropertyPage::ValidationError> CPageGeneral::PrepareSettings()
     sheet->SetRestartRequired(darkMode, language);
     const auto checkboxes = ReadBinds(CheckboxBindings).value();
     const bool portableMode = IsChecked(IDC_PORTABLE_MODE);
-    const bool contextMenuIntegration = IsChecked(IDC_CONTEXT_MENU);
 
     const bool formattingChanged = BindsChanged(checkboxes,
         { &COptions::UseWindowsLocaleSetting, &COptions::ShowTimeSeconds });
@@ -129,7 +116,7 @@ std::optional<CPropertyPage::ValidationError> CPageGeneral::PrepareSettings()
     Stage(COptions::DarkMode, darkMode);
 
     Stage(COptions::LanguageId, language);
-    StageEffect([portableMode, contextMenuIntegration, listChanged, formattingChanged]
+    StageEffect([portableMode, listChanged, formattingChanged]
     {
         if (const DWORD error = CDirStatApp::Get()->SetPortableMode(portableMode); error != ERROR_SUCCESS)
         {
@@ -143,16 +130,6 @@ std::optional<CPropertyPage::ValidationError> CPageGeneral::PrepareSettings()
         CWinDirStatModel::Get()->IsScanRunning() ?
             CMainFrame::Get()->UpdateProgress() :
             CWinDirStatModel::Get()->SetScanTitlePrefix(wds::strEmpty);
-
-        // Update context menu registration; non-elevated instances may only
-        // manage the per-user entry when no system-level entry exists
-        const bool shouldBeRegistered = contextMenuIntegration;
-        const bool systemRegistered = IsContextMenuRegistered(HKEY_LOCAL_MACHINE);
-        const bool isRegistered = systemRegistered || IsContextMenuRegistered(HKEY_CURRENT_USER);
-        if (isRegistered != shouldBeRegistered && (IsElevationActive() || !systemRegistered))
-        {
-            SetContextMenuRegistration(shouldBeRegistered);
-        }
 
         // force general user interface update if anything changes
         if (const CWinDirStatModel* model = CWinDirStatModel::Get(); listChanged && model != nullptr)

@@ -63,7 +63,6 @@ bool CSettingsSheet::ShowSettings(const int initialPage, const bool refreshOnFil
     sheet.AddPage<CPageFileTree>();
     sheet.AddPage<CPageTreeMap>();
     sheet.AddPage<CPagePermissions>();
-    sheet.AddPage<CPageCleanups>();
     sheet.AddPage<CPagePrompts>();
     sheet.AddPage<CPageAdvanced>();
 

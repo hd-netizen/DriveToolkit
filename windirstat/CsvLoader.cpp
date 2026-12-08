@@ -142,7 +142,7 @@ static std::vector<std::wstring> GetScanColumns()
         Localization::Lookup(IDS_COL_SIZE_PHYSICAL),
         Localization::Lookup(IDS_COL_ATTRIBUTES),
         Localization::Lookup(IDS_COL_LAST_CHANGE),
-        Localization::LookupNeutral(IDS_APP_TITLE) + L" " + Localization::Lookup(IDS_COL_ATTRIBUTES),
+        L"WinDirStat " + Localization::Lookup(IDS_COL_ATTRIBUTES),
         Localization::Lookup(IDS_COL_INDEX),
         Localization::Lookup(IDS_COL_OWNER),
         L"ScanOutcome",

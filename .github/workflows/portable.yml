@@ -1,0 +1,56 @@
+name: DriveToolkit portable builds
+
+on:
+  push:
+    branches: [master, 'feature/**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  portable:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: x64
+            architecture: x64
+          - platform: Win32
+            architecture: x86
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: microsoft/setup-msbuild@v2
+      - name: Compile
+        shell: pwsh
+        run: |
+          msbuild windirstat.sln /m /t:windirstat /p:Configuration=Release /p:Platform=${{ matrix.platform }}
+          if ($LASTEXITCODE -ne 0) { throw "MSBuild failed with exit code $LASTEXITCODE" }
+      - name: Stage portable executable
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path package
+          Copy-Item "build/WinDirStat_${{ matrix.architecture }}.exe" package/DriveToolkit-portable.exe
+          Copy-Item README.md, LICENSE.md, CONTRIBUTORS.md, CHANGELOG.md, UPSTREAM.md package/
+      - name: Smoke test portable scan and export
+        shell: pwsh
+        run: ./tests/Test-DriveToolkitInventory.ps1 -Executable ./package/DriveToolkit-portable.exe
+      - name: Archive and checksum
+        shell: pwsh
+        run: |
+          $name = "DriveToolkit-portable-${{ matrix.architecture }}.zip"
+          Compress-Archive -Path package/* -DestinationPath $name
+          $hash = (Get-FileHash -LiteralPath $name -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $name" | Set-Content -LiteralPath "$name.sha256" -Encoding ascii
+      - uses: actions/upload-artifact@v6
+        with:
+          name: DriveToolkit-portable-${{ matrix.architecture }}
+          path: |
+            DriveToolkit-portable-${{ matrix.architecture }}.zip
+            DriveToolkit-portable-${{ matrix.architecture }}.zip.sha256
+          if-no-files-found: error

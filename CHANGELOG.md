@@ -1,3 +1,11 @@
+## DriveToolkit 0.1 development
+
+- Add streaming, split and redacted inventory reports.
+- Port seeded per-folder JPEG sampling from Photo Cleaner.
+- Add portable Windows CI artifacts and disable destructive cleanup actions in the desktop shell.
+
+## Upstream WinDirStat history
+
 <a name="windirstat-2.10.0"></a>
 # WinDirStat 2.10.X (Upcoming)
 

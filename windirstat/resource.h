@@ -28,6 +28,13 @@
 #define IDD_AZURE_CONNECTION            121
 #define IDD_SELECTCLOUD                 122
 #define IDD_CLOUD_CONNECTION            123
+#define IDD_TOOLKIT_INVENTORY            126
+#define IDD_TOOLKIT_PHOTO_AUDIT          127
+#define IDC_TOOLKIT_PARAMETER           1206
+#define IDC_TOOLKIT_SEED                1207
+#define IDC_TOOLKIT_REDACT              1208
+#define ID_TOOLKIT_INVENTORY            32972
+#define ID_TOOLKIT_PHOTO_AUDIT          32973
 #define IDC_ADD_CLEANUP                 1000
 #define IDC_ADD_FOLDER                  1001
 #define IDC_ASKFORCONFIRMATION          1002
@@ -447,9 +454,9 @@
 //
 #ifdef APSTUDIO_INVOKED
 #ifndef APSTUDIO_READONLY_SYMBOLS
-#define _APS_NEXT_RESOURCE_VALUE        126
-#define _APS_NEXT_COMMAND_VALUE         32972
-#define _APS_NEXT_CONTROL_VALUE         1206
+#define _APS_NEXT_RESOURCE_VALUE        128
+#define _APS_NEXT_COMMAND_VALUE         32974
+#define _APS_NEXT_CONTROL_VALUE         1209
 #define _APS_NEXT_SYMED_VALUE           126
 #endif
 #endif

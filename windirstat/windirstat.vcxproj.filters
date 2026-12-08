@@ -256,6 +256,8 @@
     <ClInclude Include="Constants.h">
       <Filter>Header Files\Core</Filter>
     </ClInclude>
+    <ClInclude Include="ToolkitReports.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="ReportSupport.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="CsvLoader.h">
       <Filter>Header Files\Core</Filter>
     </ClInclude>
@@ -537,6 +539,7 @@
     <ClCompile Include="Layout.cpp">
       <Filter>Source Files\User Interface</Filter>
     </ClCompile>
+    <ClCompile Include="ToolkitReports.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="CsvLoader.cpp">
       <Filter>Source Files\Core</Filter>
     </ClCompile>
