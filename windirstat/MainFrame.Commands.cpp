@@ -342,11 +342,15 @@ void CMainFrame::RunTransfer(const bool fromFilingList)
             L"choose a destination outside the source folder.\n\n" + error, L"Copy failed", MB_OK | MB_ICONERROR);
         return;
     }
-    const auto text = std::format(L"{} files copied and SHA-256 verified. {} failed.{}\n\n{}{}",
+    auto text = std::format(L"{} files copied and SHA-256 verified. {} failed.{}\n\n{}{}",
         report.copied, report.failed, report.cancelled ? L" Copy cancelled." : L"",
         report.receiptComplete ? L"Transfer receipt: " + report.receiptPath :
             report.outputFolder.empty() ? L"No job folder created." : L"Incomplete receipt in " + report.outputFolder,
         report.details);
+    if (report.retryListComplete)
+        text += L"\n\nRetry failed files using Copy from list:\n" + report.retryListPath;
+    else if (!report.retryListPath.empty())
+        text += L"\n\nThe retry list could not be completed.";
     ShowMessageBox(Handle(), text, L"Copy results", MB_OK | (report.failed ? MB_ICONWARNING : MB_ICONINFORMATION));
 }
 

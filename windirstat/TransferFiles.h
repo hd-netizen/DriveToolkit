@@ -23,6 +23,8 @@ struct TransferResult
     std::uint64_t failed = 0;
     bool receiptComplete = false;
     std::wstring receiptPath;
+    std::wstring retryListPath;
+    bool retryListComplete = false;
     bool cancelled = false;
 };
 

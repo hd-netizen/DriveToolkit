@@ -246,6 +246,18 @@ public:
         receipt << ",\n";
     }
 
+    void QueueRetry(std::wstring_view path)
+    {
+        if (result.retryListPath.empty())
+        {
+            const auto name = L"Retry-files-" + UniqueName() + L".txt";
+            result.retryListPath = (fs::path(result.outputFolder) / name).native();
+            retryList.open(fs::path(result.retryListPath), std::ios::binary | std::ios::noreplace);
+            retryList << FilingListHeader << '\n';
+        }
+        retryList << EncodeFilingPath(DosPath(path)) << '\n';
+    }
+
     void CopyListedFile(std::wstring_view path, const fs::path& destination)
     {
         const auto source = LongPath(path);
@@ -293,7 +305,11 @@ public:
                     auto output = MakeDirectory(child);
                     pending.push_back({ fs::directory_iterator(path), std::move(child), std::move(input), std::move(output) });
                 }
-                else CopyFile(path, frame.destination, path.filename());
+                else
+                {
+                    try { CopyFile(path, frame.destination, path.filename()); }
+                    catch (const std::system_error&) { QueueRetry(path.native()); throw; }
+                }
             }
             catch (const std::system_error& failure) { Failure(path.native(), failure.code().value()); }
         }
@@ -310,6 +326,7 @@ public:
     std::function<bool()> cancelled;
     const TransferProgress& progress;
     std::ofstream receipt;
+    std::ofstream retryList;
     SmartPointer<BCRYPT_ALG_HANDLE> algorithm{[](BCRYPT_ALG_HANDLE handle) noexcept { BCryptCloseAlgorithmProvider(handle, 0); }};
     std::vector<BYTE> buffer;
 };
@@ -414,7 +431,11 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
             {
                 path = DecodeLine(line);
                 if (!IsFilingListPath(path) || path.ends_with(L'\\')) Error(ERROR_INVALID_NAME);
-                if (seen.emplace(DosPath(path)).second) transfer.CopyListedFile(path, job);
+                if (seen.emplace(DosPath(path)).second)
+                {
+                    try { transfer.CopyListedFile(path, job); }
+                    catch (const std::system_error&) { transfer.QueueRetry(path); throw; }
+                }
             }
             catch (const std::system_error& failure)
             {
@@ -434,6 +455,12 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
     }
     result.cancelled = cancelled();
     transfer.receipt << (result.cancelled ? "cancelled" : result.failed ? "completed_with_errors" : "completed") << ",,,,,\n";
+    if (!result.retryListPath.empty())
+    {
+        transfer.retryList << FilingListFooter << '\n';
+        transfer.retryList.close();
+        result.retryListComplete = !transfer.retryList.fail();
+    }
     transfer.receipt.close();
     result.receiptComplete = !transfer.receipt.fail();
     return result;

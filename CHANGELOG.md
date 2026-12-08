@@ -3,6 +3,7 @@
 - Verify each folder and filing-list copy with a SHA-256 read-back before publishing the file.
 - Show per-file copy and verification progress and record outcomes in a job receipt.
 - Check available destination space before starting each file.
+- Generate a filing list of failed individual files for a selective retry.
 
 ## DriveToolkit 0.1 development
 

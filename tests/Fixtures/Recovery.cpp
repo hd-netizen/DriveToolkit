@@ -243,7 +243,7 @@ void CheckTransfer(const std::wstring& fixture)
     fs::create_directories(target);
     const auto chosen = source / L"sub" / L"照片.txt";
     const auto omitted = source / L"omitted.txt";
-    const auto bytes = Pattern(4096, 19);
+    const auto bytes = Pattern(1024 * 1024 + 123, 19);
     WriteBytes(chosen.wstring(), bytes);
     WriteBytes(omitted.wstring(), Pattern(2048, 7));
     const auto run = [&](const auto& input, bool listed)
@@ -304,6 +304,23 @@ void CheckTransfer(const std::wstring& fixture)
         Require(interrupted.cancelled && interrupted.copied == 0 && interrupted.receiptComplete, "cancel during verification");
         Require(!fs::exists(fs::path(interrupted.outputFolder) / single.filename() / L"abc.txt"), "partial copy unpublished");
         Require(fs::file_size(single / L"abc.txt") == 3, "original remains intact");
+    });
+    Test("retry list includes only failed files", [&]
+    {
+        const auto missing = source / L"later.txt";
+        const auto list = base / L"mixed.txt";
+        {
+            std::ofstream file(list, std::ios::binary | std::ios::noreplace);
+            file << DriveToolkit::FilingListHeader << '\n' << DriveToolkit::EncodeFilingPath(chosen.wstring()) << '\n'
+                 << DriveToolkit::EncodeFilingPath(missing.wstring()) << '\n' << DriveToolkit::FilingListFooter << '\n';
+        }
+        const auto mixed = run(list, true);
+        Require(mixed.copied == 1 && mixed.failed == 1 && mixed.retryListComplete, "failed file is retryable");
+        { std::ofstream file(missing, std::ios::binary | std::ios::noreplace); }
+        const auto retry = run(fs::path(mixed.retryListPath), true);
+        Require(retry.copied == 1 && retry.failed == 0 && retry.retryListPath.empty(), "retry copies one empty file");
+        for (const auto& entry : fs::recursive_directory_iterator(retry.outputFolder))
+            Require(entry.path().filename() != chosen.filename(), "verified file excluded from retry");
     });
     Test("reject recursive destination and incomplete filing list", [&]
     {
