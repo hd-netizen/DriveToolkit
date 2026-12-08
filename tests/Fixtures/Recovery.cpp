@@ -271,6 +271,9 @@ void CheckTransfer(const std::wstring& fixture)
                  << DriveToolkit::FilingListFooter << '\n';
         }
         const auto result = run(list, true);
+        if (result.copied != 1 || result.failed != 0)
+            std::wcout << L"Filing-list transfer copied " << result.copied << L" with "
+                << result.failed << L" failures." << result.details << std::endl;
         Require(result.copied == 1 && result.failed == 0, "exactly one file copied");
         size_t copied = 0;
         for (const auto& entry : fs::recursive_directory_iterator(result.outputFolder))
