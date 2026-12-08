@@ -56,7 +56,7 @@ EXTERN_C HANDLE WINAPI CreateFile2(LPCWSTR name, DWORD access, DWORD sharing,
     // Only file flags that can be translated to the legacy API.
     constexpr DWORD supportedFlags =
         FILE_FLAG_WRITE_THROUGH | FILE_FLAG_OVERLAPPED | FILE_FLAG_NO_BUFFERING |
-        FILE_FLAG_RANDOM_ACCESS | FILE_FLAG_SEQUENTIAL_SCAN | FILE_FLAG_DELETE_ON_CLOSE |
+        FILE_FLAG_RANDOM_ACCESS | FILE_FLAG_SEQUENTIAL_SCAN |
         FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_POSIX_SEMANTICS |
         FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OPEN_NO_RECALL;
     if (p && (p->dwFileFlags & ~supportedFlags))

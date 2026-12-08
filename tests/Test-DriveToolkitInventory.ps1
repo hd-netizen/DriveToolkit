@@ -38,6 +38,10 @@ try {
     if ($exitCode -ne 1 -or [System.IO.File]::ReadAllText($guard) -cne 'preserve this content') {
         throw 'Legacy report export failed to protect an existing file.'
     }
+    $exitCode = Invoke-Toolkit ('/saveto "{0}:extra" "{1}"' -f $guard, $source)
+    if ($exitCode -ne 1 -or (Get-Item -LiteralPath $guard -Stream extra -ErrorAction SilentlyContinue)) {
+        throw 'Legacy report export accepted an alternate data stream on an existing file.'
+    }
     $exitCode = Invoke-Toolkit ('/inventoryto "{0}" "{1}"' -f $destination, $source)
     if ($exitCode -ne 1) { throw 'The inventory command accepted an existing destination directory.' }
     if ((Invoke-Toolkit '/legacyuninstall') -ne 1) { throw 'Legacy uninstall was accepted.' }

@@ -6,7 +6,7 @@ root = Path(__file__).resolve().parents[1] / "windirstat"
 forbidden = re.compile(
     r"\b(?:DeleteFile[AW]?|RemoveDirectory[AW]?|SHEmptyRecycleBin[AW]?|"
     r"FileDispositionInfo(?:Ex)?|MOVEFILE_REPLACE_EXISTING|"
-    r"TRUNCATE_EXISTING|CREATE_ALWAYS|FO_DELETE|FO_MOVE)\b"
+    r"TRUNCATE_EXISTING|CREATE_ALWAYS|FILE_FLAG_DELETE_ON_CLOSE|FO_DELETE|FO_MOVE)\b"
     r"|->(?:DeleteItems|MoveItems|RunUserDefinedCleanup)\s*\("
     r"|\b(?:std::filesystem|fs)::remove(?:_all)?\s*\("
 )

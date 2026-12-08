@@ -175,6 +175,7 @@ int CheckRecoveryOutput(const std::wstring& destination)
 {
     const auto folder = std::filesystem::path(destination);
     WinCheck(CreateDirectoryW(folder.c_str(), nullptr) != 0, "create disposable recovery test directory");
+    const auto canonical = RecoveryShared::ValidateDestination(folder.wstring());
     const auto original = Pattern(64, 123);
     const auto recovered = Pattern(128, 456);
     const auto existing = folder / L"existing.bin";
@@ -187,7 +188,7 @@ int CheckRecoveryOutput(const std::wstring& destination)
     Test("recovery never replaces an existing destination", [&]
     {
         {
-            RecoveryOutputAccess::OutputFile output(folder.wstring(), record);
+            RecoveryOutputAccess::OutputFile output(canonical, record);
             output.Write(recovered, progress);
             Require(RecoveryFails([&] { output.Commit([&] { progress.Check(); }); }),
                 "commit must reject the existing name");
@@ -199,7 +200,7 @@ int CheckRecoveryOutput(const std::wstring& destination)
         RecoveryShared::Progress cancel;
         record.name = L"cancelled.bin";
         {
-            RecoveryOutputAccess::OutputFile output(folder.wstring(), record);
+            RecoveryOutputAccess::OutputFile output(canonical, record);
             output.Write(recovered, cancel);
             cancel.cancel = true;
             Require(RecoveryFails([&] { output.Commit([&] { cancel.Check(); }); },
@@ -219,7 +220,7 @@ int CheckRecoveryOutput(const std::wstring& destination)
     {
         record.name = L"recovered.bin";
         {
-            RecoveryOutputAccess::OutputFile output(folder.wstring(), record);
+            RecoveryOutputAccess::OutputFile output(canonical, record);
             output.Write(recovered, progress);
             output.Commit([&] { progress.Check(); });
         }
