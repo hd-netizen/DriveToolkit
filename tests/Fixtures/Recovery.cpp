@@ -6,6 +6,8 @@
 
 #include "pch.h"
 #include "RecoveryShared.h"
+#include "TransferFiles.h"
+#include <fstream>
 
 using TestHandle = SmartPointer<HANDLE, decltype(&CloseHandle)>;
 int failures = 0;
@@ -230,6 +232,77 @@ int CheckRecoveryOutput(const std::wstring& destination)
     return failures == 0 ? 0 : 1;
 }
 
+void CheckTransfer(const std::wstring& fixture)
+{
+    namespace fs = std::filesystem;
+    const auto base = fs::path(fixture) / L"transfer";
+    const auto source = base / L"source";
+    const auto target = base / L"destination";
+    fs::create_directories(source / L"sub");
+    fs::create_directories(source / L"empty");
+    fs::create_directories(target);
+    const auto chosen = source / L"sub" / L"照片.txt";
+    const auto omitted = source / L"omitted.txt";
+    const auto bytes = Pattern(4096, 19);
+    WriteBytes(chosen.wstring(), bytes);
+    WriteBytes(omitted.wstring(), Pattern(2048, 7));
+    const auto run = [&](const auto& input, bool listed)
+    {
+        return DriveToolkit::CopySelection(input.wstring(), target.wstring(), listed, [] { return false; });
+    };
+    Test("copy folder preserves files and empty directories", [&]
+    {
+        const auto result = run(source, false);
+        Require(result.copied == 2 && result.failed == 0, "two files copied");
+        const auto output = fs::path(result.outputFolder) / L"source";
+        Require(ReadBytes((output / L"sub" / chosen.filename()).wstring()) == bytes, "nested file preserved");
+        Require(fs::is_directory(output / L"empty"), "empty directory preserved");
+        const auto original = ReadFileTimes(OpenFixture(chosen.wstring(), "source timestamps", FILE_READ_ATTRIBUTES));
+        const auto copy = ReadFileTimes(OpenFixture((output / L"sub" / chosen.filename()).wstring(),
+            "destination timestamps", FILE_READ_ATTRIBUTES));
+        Require(CompareFileTime(&original[1], &copy[1]) == 0, "last-write time preserved");
+    });
+    Test("filing list copies only listed files", [&]
+    {
+        const auto list = base / L"filing.txt";
+        {
+            std::ofstream file(list, std::ios::binary | std::ios::noreplace);
+            file << DriveToolkit::FilingListHeader << '\n' << DriveToolkit::EncodeFilingPath(chosen.wstring()) << '\n'
+                 << DriveToolkit::FilingListFooter << '\n';
+        }
+        const auto result = run(list, true);
+        Require(result.copied == 1 && result.failed == 0, "exactly one file copied");
+        size_t copied = 0;
+        for (const auto& entry : fs::recursive_directory_iterator(result.outputFolder))
+            if (entry.is_regular_file())
+            {
+                Require(entry.path().filename() == chosen.filename(), "only selected filename published");
+                Require(ReadBytes(entry.path().wstring()) == bytes, "selected file contents preserved");
+                ++copied;
+            }
+        Require(copied == 1, "no unexpected output");
+        Require(ReadBytes(chosen.wstring()) == bytes && fs::exists(omitted), "source files remain intact");
+    });
+    Test("reject recursive destination and incomplete filing list", [&]
+    {
+        bool rejected = false;
+        try { DriveToolkit::CopySelection(source.wstring(), (source / L"sub").wstring(), false, [] { return false; }); }
+        catch (const std::system_error&) { rejected = true; }
+        Require(rejected, "destination inside source is rejected");
+        const auto incomplete = base / L"incomplete.txt";
+        {
+            std::ofstream file(incomplete, std::ios::binary | std::ios::noreplace);
+            file << DriveToolkit::FilingListHeader << '\n' << DriveToolkit::EncodeFilingPath(chosen.wstring()) << '\n';
+        }
+        rejected = false;
+        try { run(incomplete, true); }
+        catch (const std::system_error&) { rejected = true; }
+        Require(rejected, "filing list without completion marker is rejected");
+        Require(!DriveToolkit::IsFilingListPath(L"C:\\root\\..\\file.txt"), "parent traversal rejected");
+        Require(!DriveToolkit::IsFilingListPath(L"C:\\file.txt:stream"), "alternate stream rejected");
+    });
+}
+
 int wmain(const int argc, wchar_t** argv)
 {
     if (argc != 3 && argc != 4)
@@ -240,7 +313,11 @@ int wmain(const int argc, wchar_t** argv)
     try
     {
         if (argc == 3 && std::wstring_view(argv[1]) == L"--output-safety")
-            return CheckRecoveryOutput(argv[2]);
+        {
+            CheckRecoveryOutput(argv[2]);
+            CheckTransfer(argv[2]);
+            return failures == 0 ? 0 : 1;
+        }
 
         // Moving NTFS allocations requires the administrator token's volume-management privilege to be enabled.
         TestHandle token(CloseHandle);

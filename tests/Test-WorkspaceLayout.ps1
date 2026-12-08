@@ -110,7 +110,11 @@ public static class WorkspaceUi {
     $recover = [WorkspaceUi]::GetDlgItem($window, 33012)
     $advanced = [WorkspaceUi]::GetDlgItem($window, 33014)
     $audit = [WorkspaceUi]::GetDlgItem($window, 33004)
-    $reports = [WorkspaceUi]::GetDlgItem($window, 33007)
+    $folderMap = [WorkspaceUi]::GetDlgItem($window, 33019)
+    $layer = [WorkspaceUi]::GetDlgItem($window, 33017)
+    $collapse = [WorkspaceUi]::GetDlgItem($window, 33018)
+    $layout = [WorkspaceUi]::GetDlgItem($window, 33015)
+    if ([WorkspaceUi]::GetDlgItem($window, 33007) -ne [IntPtr]::Zero) { throw 'Reports is still in the sidebar.' }
     if ([WorkspaceUi]::GetMenu($window) -ne [IntPtr]::Zero -or
         [WorkspaceUi]::FindWindowEx($window, [IntPtr]::Zero, 'ToolbarWindow32', $null) -ne [IntPtr]::Zero) {
         throw 'The legacy menu bar or toolbar is still attached to the main window.'
@@ -119,6 +123,7 @@ public static class WorkspaceUi {
     Wait-For { [WorkspaceUi]::IsWindowVisible($scan) -and [WorkspaceUi]::IsWindowEnabled($export) }
     if ([WorkspaceUi]::IsWindowVisible($recover)) { throw 'Recovery button is visible in the analyzer.' }
     # Dispatch the standard button-click notification through the native frame.
+    if (![WorkspaceUi]::IsWindowVisible($layout)) { throw 'View layout is missing.' }
     Save-WorkspacePreview 'disk-analyzer.png'
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33014, $advanced)
     Wait-For { [WorkspaceUi]::FindWindowEx([IntPtr]::Zero, [IntPtr]::Zero, '#32768', $null) -ne [IntPtr]::Zero }
@@ -128,14 +133,15 @@ public static class WorkspaceUi {
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33013, [IntPtr]::Zero)
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33013, [IntPtr]::Zero)
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33003, $transfer)
-    Wait-For { [WorkspaceUi]::IsWindowVisible($recover) -and ![WorkspaceUi]::IsWindowVisible($scan) }
+    Wait-For { [WorkspaceUi]::IsWindowVisible($recover) -and (Get-ControlText $scan) -eq 'Copy folder' -and (Get-ControlText $export) -eq 'Copy from list' }
     Save-WorkspacePreview 'transfer.png'
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33004, $audit)
-    Wait-For { (Get-ControlText $scan) -eq 'Set up sampling' -and ![WorkspaceUi]::IsWindowVisible($export) }
-    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33007, $reports)
-    Wait-For { (Get-ControlText $scan) -eq 'Export inventory' -and (Get-ControlText $export) -eq 'Open snapshot' }
+    Wait-For { (Get-ControlText $scan) -eq 'Set up sampling' -and (Get-ControlText $export) -eq 'Export filing list' -and [WorkspaceUi]::IsWindowVisible($folderMap) }
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33002, [IntPtr]::Zero)
-    Wait-For { (Get-ControlText $scan) -eq 'Find files' -and ![WorkspaceUi]::IsWindowVisible($export) }
+    Wait-For { (Get-ControlText $scan) -eq 'Find files' -and [WorkspaceUi]::IsWindowVisible($folderMap) }
+    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33017, $layer)
+    Save-WorkspacePreview 'folder-map.png'
+    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33018, $collapse)
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33001, $analyzer)
     Wait-For { [WorkspaceUi]::IsWindowVisible($scan) -and ![WorkspaceUi]::IsWindowVisible($recover) }
     [void][WorkspaceUi]::PostMessage($window, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)

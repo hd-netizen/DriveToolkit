@@ -55,6 +55,7 @@
       <ForcedIncludeFiles />
     </ClCompile>
     <ClCompile Include="..\windirstat\RecoveryShared.cpp" />
+    <ClCompile Include="..\windirstat\TransferFiles.cpp" />
     <ClCompile Include="..\windirstat\RecoveryNtfs.cpp" />
     <ClCompile Include="..\windirstat\RecoveryExFat.cpp" />
     <ClCompile Include="..\windirstat\RecoveryFat.cpp" />
