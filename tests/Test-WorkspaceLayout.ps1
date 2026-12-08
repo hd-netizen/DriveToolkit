@@ -42,7 +42,6 @@ public static class WorkspaceUi {
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
 }
 '@
-    $process = Start-Process -FilePath $app -ArgumentList ('"{0}"' -f $source) -PassThru
     function Wait-For([scriptblock]$condition) {
         for ($i = 0; $i -lt 100; $i++) {
             $process.Refresh()
@@ -91,6 +90,16 @@ public static class WorkspaceUi {
         }
     }
 
+    $process = Start-Process -FilePath $app -PassThru
+    Wait-For { $process.MainWindowHandle -ne [IntPtr]::Zero }
+    $window = $process.MainWindowHandle
+    $scan = [WorkspaceUi]::GetDlgItem($window, 33010)
+    $export = [WorkspaceUi]::GetDlgItem($window, 33011)
+    Wait-For { [WorkspaceUi]::IsWindowVisible($scan) -and ![WorkspaceUi]::IsWindowEnabled($export) }
+    [void][WorkspaceUi]::PostMessage($window, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
+    if (!$process.WaitForExit(10000)) { throw 'The empty workspace could not close.' }
+
+    $process = Start-Process -FilePath $app -ArgumentList ('"{0}"' -f $source) -PassThru
     Wait-For { $process.MainWindowHandle -ne [IntPtr]::Zero }
     $window = $process.MainWindowHandle
     [void][WorkspaceUi]::SetWindowPos($window, [IntPtr]::Zero, 20, 20, 940, 725, 0x0014)
@@ -125,6 +134,8 @@ public static class WorkspaceUi {
     Wait-For { (Get-ControlText $scan) -eq 'Set up sampling' -and ![WorkspaceUi]::IsWindowVisible($export) }
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33007, $reports)
     Wait-For { (Get-ControlText $scan) -eq 'Export inventory' -and (Get-ControlText $export) -eq 'Open snapshot' }
+    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33002, [IntPtr]::Zero)
+    Wait-For { (Get-ControlText $scan) -eq 'Find files' -and ![WorkspaceUi]::IsWindowVisible($export) }
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33001, $analyzer)
     Wait-For { [WorkspaceUi]::IsWindowVisible($scan) -and ![WorkspaceUi]::IsWindowVisible($recover) }
     [void][WorkspaceUi]::PostMessage($window, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)

@@ -188,6 +188,12 @@ void CMainFrame::ShowAdvancedMenu()
     const auto anchor = m_advancedButton.GetWindowRect();
     const auto command = menu.ShowPopup(TPM_RETURNCMD | TPM_RIGHTALIGN | TPM_TOPALIGN | TPM_LEFTBUTTON,
         POINT{ anchor.right, anchor.bottom }, this);
+    if (command == ID_FILE_SELECT || command == ID_LOAD_RESULTS || command == ID_REFRESH_ALL)
+        SelectWorkspace(Analyzer);
+    else if (command == ID_SEARCH) SelectWorkspace(Explorer);
+    else if (command == ID_TOOLS_RECOVERY) SelectWorkspace(Transfer);
+    else if (command == ID_TOOLKIT_PHOTO_AUDIT) SelectWorkspace(Audit);
+    else if (command == ID_TOOLKIT_INVENTORY) SelectWorkspace(Reports);
     if (command != 0) SendMessage(WM_COMMAND, command, 0);
 }
 
@@ -271,7 +277,8 @@ void CMainFrame::RefreshWorkspace()
     label(m_exportButton, m_workspacePage == Reports ? L"Open snapshot" : L"Export inventory");
     m_scanButton.EnableWindow(m_workspacePage == Analyzer || settled);
     m_exportButton.EnableWindow(m_workspacePage == Reports || settled);
-    if ((model && model->HasRootItem()) != std::exchange(m_workspaceHasRoot, model && model->HasRootItem()))
+    const bool hasRoot = model && model->HasRootItem();
+    if (hasRoot != std::exchange(m_workspaceHasRoot, hasRoot))
         UpdateLayout();
     if (settled != std::exchange(m_workspaceScanSettled, settled))
         m_visualizationPane->Invalidate(false);
@@ -976,6 +983,19 @@ void CMainFrame::OnUpdateToolsTab(CCmdUI* pCmdUI) const
     const bool visible = m_fileTabbedView->IsTabVisible(ToolTabForCommand(pCmdUI->m_nID));
     pCmdUI->SetCheck(visible);
     pCmdUI->Enable(visible || CWinDirStatModel::Get()->IsScanSettled());
+}
+
+void CMainFrame::ShowExplorerTab(FileTab tab)
+{
+    if (!m_fileTabbedView->IsTabVisible(tab))
+    {
+        if (tab == FileTab::Duplicates)
+            ShowMessageBox(Handle(), L"Open Advanced → Scan and snapshots and enable duplicate detection for the next scan.",
+                L"DriveToolkit", MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+    SelectWorkspace(Explorer);
+    m_fileTabbedView->SetActiveTab(tab);
 }
 
 void CMainFrame::OnViewWindowLayout()

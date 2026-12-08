@@ -237,6 +237,7 @@ public:
     bool ShowsExplorer() const;
     void SelectWorkspace(UINT page);
     void ShowAdvancedMenu();
+    void ShowExplorerTab(FileTab tab);
     void OnUpdateWorkspaceTreemap(CCmdUI* action) const;
     void LayoutClient(const CRect& client) override;
     void OnWorkspaceCommand(UINT id);
@@ -295,10 +296,10 @@ protected:
     void OnViewGroupUnregisteredTypes() const;
     void OnViewTreeMapOverlay(UINT commandId) const;
     void OnUpdateViewTreeMapOverlay(CCmdUI* pCmdUI) const;
-    void OnViewAllFiles() const { GetFileTabbedView()->SetActiveTab(FileTab::Tree); }
-    void OnViewLargestFiles() const { GetFileTabbedView()->SetActiveTab(FileTab::Largest); }
-    void OnViewDuplicateFiles() const { GetFileTabbedView()->SetActiveTab(FileTab::Duplicates); }
-    void OnViewSearchResults() const { GetFileTabbedView()->SetActiveTab(FileTab::Search); }
+    void OnViewAllFiles() { ShowExplorerTab(FileTab::Tree); }
+    void OnViewLargestFiles() { ShowExplorerTab(FileTab::Largest); }
+    void OnViewDuplicateFiles() { ShowExplorerTab(FileTab::Duplicates); }
+    void OnViewSearchResults() { ShowExplorerTab(FileTab::Search); }
     void OnViewFontSize(UINT commandId);
     void OnUpdateViewFontSize(CCmdUI* pCmdUI) const;
     void OnToolsWatcher();
@@ -385,7 +386,9 @@ inline std::span<const RouteEntry> CMainFrame::Routes()
     static constexpr std::array entries
     {
         Route::Control<&OnWorkspaceCommand>(BN_CLICKED, 33000, ID_WORKSPACE_ADVANCED),
-        Route::Command<&OnWorkspaceCommand>(ID_WORKSPACE_TREEMAP),
+        Route::Command<&OnWorkspaceCommand>(33001, 33004),
+        Route::Command<&OnWorkspaceCommand>(33007),
+        Route::Command<&OnWorkspaceCommand>(ID_WORKSPACE_TREEMAP, ID_WORKSPACE_ADVANCED),
         Route::Update<&OnUpdateWorkspaceTreemap>(ID_WORKSPACE_TREEMAP),
         Route::Window<&OnWorkspacePaint>(WM_PAINT),
         Route::Command<&OnConfigure>(ID_CONFIGURE),

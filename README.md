@@ -10,7 +10,7 @@ See [TESTING.md](TESTING.md) for validation coverage. Use an external destinatio
 
 ## Workspace
 
-The sidebar opens **Disk Analyzer**, **Explorer**, **Transfer**, **Photo Audit**, and **Reports**. Each workspace shows its main actions. **Advanced** opens settings, scan filters, visualization choices, duplicate and activity views, and snapshot tools. Use **Scan and snapshots** for a multi-drive scan or scan-specific options.
+The sidebar opens **Disk Analyzer**, **Explorer**, **Transfer**, **Photo Audit**, and **Reports**. Each workspace shows its main actions. **Advanced** opens settings, scan filters, visualization choices, duplicate and activity views, and snapshot tools. Use **Scan and snapshots** for a multi-drive scan or scan-specific options. Press **Alt+A** for Advanced or **Alt+1** through **Alt+5** to switch workspaces.
 
 - **Disk Analyzer** opens a simple drive or folder picker and shows size and counts alongside a storage map grouped by file category. Use **Advanced → Visualization** for the interactive file treemap and pane layout.
 - **Explorer** gives the file tree the full workspace. Use **Find files** to search the current scan.
