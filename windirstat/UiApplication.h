@@ -378,6 +378,7 @@ protected:
         if (CallDefaultHandler() == -1) return -1;
         return OnCreateClient() ? 0 : -1;
     }
+    virtual void LayoutClient(const CRect& client);
     void OnSize(UINT, int, int) { UpdateLayout(); CallDefaultHandler(); }
     void OnDestroy()
     {
@@ -465,6 +466,11 @@ inline void CFrameWnd::UpdateLayout()
         m_bottomBar->SetWindowPos(nullptr, rc.left, bottom - size.cy, rc.Width(), size.cy, SWP_NOZORDER | SWP_NOACTIVATE);
         bottom -= size.cy;
     }
+    LayoutClient(CRect(rc.left, top, rc.right, std::max(top, bottom)));
+}
+
+inline void CFrameWnd::LayoutClient(const CRect& bounds)
+{
     if (const auto client = GetDlgItem(WDS_PANE_ID_BASE); client != nullptr)
-        client.SetWindowPos(nullptr, rc.left, top, rc.Width(), bottom - top, SWP_NOZORDER | SWP_NOACTIVATE);
+        client.SetWindowPos(nullptr, bounds.left, bounds.top, bounds.Width(), bounds.Height(), SWP_NOZORDER | SWP_NOACTIVATE);
 }

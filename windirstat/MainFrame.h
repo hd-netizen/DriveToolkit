@@ -149,6 +149,14 @@ private:
 //
 // CMainFrame. The main application window.
 //
+class CWorkspaceButton final : public CButton
+{
+public:
+    bool nav = false;
+    bool active = false;
+    void DrawItem(LPDRAWITEMSTRUCT item) override;
+};
+
 class CMainFrame final : public MessageTarget<CMainFrame, CFrameWnd>
 {
 protected:
@@ -219,6 +227,16 @@ public:
     CItem* m_workingItem = nullptr;
 
     CWdsSplitterWnd m_subSplitter{ COptions::SubSplitterPos.Ptr() }; // Nested splitter holding two of the panes
+    std::array<CWorkspaceButton, 10> m_navigation;
+    CWorkspaceButton m_scanButton, m_exportButton, m_recoverButton;
+    unsigned m_workspacePage = 1;
+    CRect m_workspace;
+    bool CreateWorkspace();
+    void LayoutClient(const CRect& client) override;
+    void OnWorkspaceCommand(UINT id);
+    void RefreshWorkspace();
+    void OnWorkspacePaint();
+
     CWdsSplitterWnd m_splitter{ COptions::MainSplitterPos.Ptr() };    // Holds the nested splitter and the remaining pane
     CLayoutPopup m_layoutPopup;                                        // Floating layout-picker popup
 
@@ -369,6 +387,8 @@ inline std::span<const RouteEntry> CMainFrame::Routes()
 {
     static constexpr std::array entries
     {
+        Route::Control<&OnWorkspaceCommand>(BN_CLICKED, 33000, 33012),
+        Route::Window<&OnWorkspacePaint>(WM_PAINT),
         Route::Command<&OnConfigure>(ID_CONFIGURE),
         Route::Command<&OnViewShowFileTypes>(ID_VIEW_SHOWFILETYPES),
         Route::Command<&OnViewGroupUnregisteredTypes>(ID_VIEW_GROUP_TYPES),

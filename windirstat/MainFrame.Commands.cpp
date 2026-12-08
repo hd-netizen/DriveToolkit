@@ -17,6 +17,225 @@
 #include "RecoveryDlg.h"
 
 
+namespace
+{
+constexpr UINT NavFirst = 33000;
+constexpr std::array NavLabels{ L"Overview", L"Disk Analyzer", L"Explorer", L"Transfer", L"Audit Sampling",
+    L"Duplicates", L"Discovery", L"Reports", L"Snapshots", L"Settings" };
+constexpr UINT ScanButton = NavFirst + 10;
+constexpr UINT ExportButton = ScanButton + 1;
+constexpr UINT RecoverButton = ExportButton + 1;
+
+enum Workspace { Overview, Analyzer, Explorer, Transfer, Audit, Duplicates, Discovery, Reports, Snapshots, Settings };
+
+COLORREF Surface(bool sidebar)
+{
+    if (DarkMode::IsHighContrastActive()) return DarkMode::Color(DarkMode::ColorRole::Window);
+    if (DarkMode::IsDarkModeActive()) return sidebar ? RGB(29, 33, 39) : RGB(21, 24, 29);
+    return sidebar ? RGB(241, 245, 250) : RGB(251, 252, 254);
+}
+
+COLORREF Accent()
+{
+    return DarkMode::IsHighContrastActive() ? GetSysColor(COLOR_HIGHLIGHT) : RGB(39, 90, 153);
+}
+
+void DrawWorkspaceText(HDC dc, CRect bounds, const std::wstring& text, COLORREF color)
+{
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, color);
+    DrawTextW(dc, text.c_str(), -1, &bounds, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+}
+
+void DrawCard(HDC dc, CRect r, const std::wstring& label, const std::wstring& value, int pad)
+{
+    const auto background = CreateSolidBrush(DarkMode::Color(DarkMode::ColorRole::Window));
+    const auto border = CreatePen(PS_SOLID, 1, DarkMode::Color(DarkMode::ColorRole::Shadow));
+    {
+        const GdiObjectSelection brush(dc, background);
+        const GdiObjectSelection pen(dc, border);
+        RoundRect(dc, r.left, r.top, r.right, r.bottom, pad, pad);
+    }
+    DeleteObject(background);
+    DeleteObject(border);
+    const int middle = r.top + r.Height() / 2;
+    DrawWorkspaceText(dc, CRect(r.left + pad, r.top, r.right - pad, middle + 1), label,
+        DarkMode::Color(DarkMode::ColorRole::WindowText));
+    DrawWorkspaceText(dc, CRect(r.left + pad, middle, r.right - pad, r.bottom - 2), value,
+        DarkMode::Color(DarkMode::ColorRole::WindowText));
+}
+}
+
+void CWorkspaceButton::DrawItem(LPDRAWITEMSTRUCT item)
+{
+    const bool focused = (item->itemState & ODS_FOCUS) != 0;
+    const bool disabled = (item->itemState & ODS_DISABLED) != 0;
+    const bool selected = !disabled && (active || (item->itemState & ODS_SELECTED) != 0);
+    const auto back = selected ? Accent() : Surface(nav);
+    const auto fore = disabled ? DarkMode::Color(DarkMode::ColorRole::DisabledText) :
+        selected ? (DarkMode::IsHighContrastActive() ? GetSysColor(COLOR_HIGHLIGHTTEXT) : RGB(255, 255, 255)) :
+        DarkMode::Color(DarkMode::ColorRole::WindowText);
+    const HBRUSH brush = CreateSolidBrush(back);
+    FillRect(item->hDC, &item->rcItem, brush);
+    DeleteObject(brush);
+    CRect bounds(item->rcItem);
+    bounds.left += ScaleForDpi(8);
+    const GdiObjectSelection font(item->hDC, GetAppFont(Handle()));
+    DrawWorkspaceText(item->hDC, bounds, GetText(), fore);
+    if (focused) DrawFocusRect(item->hDC, &item->rcItem);
+}
+
+bool CMainFrame::CreateWorkspace()
+{
+    constexpr DWORD style = WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW;
+    for (UINT i = 0; i < NavLabels.size(); ++i)
+    {
+        auto& button = m_navigation[i];
+        button.nav = true;
+        button.active = i == Analyzer;
+        if (!button.Create(NavLabels[i], style, CRect(), this, NavFirst + i)) return false;
+    }
+    m_scanButton.active = true;
+    return m_scanButton.Create(L"Scan drive", style, CRect(), this, ScanButton) &&
+        m_exportButton.Create(L"Export", style | WS_DISABLED, CRect(), this, ExportButton) &&
+        m_recoverButton.Create(IsElevationActive() ? L"Recover files" : L"Run elevated", style & ~WS_VISIBLE, CRect(), this, RecoverButton);
+}
+
+void CMainFrame::LayoutClient(const CRect& client)
+{
+    if (!m_scanButton.Handle()) return CFrameWnd::LayoutClient(client);
+    m_workspace = client;
+    const int gutter = ScaleForDpi(12);
+    const int rail = std::min(ScaleForDpi(138), client.Width() / 3);
+    const int x = rail + gutter;
+    const int top = client.top;
+    const int height = std::max(0, client.Height());
+    const int buttonHeight = std::clamp((height - gutter * 2) / static_cast<int>(NavLabels.size()),
+        ScaleForDpi(18), ScaleForDpi(34));
+    constexpr UINT position = SWP_NOZORDER | SWP_NOACTIVATE;
+    for (size_t i = 0; i < m_navigation.size(); ++i)
+        m_navigation[i].SetWindowPos(nullptr, gutter / 2, top + gutter + static_cast<int>(i) * buttonHeight,
+            std::max(0, rail - gutter), buttonHeight, position);
+    const int toolbarY = top + ScaleForDpi(42);
+    m_scanButton.SetWindowPos(nullptr, x, toolbarY, ScaleForDpi(100), ScaleForDpi(28), position);
+    m_exportButton.SetWindowPos(nullptr, x + ScaleForDpi(108), toolbarY, ScaleForDpi(75), ScaleForDpi(28), position);
+    m_recoverButton.SetWindowPos(nullptr, x, top + ScaleForDpi(166), ScaleForDpi(132), ScaleForDpi(30), position);
+    const bool transfer = m_workspacePage == Transfer;
+    m_scanButton.ShowWindow(transfer ? SW_HIDE : SW_SHOW);
+    m_exportButton.ShowWindow(transfer ? SW_HIDE : SW_SHOW);
+    m_recoverButton.ShowWindow(transfer ? SW_SHOW : SW_HIDE);
+    const int headerHeight = ScaleForDpi(height >= ScaleForDpi(350) ? 212 : 80);
+    m_splitter.SetWindowPos(nullptr, x, top + headerHeight, std::max(0, client.right - x - gutter),
+        std::max(0, height - headerHeight - gutter), position);
+    m_splitter.ShowWindow(transfer ? SW_HIDE : SW_SHOW);
+    Invalidate(FALSE);
+}
+
+void CMainFrame::OnWorkspaceCommand(UINT id)
+{
+    if (id == ScanButton || id == ExportButton || id == RecoverButton)
+    {
+        const UINT command = id == ScanButton ? ID_FILE_SELECT : id == ExportButton ? ID_TOOLKIT_INVENTORY :
+            IsElevationActive() ? ID_TOOLS_RECOVERY : ID_RUN_ELEVATED;
+        RouteCommand(command, CommandCode, nullptr);
+        return;
+    }
+    const auto page = id - NavFirst;
+    if (page == Audit || page == Reports || page == Snapshots || page == Settings || page == Discovery)
+    {
+        const UINT command = page == Audit ? ID_TOOLKIT_PHOTO_AUDIT : page == Reports ? ID_TOOLKIT_INVENTORY :
+            page == Snapshots ? ID_LOAD_RESULTS : page == Settings ? ID_CONFIGURE : ID_SEARCH;
+        if ((page == Audit || page == Reports || page == Discovery) && !CWinDirStatModel::Get()->IsScanSettled())
+        {
+            ShowMessageBox(Handle(), L"Finish a drive or folder scan first.", L"DriveToolkit", MB_OK | MB_ICONINFORMATION);
+            return;
+        }
+        RouteCommand(command, CommandCode, nullptr);
+        return;
+    }
+    m_navigation[m_workspacePage].active = false;
+    m_navigation[m_workspacePage].Invalidate(FALSE);
+    m_workspacePage = page;
+    m_navigation[page].active = true;
+    m_navigation[page].Invalidate(FALSE);
+    UpdateLayout();
+    if (page == Explorer) GetFileTabbedView()->SetActiveTab(FileTab::Tree);
+    if (page == Duplicates)
+    {
+        if (GetFileTabbedView()->IsTabVisible(FileTab::Duplicates)) GetFileTabbedView()->SetActiveTab(FileTab::Duplicates);
+        else ShowMessageBox(Handle(), L"Enable duplicate scanning in Settings and scan a drive or folder.",
+            L"DriveToolkit", MB_OK | MB_ICONINFORMATION);
+    }
+}
+
+void CMainFrame::RefreshWorkspace()
+{
+    if (!m_exportButton.Handle()) return;
+    const auto* model = CWinDirStatModel::Get();
+    m_exportButton.EnableWindow(model && model->IsScanSettled());
+    ::InvalidateRect(Handle(), &m_workspace, FALSE);
+}
+
+void CMainFrame::OnWorkspacePaint()
+{
+    CPaintDC dc(this);
+    if (!m_scanButton.Handle()) return;
+    const auto bounds = m_workspace;
+    const int rail = std::min(ScaleForDpi(138), bounds.Width() / 3);
+    const int gap = ScaleForDpi(8), top = bounds.top, x = rail + ScaleForDpi(12);
+    const int right = bounds.right - ScaleForDpi(12);
+    dc.FillSolidRect(bounds, Surface(false));
+    dc.FillSolidRect(CRect(bounds.left, top, rail, bounds.bottom), Surface(true));
+    if (right - x < gap * 6) return;
+
+    const HDC hdc = dc;
+    const GdiObjectSelection font(hdc, GetAppFont(Handle()));
+    const auto text = DarkMode::Color(DarkMode::ColorRole::WindowText);
+    DrawWorkspaceText(hdc, CRect(x, top + gap, right, top + ScaleForDpi(38)),
+        m_workspacePage == Transfer ? L"Transfer Manager" : NavLabels[m_workspacePage], text);
+
+    const auto* model = CWinDirStatModel::Get();
+    const auto* root = model ? model->GetRootItem() : nullptr;
+    const std::wstring source = model && !model->GetScanTitle().empty() ? model->GetScanTitle() : L"No scan selected";
+    const int middle = x + (right - x) / 2;
+    const auto row = [&](int y, const std::wstring& leftLabel, const std::wstring& leftValue,
+        const std::wstring& rightLabel, const std::wstring& rightValue)
+    {
+        const int yBottom = top + ScaleForDpi(y + 46);
+        DrawCard(hdc, CRect(x, top + ScaleForDpi(y), middle - gap / 2, yBottom), leftLabel, leftValue, gap);
+        DrawCard(hdc, CRect(middle + gap / 2, top + ScaleForDpi(y), right, yBottom), rightLabel, rightValue, gap);
+    };
+
+    if (m_workspacePage == Transfer)
+    {
+        row(46, L"Source", L"Choose a volume in Recovery", L"Destination", L"Choose a different local volume");
+        DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(102), right, top + ScaleForDpi(130)),
+            L"Recover deleted files · Copy only", text);
+        DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(128), right, top + ScaleForDpi(154)),
+            L"Original files stay intact. Existing destination files are preserved.", text);
+        return;
+    }
+
+    DrawWorkspaceText(hdc, CRect(x + ScaleForDpi(195), top + ScaleForDpi(42), right, top + ScaleForDpi(70)),
+        source, text);
+    if (bounds.Height() < ScaleForDpi(350)) return;
+    const bool settled = root && model->IsScanSettled();
+    const auto unavailable = root ? L"Scanning…" : L"—";
+    row(80, L"Scanned size", settled ? FormatBytes(root->GetSizeLogical()) : unavailable,
+        L"Allocated size", settled && root->HasSizePhysical() ? FormatBytes(root->GetSizePhysical()) :
+            settled ? L"—" : unavailable);
+    row(132, L"Total files", settled ? FormatCount(root->GetFilesCount()) : unavailable,
+        L"Folders", settled ? FormatCount(root->GetFoldersCount()) : unavailable);
+    const int track = top + ScaleForDpi(186);
+    const int height = ScaleForDpi(4);
+    dc.FillSolidRect(x, track, right - x, height, DarkMode::Color(DarkMode::ColorRole::Shadow));
+    const double progress = settled ? 1.0 : m_progressVisible && m_progressRange > 0 ?
+        std::clamp(static_cast<double>(m_progressPos) / m_progressRange, 0.0, 1.0) : 0.0;
+    if (progress > 0) dc.FillSolidRect(x, track, static_cast<int>((right - x) * progress), height, Accent());
+    DrawWorkspaceText(hdc, CRect(x, track + height, right, top + ScaleForDpi(212)),
+        L"Storage distribution and files", text);
+}
+
 void CMainFrame::OnToolsRecovery()
 {
     if (IsElevationActive()) RecoveryDlg(this).ShowModal();

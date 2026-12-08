@@ -499,6 +499,7 @@ int CMainFrame::OnCreate(const LPCREATESTRUCT lpCreateStruct)
     // Save the unscaled default button size before any SetMetrics call
     m_defaultButtonSize = m_wndToolBar.GetButtonSize();
     RebuildToolBar();
+    if (!CreateWorkspace()) return -1;
 
     // Show or hide status bar if requested
     if (!COptions::ShowStatusBar) m_wndStatusBar.ShowWindow(SW_HIDE);
@@ -759,7 +760,11 @@ void CMainFrame::OnTimer(const UINT_PTR nIDEvent)
 
     static unsigned int updateCounter = 0;
     const bool doInfrequentUpdate = updateCounter++ % 15 == 0;
-    if (doInfrequentUpdate && !IsIconic()) UpdatePaneText();
+    if (doInfrequentUpdate && !IsIconic())
+    {
+        UpdatePaneText();
+        RefreshWorkspace();
+    }
 
     if (!CWinDirStatModel::Get()->IsRootDone() && !IsScanSuspended())
     {
