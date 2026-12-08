@@ -46,6 +46,7 @@ public:
     bool IsCancelled() const noexcept { return m_cancelRequested.load(); }
     void Increment() noexcept { ++m_current; }
     // Queued work joins the total at once; starting the next batch keeps the count of the one before it
+    void SetFileProgress(bool verifying, ULONGLONG done, ULONGLONG size);
     void Queue(ULONGLONG estimate);
     void NextBatch(ULONGLONG estimate);
     bool HasFlag(const Flags flag) const noexcept
@@ -80,6 +81,7 @@ private:
 
     std::atomic<bool> m_cancelRequested = false;
     std::mutex m_progressMutex;
+    std::optional<bool> m_verifying;
     std::atomic<ULONGLONG> m_current = 0;
     ULONGLONG m_total = 0;
     ULONGLONG m_done = 0;

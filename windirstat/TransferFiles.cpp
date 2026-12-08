@@ -4,6 +4,8 @@
 #include "pch.h"
 #include "TransferFiles.h"
 #include <objbase.h>
+#include <bcrypt.h>
+#pragma comment(lib, "bcrypt.lib")
 #include <filesystem>
 #include <fstream>
 
@@ -137,11 +139,48 @@ void CommitCopy(HANDLE output, const fs::path& finalName)
     if (!SetFileInformationByHandle(output, FileRenameInfo, rename, static_cast<DWORD>(data.size()))) Error();
 }
 
+class Sha256
+{
+public:
+    explicit Sha256(BCRYPT_ALG_HANDLE algorithm)
+    {
+        if (BCryptCreateHash(algorithm, &handle, nullptr, 0, nullptr, 0, 0) < 0) Error(ERROR_GEN_FAILURE);
+    }
+    void Update(BYTE* data, DWORD length)
+    {
+        if (BCryptHashData(handle, data, length, 0) < 0) Error(ERROR_GEN_FAILURE);
+    }
+    std::array<BYTE, 32> Finish()
+    {
+        std::array<BYTE, 32> digest{};
+        if (BCryptFinishHash(handle, digest.data(), static_cast<ULONG>(digest.size()), 0) < 0)
+            Error(ERROR_GEN_FAILURE);
+        return digest;
+    }
+private:
+    SmartPointer<BCRYPT_HASH_HANDLE, decltype(&BCryptDestroyHash)> handle{BCryptDestroyHash};
+};
+
+std::string ReceiptField(std::wstring_view value)
+{
+    std::string field = "\"";
+    for (char c : EncodeFilingPath(value))
+    {
+        if (c == '"') field += '"';
+        field += c;
+    }
+    return field + '"';
+}
+
 class Transfer
 {
 public:
-    Transfer(TransferResult& result, std::function<bool()> cancelled)
-        : result(result), cancelled(std::move(cancelled)), buffer(1024 * 1024) {}
+    Transfer(TransferResult& result, std::function<bool()> cancelled, const TransferProgress& progress)
+        : result(result), cancelled(std::move(cancelled)), progress(progress), buffer(1024 * 1024)
+    {
+        if (BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) < 0)
+            Error(ERROR_GEN_FAILURE);
+    }
 
     void CopyFile(const fs::path& source, const fs::path& parent, const fs::path& name)
     {
@@ -155,10 +194,17 @@ public:
 
         const auto finalName = parent / name;
         if (GetFileAttributesW(finalName.c_str()) != INVALID_FILE_ATTRIBUTES) Error(ERROR_FILE_EXISTS);
+        const auto size = (static_cast<std::uint64_t>(info.nFileSizeHigh) << 32) | info.nFileSizeLow;
+        ULARGE_INTEGER available{};
+        if (!GetDiskFreeSpaceExW(parent.c_str(), &available, nullptr, nullptr)) Error();
+        if (size > available.QuadPart) Error(ERROR_DISK_FULL);
+        Sha256 original(algorithm), copy(algorithm);
         const auto partial = parent / (UniqueName() + L".partial");
-        Handle output(CloseHandle, CreateFileW(partial.c_str(), GENERIC_WRITE | DELETE, 0,
+        Handle output(CloseHandle, CreateFileW(partial.c_str(), GENERIC_READ | GENERIC_WRITE | DELETE, 0,
             nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
         if (!output.IsValid()) Error();
+        std::uint64_t done = 0;
+        if (progress) progress(false, 0, size);
         for (;;)
         {
             if (cancelled()) return;
@@ -167,6 +213,9 @@ public:
             if (!read) break;
             if (!WriteFile(output, buffer.data(), read, &written, nullptr)) Error();
             if (written != read) Error(ERROR_WRITE_FAULT);
+            original.Update(buffer.data(), read);
+            done += read;
+            if (progress) progress(false, done, size);
         }
 
         LARGE_INTEGER written{};
@@ -174,9 +223,27 @@ public:
             !FlushFileBuffers(output) || !GetFileSizeEx(output, &written)) Error();
         if (written.QuadPart != (static_cast<LONGLONG>(info.nFileSizeHigh) << 32 | info.nFileSizeLow))
             Error(ERROR_WRITE_FAULT);
+        if (!SetFilePointerEx(output, {}, nullptr, FILE_BEGIN)) Error();
+        done = 0;
+        if (progress) progress(true, 0, size);
+        for (;;)
+        {
+            if (cancelled()) return;
+            DWORD read = 0;
+            if (!ReadFile(output, buffer.data(), static_cast<DWORD>(buffer.size()), &read, nullptr)) Error();
+            if (!read) break;
+            copy.Update(buffer.data(), read);
+            done += read;
+            if (progress) progress(true, done, size);
+        }
+        const auto digest = original.Finish();
+        if (done != size || digest != copy.Finish()) Error(ERROR_CRC);
         if (cancelled()) return;
         CommitCopy(output, finalName);
         ++result.copied;
+        receipt << "verified," << ReceiptField(source.native()) << ',' << ReceiptField(finalName.native()) << ',' << size << ',';
+        for (BYTE byte : digest) receipt << std::format("{:02x}", byte);
+        receipt << ",\n";
     }
 
     void CopyListedFile(std::wstring_view path, const fs::path& destination)
@@ -235,11 +302,15 @@ public:
     void Failure(std::wstring_view path, int error)
     {
         ++result.failed;
+        receipt << "failed," << ReceiptField(path) << ",,,," << error << '\n';
         if (result.failed <= 6) result.details += std::format(L"\n{} (Windows error {})", path, error);
     }
 
     TransferResult& result;
     std::function<bool()> cancelled;
+    const TransferProgress& progress;
+    std::ofstream receipt;
+    SmartPointer<BCRYPT_ALG_HANDLE> algorithm{[](BCRYPT_ALG_HANDLE handle) noexcept { BCryptCloseAlgorithmProvider(handle, 0); }};
     std::vector<BYTE> buffer;
 };
 }
@@ -271,10 +342,10 @@ std::string EncodeFilingPath(std::wstring_view path)
 }
 
 TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring& destinationPath,
-    bool fromFilingList, const std::function<bool()>& cancelled)
+    bool fromFilingList, const std::function<bool()>& cancelled, const TransferProgress& progress)
 {
     TransferResult result;
-    Transfer transfer(result, cancelled);
+    Transfer transfer(result, cancelled, progress);
     const auto destination = LongPath(destinationPath);
     const auto destinationPins = PinDirectories(destination);
     const auto source = LongPath(sourcePath);
@@ -321,6 +392,10 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
     if (!CreateDirectoryW(job.c_str(), nullptr)) Error();
     result.outputFolder = job.native();
     const auto jobPin = OpenDirectory(job);
+    result.receiptPath = (job / (L"Transfer-receipt-" + UniqueName() + L".csv")).native();
+    transfer.receipt.open(fs::path(result.receiptPath), std::ios::binary | std::ios::noreplace);
+    if (!transfer.receipt) Error(ERROR_OPEN_FAILED);
+    transfer.receipt << "status,source,destination,bytes,sha256,windows_error\n";
 
     if (fromFilingList)
     {
@@ -358,6 +433,9 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
         catch (const std::system_error& failure) { transfer.Failure(source.native(), failure.code().value()); }
     }
     result.cancelled = cancelled();
+    transfer.receipt << (result.cancelled ? "cancelled" : result.failed ? "completed_with_errors" : "completed") << ",,,,,\n";
+    transfer.receipt.close();
+    result.receiptComplete = !transfer.receipt.fail();
     return result;
 }
 }

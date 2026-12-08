@@ -72,6 +72,14 @@ void CProgressDlg::StartWorkerThread()
     });
 }
 
+void CProgressDlg::SetFileProgress(bool verifying, ULONGLONG done, ULONGLONG size)
+{
+    const std::scoped_lock lock(m_progressMutex);
+    m_verifying = verifying;
+    m_total = size;
+    m_current = done;
+}
+
 void CProgressDlg::Queue(const ULONGLONG estimate)
 {
     const std::scoped_lock lock(m_progressMutex);
@@ -91,9 +99,11 @@ void CProgressDlg::NextBatch(const ULONGLONG estimate)
 void CProgressDlg::UpdateDisplay()
 {
     ULONGLONG current, total;
+    std::optional<bool> verifying;
     {
         // Count earlier and queued batches around the current one, whose estimate can run short
         const std::scoped_lock lock(m_progressMutex);
+        verifying = m_verifying;
         total = m_total == 0 ? 0 : m_done + m_total + m_queued;
         current = m_done + std::min(m_current.load(), m_total);
     }
@@ -123,6 +133,9 @@ void CProgressDlg::UpdateDisplay()
                 FormatCount(total));
     }
 
+    if (verifying.has_value())
+        progressText = std::format(L"{} file  ·  {} / {}", *verifying ? L"Verifying" : L"Copying",
+            FormatBytes(current), FormatBytes(total));
     if (m_messageCtrl.GetText() == progressText) return;
     m_messageCtrl.SetRedraw(false);
     m_messageCtrl.SetText(progressText);

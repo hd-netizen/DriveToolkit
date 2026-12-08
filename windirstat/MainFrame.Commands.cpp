@@ -321,7 +321,7 @@ void CMainFrame::RunTransfer(const bool fromFilingList)
     const auto destination = CDialog::PickFolder(this);
     if (!destination) return;
     const auto confirm = std::format(L"Source: {}\nDestination: {}\n\n"
-        L"Copy into a new folder at this destination?", *source, *destination);
+        L"Copy into a new folder here and verify each file with SHA-256?", *source, *destination);
     if (ShowMessageBox(Handle(), confirm, L"Confirm copy", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
     DriveToolkit::TransferResult report;
     std::wstring error;
@@ -329,7 +329,9 @@ void CMainFrame::RunTransfer(const bool fromFilingList)
     {
         try {
             report = DriveToolkit::CopySelection(*source, *destination, fromFilingList,
-                [progress] { return progress->IsCancelled(); });
+                [progress] { return progress->IsCancelled(); },
+                [progress](bool verifying, std::uint64_t done, std::uint64_t size)
+                { progress->SetFileProgress(verifying, done, size); });
         }
         catch (const std::exception& failure) { error = Localization::ConvertToWideString(failure.what()); }
     }).ShowModal();
@@ -340,9 +342,11 @@ void CMainFrame::RunTransfer(const bool fromFilingList)
             L"choose a destination outside the source folder.\n\n" + error, L"Copy failed", MB_OK | MB_ICONERROR);
         return;
     }
-    const auto text = std::format(L"{} files copied and size-verified. {} failed.{}\n\n{}{}",
+    const auto text = std::format(L"{} files copied and SHA-256 verified. {} failed.{}\n\n{}{}",
         report.copied, report.failed, report.cancelled ? L" Copy cancelled." : L"",
-        report.outputFolder, report.details);
+        report.receiptComplete ? L"Transfer receipt: " + report.receiptPath :
+            report.outputFolder.empty() ? L"No job folder created." : L"Incomplete receipt in " + report.outputFolder,
+        report.details);
     ShowMessageBox(Handle(), text, L"Copy results", MB_OK | (report.failed ? MB_ICONWARNING : MB_ICONINFORMATION));
 }
 
@@ -514,7 +518,7 @@ void CMainFrame::OnWorkspacePaint()
     {
         row(114, L"Copy a folder", L"Includes subfolders and files", L"Copy from a filing list", L"Copies just the listed files");
         DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(171), right, top + ScaleForDpi(196)),
-            L"Copies use your Windows access and preserve source files.", text);
+            L"Each copy is verified with SHA-256. Originals stay in place.", text);
         DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(192), right, top + ScaleForDpi(216)),
             L"Deleted-file recovery needs administrator access to read raw disk records.", text);
         return;

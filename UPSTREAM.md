@@ -4,4 +4,4 @@ DriveToolkit is based on WinDirStat 2.10.1, upstream commit `01186c90a19c39d842d
 
 Set the tracking remote in a clone with `git remote add upstream https://github.com/windirstat/windirstat.git`. Review upstream changes on a feature branch and repeat inventory and safety checks after integrating them.
 
-Downstream changes add portable packaging, isolated preferences, the inventory package and a native port of the provided Photo Cleaner sampling rules. The native scanner and upstream snapshot format remain in use. Destructive cleanup command routes are disabled in the app shell.
+Downstream changes add portable packaging, isolated preferences, the inventory package and a native port of the provided Photo Cleaner sampling rules. Version 2.0 adds destination read-back verification, transfer receipts and per-file progress. The native scanner and upstream snapshot format remain in use. Destructive cleanup command routes are disabled in the app shell.

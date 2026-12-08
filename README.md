@@ -1,4 +1,4 @@
-# DriveToolkit
+# DriveToolkit 2.0
 
 DriveToolkit is a portable Windows disk inventory and data-discovery application based on WinDirStat. It uses the native scanner, treemap, directory tree, file statistics and search.
 
@@ -21,7 +21,7 @@ The sidebar opens **Disk Analyzer**, **Explorer**, **Transfer**, and **Photo Aud
 
 - **Copy folder** copies the chosen folder and its subfolders into a new job folder at the destination.
 - **Copy from list** takes a DriveToolkit filing list and copies only its listed files. The output preserves paths beneath a folder named for each source drive. Filing lists use UTF-8, one absolute local drive path per line, with DriveToolkit format and completion markers.
-- Ordinary copies run with the current Windows account's access. The app leaves existing files intact, skips reparse points, preserves file timestamps, and checks output sizes. A failed or cancelled copy can leave a `.partial` file in its new job folder. The completion summary shows copied and failed counts.
+- Ordinary copies run with the current Windows account's access. The app leaves existing files intact, skips reparse points, preserves file timestamps, and checks available space before each file. The progress dialog shows bytes copied and then bytes verified for the current file. DriveToolkit flushes and rereads the destination, compares its SHA-256 digest with the original, and publishes the filename after both size and digest match. A failed or cancelled copy can leave a `.partial` file in its new job folder. The completion summary links the job to its UTF-8 CSV receipt. Each verified row records the source, destination, byte count and SHA-256. Failed rows record Windows error codes. The last row records completion, cancellation or completion with errors. A receipt without that last row is incomplete. Receipts contain full paths.
 - **Recover deleted files** uses a separate workflow. It needs administrator access to read raw filesystem records and requires a destination on a different local volume.
 
 ## Inventory workflow

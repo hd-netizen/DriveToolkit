@@ -1,5 +1,7 @@
 # DriveToolkit roadmap
 
+DriveToolkit 2.0 is the x64 verified-transfer iteration. The earlier planning milestones below describe feature scope. Multi-drive jobs, persistent resume and the manual compatibility gates remain open.
+
 | Version | Work |
 | --- | --- |
 | 0.1 Disk Inventory | Baseline and branding, native analyzer, local inventory package, portable builds. Validate on Windows 10 before release. The Photo Cleaner JPEG sampler is an early audit feature. |

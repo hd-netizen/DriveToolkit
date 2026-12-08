@@ -277,7 +277,7 @@ void CheckTransfer(const std::wstring& fixture)
         Require(result.copied == 1 && result.failed == 0, "exactly one file copied");
         size_t copied = 0;
         for (const auto& entry : fs::recursive_directory_iterator(result.outputFolder))
-            if (entry.is_regular_file())
+            if (entry.is_regular_file() && entry.path() != fs::path(result.receiptPath))
             {
                 Require(entry.path().filename() == chosen.filename(), "only selected filename published");
                 Require(ReadBytes(entry.path().wstring()) == bytes, "selected file contents preserved");
@@ -285,6 +285,25 @@ void CheckTransfer(const std::wstring& fixture)
             }
         Require(copied == 1, "no unexpected output");
         Require(ReadBytes(chosen.wstring()) == bytes && fs::exists(omitted), "source files remain intact");
+    });
+    Test("receipt verifies a known SHA-256 digest", [&]
+    {
+        const auto single = base / L"known-digest";
+        fs::create_directory(single);
+        { std::ofstream file(single / L"abc.txt", std::ios::binary); file << "abc"; }
+        const auto result = run(single, false);
+        Require(result.copied == 1 && result.receiptComplete, "verified file and completed receipt");
+        std::ifstream report(fs::path(result.receiptPath), std::ios::binary);
+        const std::string receipt{std::istreambuf_iterator<char>(report), {}};
+        Require(receipt.find("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad") != receipt.npos,
+            "published digest matches SHA-256 of abc");
+        Require(receipt.ends_with("completed,,,,,\n"), "receipt has completion record");
+        bool stop = false;
+        const auto interrupted = DriveToolkit::CopySelection(single.wstring(), target.wstring(), false,
+            [&] { return stop; }, [&](bool verifying, auto, auto) { stop = verifying; });
+        Require(interrupted.cancelled && interrupted.copied == 0 && interrupted.receiptComplete, "cancel during verification");
+        Require(!fs::exists(fs::path(interrupted.outputFolder) / single.filename() / L"abc.txt"), "partial copy unpublished");
+        Require(fs::file_size(single / L"abc.txt") == 3, "original remains intact");
     });
     Test("reject recursive destination and incomplete filing list", [&]
     {
