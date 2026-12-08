@@ -8,10 +8,16 @@ Open the [portable build checks for the safety-audited PR](https://github.com/hd
 
 See [TESTING.md](TESTING.md) for validation coverage. Use an external destination on a different local volume for raw recovery.
 
+## Workspace
+
+Use the left sidebar to open Disk Analyzer, browse the Explorer tree, launch Photo Audit Sampling, inspect duplicates, search through Discovery, export Reports, load saved Snapshots, or open Settings. Disk Analyzer shows scanned and allocated bytes, file and folder counts, and the existing interactive storage visualization.
+
+The Transfer workspace links to copy-only raw recovery. Choose the source and a different local destination volume in the recovery dialog. The bulk transfer queue and live transfer metrics are planned for the verified transfer milestone.
+
 ## Inventory workflow
 
 1. Scan one or more drives or folders. Elevation is optional for protected locations.
-2. When the scan settles, choose **File → Export Inventory Package**. Choose the row limit and a destination parent folder. DriveToolkit creates a separate output directory.
+2. When the scan settles, choose **Export** in Disk Analyzer or **File → Export Inventory Package**. Choose the row limit and a destination parent folder. DriveToolkit creates a separate output directory.
 3. Start with `Summary.txt` and review `Scan_Errors.txt` and `Export_Manifest.json`. Use **File → Save Results** and **Load Results** for separately reopenable CSV/JSON scan snapshots.
 
 For script use, run `DriveToolkit-portable.exe /inventoryto "D:\NewInventory" "C:\Source"` with a destination folder that does not exist. Wait for the process to exit. Code 0 represents a successful export of the enumerated scope. Code 2 represents a completed export with limited scan scope. Code 1 indicates invalid input or failure. This command runs without requesting elevation.

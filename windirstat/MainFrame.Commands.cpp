@@ -125,7 +125,7 @@ void CMainFrame::LayoutClient(const CRect& client)
     m_exportButton.ShowWindow(transfer ? SW_HIDE : SW_SHOW);
     m_recoverButton.ShowWindow(transfer ? SW_SHOW : SW_HIDE);
     const int headerHeight = ScaleForDpi(height >= ScaleForDpi(350) ? 212 : 80);
-    m_splitter.SetWindowPos(nullptr, x, top + headerHeight, std::max(0, client.right - x - gutter),
+    m_splitter.SetWindowPos(nullptr, x, top + headerHeight, std::max(0, client.Width() - x - gutter),
         std::max(0, height - headerHeight - gutter), position);
     m_splitter.ShowWindow(transfer ? SW_HIDE : SW_SHOW);
     Invalidate(FALSE);
@@ -191,8 +191,17 @@ void CMainFrame::OnWorkspacePaint()
     const HDC hdc = dc;
     const GdiObjectSelection font(hdc, GetAppFont(Handle()));
     const auto text = DarkMode::Color(DarkMode::ColorRole::WindowText);
-    DrawWorkspaceText(hdc, CRect(x, top + gap, right, top + ScaleForDpi(38)),
-        m_workspacePage == Transfer ? L"Transfer Manager" : NavLabels[m_workspacePage], text);
+    LOGFONTW heading{};
+    GetObjectW(GetAppFont(Handle()), sizeof(heading), &heading);
+    heading.lfHeight = -ScaleForDpi(20);
+    heading.lfWeight = FW_SEMIBOLD;
+    const auto headingFont = CreateFontIndirectW(&heading);
+    {
+        const GdiObjectSelection titleFont(hdc, headingFont);
+        DrawWorkspaceText(hdc, CRect(x, top + gap, right, top + ScaleForDpi(38)),
+            m_workspacePage == Transfer ? L"Transfer Manager" : NavLabels[m_workspacePage], text);
+    }
+    DeleteObject(headingFont);
 
     const auto* model = CWinDirStatModel::Get();
     const auto* root = model ? model->GetRootItem() : nullptr;

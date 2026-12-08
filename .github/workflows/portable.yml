@@ -42,6 +42,9 @@ jobs:
       - name: Smoke test portable scan and export
         shell: pwsh
         run: ./tests/Test-DriveToolkitInventory.ps1 -Executable ./package/DriveToolkit-portable.exe
+      - name: Smoke test the native workspace
+        shell: pwsh
+        run: ./tests/Test-WorkspaceLayout.ps1 -Executable ./package/DriveToolkit-portable.exe
       - name: Test recovery output safety
         shell: pwsh
         run: |
