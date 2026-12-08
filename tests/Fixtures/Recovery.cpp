@@ -165,6 +165,70 @@ LONGLONG FreeCluster(const HANDLE volume, const DWORD totalClusters)
     throw std::runtime_error("no free cluster for fragmentation fixture");
 }
 
+class RecoveryOutputAccess : public RecoveryShared
+{
+public:
+    using RecoveryShared::OutputFile;
+};
+
+int CheckRecoveryOutput(const std::wstring& destination)
+{
+    const auto folder = std::filesystem::path(destination);
+    WinCheck(CreateDirectoryW(folder.c_str(), nullptr) != 0, "create disposable recovery test directory");
+    const auto original = Pattern(64, 123);
+    const auto recovered = Pattern(128, 456);
+    const auto existing = folder / L"existing.bin";
+    WriteBytes(existing.wstring(), original);
+    RecoveryShared::Progress progress;
+    RecoveryShared::Record record{};
+    record.name = existing.filename().wstring();
+    record.data.size = recovered.size();
+
+    Test("recovery never replaces an existing destination", [&]
+    {
+        {
+            RecoveryOutputAccess::OutputFile output(folder.wstring(), record);
+            output.Write(recovered, progress);
+            Require(RecoveryFails([&] { output.Commit([&] { progress.Check(); }); }),
+                "commit must reject the existing name");
+        }
+        Require(ReadBytes(existing.wstring()) == original, "existing bytes survive the collision");
+    });
+    Test("cancelled output is retained", [&]
+    {
+        RecoveryShared::Progress cancel;
+        record.name = L"cancelled.bin";
+        {
+            RecoveryOutputAccess::OutputFile output(folder.wstring(), record);
+            output.Write(recovered, cancel);
+            cancel.cancel = true;
+            Require(RecoveryFails([&] { output.Commit([&] { cancel.Check(); }); },
+                { .error = ERROR_CANCELLED }), "cancelled output is not committed");
+        }
+        Require(!std::filesystem::exists(folder / record.name), "no final filename on cancellation");
+        size_t partials = 0;
+        for (const auto& entry : std::filesystem::directory_iterator(folder))
+            if (entry.path().extension() == L".partial")
+            {
+                Require(ReadBytes(entry.path().wstring()) == recovered, "partial output bytes are retained");
+                ++partials;
+            }
+        Require(partials == 2, "both uncommitted outputs survive");
+    });
+    Test("recovery publishes a new output", [&]
+    {
+        record.name = L"recovered.bin";
+        {
+            RecoveryOutputAccess::OutputFile output(folder.wstring(), record);
+            output.Write(recovered, progress);
+            output.Commit([&] { progress.Check(); });
+        }
+        Require(ReadBytes((folder / record.name).wstring()) == recovered, "published output matches recovered bytes");
+        Require(ReadBytes(existing.wstring()) == original, "existing bytes remain intact");
+    });
+    return failures == 0 ? 0 : 1;
+}
+
 int wmain(const int argc, wchar_t** argv)
 {
     if (argc != 3 && argc != 4)
@@ -174,6 +238,9 @@ int wmain(const int argc, wchar_t** argv)
     }
     try
     {
+        if (argc == 3 && std::wstring_view(argv[1]) == L"--output-safety")
+            return CheckRecoveryOutput(argv[2]);
+
         // Moving NTFS allocations requires the administrator token's volume-management privilege to be enabled.
         TestHandle token(CloseHandle);
         WinCheck(OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &token), "open token");

@@ -42,6 +42,18 @@ jobs:
       - name: Smoke test portable scan and export
         shell: pwsh
         run: ./tests/Test-DriveToolkitInventory.ps1 -Executable ./package/DriveToolkit-portable.exe
+      - name: Test recovery output safety
+        shell: pwsh
+        run: |
+          ./tests/Test-Recovery.ps1 -BuildOnly -Platform ${{ matrix.platform }}
+          if ($LASTEXITCODE -ne 0) { throw "Recovery tests did not compile" }
+          $fixture = Join-Path $env:RUNNER_TEMP ("recovery-output-" + [guid]::NewGuid())
+          try {
+            & "./intermediate/recovery-tests/${{ matrix.platform }}/RecoveryTests.exe" --output-safety $fixture
+            if ($LASTEXITCODE -ne 0) { throw "Recovery output safety tests failed" }
+          } finally {
+            if (Test-Path -LiteralPath $fixture) { Remove-Item -LiteralPath $fixture -Recurse -Force }
+          }
       - name: Archive and checksum
         shell: pwsh
         run: |
