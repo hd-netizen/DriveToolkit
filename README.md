@@ -2,12 +2,17 @@
 
 DriveToolkit is a portable Windows disk inventory and data-discovery application based on WinDirStat. It uses the native scanner, treemap, directory tree, file statistics and search.
 
+## Download and run
+
+Download the [64-bit (x64) build](https://github.com/hd-netizen/DriveToolkit/actions/runs/48056772248/artifacts/16165933217) for 64-bit Windows or the [32-bit (x86) build](https://github.com/hd-netizen/DriveToolkit/actions/runs/48056772248/artifacts/16165953048) for 32-bit Windows. Sign in to GitHub to download the artifact. Extract the artifact, then extract the portable ZIP inside it. Run `DriveToolkit-portable.exe` from a writable folder or USB drive. The app stores its settings beside the executable.
+
+Both builds passed the GitHub Actions portable startup and inventory smoke tests, including Chinese filenames, CSV escaping and source-file preservation. These are validation builds. Clean Windows 10 startup, interactive desktop checks and physical USB testing are still pending. [Build and test results](https://github.com/hd-netizen/DriveToolkit/actions/runs/48056772248)
+
 ## Inventory workflow
 
-1. Extract the portable ZIP and run `DriveToolkit-portable.exe` from a writable folder or USB drive. Settings are stored beside the executable.
-2. Scan one or more drives or folders. Elevation is optional for protected locations.
-3. When the scan settles, choose **File → Export Inventory Package**. Choose the row limit and a destination parent folder. DriveToolkit creates a separate output directory.
-4. Start with `Summary.txt` and review `Scan_Errors.txt` and `Export_Manifest.json`. Use **File → Save Results** and **Load Results** for separately reopenable CSV/JSON scan snapshots.
+1. Scan one or more drives or folders. Elevation is optional for protected locations.
+2. When the scan settles, choose **File → Export Inventory Package**. Choose the row limit and a destination parent folder. DriveToolkit creates a separate output directory.
+3. Start with `Summary.txt` and review `Scan_Errors.txt` and `Export_Manifest.json`. Use **File → Save Results** and **Load Results** for separately reopenable CSV/JSON scan snapshots.
 
 For script use, run `DriveToolkit-portable.exe /inventoryto "D:\NewInventory" "C:\Source"` with a destination folder that does not exist. Wait for the process to exit. Code 0 represents a successful export of the enumerated scope. Code 2 represents a completed export with limited scan scope. Code 1 indicates invalid input or failure. This command runs without requesting elevation.
 
@@ -35,7 +40,7 @@ Sizes are bytes. File allocation is the scanner’s raw value when present. Mult
 
 Select a drive or folder or use the whole scan, then choose **Tools → Photo Audit Sampling**. Enter a percentage and optional 64-bit seed. Review the counts before choosing a destination. The app produces population and sample registers, folder statistics, and a methodology JSON.
 
-The module ports Photo Cleaner’s case-insensitive JPEG sampling and chooses independently from each folder. It rounds ties to even, skips singleton folders and samples at most N minus one files from every folder. At 1%, a folder of two can yield one photo. At 100%, every eligible folder still leaves one photo outside the sample. The same folder paths, eligible names, percentage and seed reproduce the selection. This workflow writes audit registers and preserves source photos.
+The module ports Photo Cleaner’s case-insensitive JPEG sampling and chooses independently from each folder. It rounds ties to even, skips singleton folders and samples at most N minus one files from every folder. At 1%, a folder of two can yield one photo. At 100%, every eligible folder still leaves one photo outside the sample. The same folder paths, eligible names, percentage and seed reproduce the selection. This workflow writes audit registers and preserves source photos. Copying selected photos is planned for the verified transfer milestone. See [ROADMAP.md](ROADMAP.md).
 
 ## Build and attribution
 
