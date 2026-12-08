@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 class CItem;
 class CProgressDlg;
@@ -34,6 +35,7 @@ enum class ReportResult { Complete, Partial, Cancelled };
 
 ReportResult ExportInventory(const CItem& root, const std::wstring& destination,
     const InventoryOptions& options = {}, CProgressDlg* progress = nullptr);
+ReportResult ExportFilingList(std::vector<CItem*> roots, const std::wstring& filePath, CProgressDlg* progress);
 PhotoAuditCounts PreviewPhotoAudit(const CItem& root, const PhotoAuditOptions& options, CProgressDlg* progress);
 ReportResult ExportPhotoAudit(const CItem& root, const std::wstring& destination,
     const PhotoAuditOptions& options, CProgressDlg* progress);

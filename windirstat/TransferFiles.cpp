@@ -1,0 +1,360 @@
+// DriveToolkit
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "pch.h"
+#include "TransferFiles.h"
+#include <objbase.h>
+#include <filesystem>
+#include <fstream>
+
+#pragma comment(lib, "ole32.lib")
+
+namespace DriveToolkit
+{
+namespace
+{
+namespace fs = std::filesystem;
+using Handle = SmartPointer<HANDLE, decltype(&CloseHandle)>;
+constexpr std::wstring_view LongPrefix = L"\\\\?\\";
+
+[[noreturn]] void Error(const DWORD error = GetLastError())
+{
+    throw std::system_error(static_cast<int>(error), std::system_category());
+}
+
+std::wstring_view DosPath(std::wstring_view path)
+{
+    if (path.starts_with(LongPrefix)) path.remove_prefix(LongPrefix.size());
+    return path;
+}
+
+bool IsSafeComponent(std::wstring_view name)
+{
+    return !name.empty() && name != L"." && name != L".." &&
+        name.find_first_of(L":/*?\"<>|\r\n\t") == std::wstring_view::npos &&
+        name.find(L'\0') == std::wstring_view::npos && name.back() != L'.' && name.back() != L' ';
+}
+
+// Exclusive access against replacement while an operation descends into a directory.
+Handle OpenDirectory(const fs::path& path)
+{
+    Handle handle(CloseHandle, CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
+        nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+    if (!handle.IsValid()) Error();
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!GetFileInformationByHandle(handle, &info)) Error();
+    if ((info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0 ||
+        (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) Error(ERROR_ACCESS_DENIED);
+    return handle;
+}
+
+fs::path LongPath(std::wstring_view path)
+{
+    if (!IsFilingListPath(path)) Error(ERROR_INVALID_NAME);
+    return fs::path(std::wstring(LongPrefix) + std::wstring(DosPath(path)));
+}
+
+std::vector<Handle> PinDirectories(const fs::path& path)
+{
+    // Split the original drive path explicitly so extended and ordinary DOS paths behave alike.
+    auto rest = DosPath(path.native());
+    fs::path current(std::wstring(LongPrefix) + std::wstring(rest.substr(0, 3)));
+    rest.remove_prefix(3);
+    std::vector<Handle> pins;
+    pins.push_back(OpenDirectory(current));
+    while (!rest.empty())
+    {
+        const auto separator = rest.find(L'\\');
+        current /= rest.substr(0, separator);
+        pins.push_back(OpenDirectory(current));
+        if (separator == rest.npos) break;
+        rest.remove_prefix(separator + 1);
+    }
+    return pins;
+}
+
+std::wstring Canonical(HANDLE handle)
+{
+    constexpr DWORD flags = FILE_NAME_NORMALIZED | VOLUME_NAME_GUID;
+    const DWORD length = GetFinalPathNameByHandleW(handle, nullptr, 0, flags);
+    if (!length) Error();
+    std::wstring result(length, L'\0');
+    const DWORD actual = GetFinalPathNameByHandleW(handle, result.data(), length, flags);
+    if (!actual || actual >= length) Error();
+    result.resize(actual);
+    if (!result.ends_with(L'\\')) result += L'\\';
+    return result;
+}
+
+std::wstring UniqueName()
+{
+    GUID id{};
+    if (FAILED(CoCreateGuid(&id))) Error(ERROR_GEN_FAILURE);
+    std::array<wchar_t, 40> name{};
+    if (!StringFromGUID2(id, name.data(), static_cast<int>(name.size()))) Error(ERROR_GEN_FAILURE);
+    return std::wstring(name.data() + 1, 36);
+}
+
+Handle MakeDirectory(const fs::path& path)
+{
+    if (!CreateDirectoryW(path.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) Error();
+    return OpenDirectory(path);
+}
+
+bool ReadListLine(std::istream& input, std::string& line)
+{
+    constexpr size_t maxLine = 131072;
+    line.clear();
+    for (int c; (c = input.get()) != EOF;)
+    {
+        if (c == '\n') break;
+        if (line.size() >= maxLine) Error(ERROR_INVALID_DATA);
+        line.push_back(static_cast<char>(c));
+    }
+    if (input.bad()) Error(ERROR_READ_FAULT);
+    if (line.ends_with('\r')) line.pop_back();
+    return !line.empty() || !input.eof();
+}
+
+std::wstring DecodeLine(std::string_view line)
+{
+    if (line.size() > 131072) Error(ERROR_FILENAME_EXCED_RANGE);
+    const auto size = static_cast<int>(line.size());
+    const auto count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, line.data(), size, nullptr, 0);
+    if (!count) Error();
+    std::wstring path(count, L'\0');
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, line.data(), size, path.data(), count)) Error();
+    return path;
+}
+
+void CommitCopy(HANDLE output, const fs::path& finalName)
+{
+    const auto& name = finalName.native();
+    std::vector<BYTE> data(offsetof(FILE_RENAME_INFO, FileName) + (name.size() + 1) * sizeof(wchar_t), 0);
+    const auto rename = reinterpret_cast<FILE_RENAME_INFO*>(data.data());
+    rename->FileNameLength = static_cast<DWORD>(name.size() * sizeof(wchar_t));
+    std::memcpy(rename->FileName, name.data(), rename->FileNameLength);
+    if (!SetFileInformationByHandle(output, FileRenameInfo, rename, static_cast<DWORD>(data.size()))) Error();
+}
+
+class Transfer
+{
+public:
+    Transfer(TransferResult& result, std::function<bool()> cancelled)
+        : result(result), cancelled(std::move(cancelled)), buffer(1024 * 1024) {}
+
+    void CopyFile(const fs::path& source, const fs::path& parent, const fs::path& name)
+    {
+        Handle input(CloseHandle, CreateFileW(source.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+            OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+        if (!input.IsValid()) Error();
+        BY_HANDLE_FILE_INFORMATION info{};
+        if (!GetFileInformationByHandle(input, &info)) Error();
+        if ((info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0 ||
+            GetFileType(input) != FILE_TYPE_DISK) Error(ERROR_ACCESS_DENIED);
+
+        const auto finalName = parent / name;
+        if (GetFileAttributesW(finalName.c_str()) != INVALID_FILE_ATTRIBUTES) Error(ERROR_FILE_EXISTS);
+        const auto partial = parent / (UniqueName() + L".partial");
+        Handle output(CloseHandle, CreateFileW(partial.c_str(), GENERIC_WRITE | DELETE, 0,
+            nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
+        if (!output.IsValid()) Error();
+        for (;;)
+        {
+            if (cancelled()) return;
+            DWORD read = 0, written = 0;
+            if (!ReadFile(input, buffer.data(), static_cast<DWORD>(buffer.size()), &read, nullptr)) Error();
+            if (!read) break;
+            if (!WriteFile(output, buffer.data(), read, &written, nullptr)) Error();
+            if (written != read) Error(ERROR_WRITE_FAULT);
+        }
+
+        LARGE_INTEGER written{};
+        if (!SetFileTime(output, &info.ftCreationTime, nullptr, &info.ftLastWriteTime) ||
+            !FlushFileBuffers(output) || !GetFileSizeEx(output, &written)) Error();
+        if (written.QuadPart != (static_cast<LONGLONG>(info.nFileSizeHigh) << 32 | info.nFileSizeLow))
+            Error(ERROR_WRITE_FAULT);
+        if (cancelled()) return;
+        CommitCopy(output, finalName);
+        ++result.copied;
+    }
+
+    void CopyListedFile(std::wstring_view path, const fs::path& destination)
+    {
+        const auto source = LongPath(path);
+        const auto sourcePins = PinDirectories(source.parent_path());
+        const auto plain = DosPath(source.native());
+        auto parent = destination / std::wstring(1, static_cast<wchar_t>(towupper(plain.front())));
+        std::vector<Handle> outputPins;
+        outputPins.push_back(MakeDirectory(parent));
+        const fs::path relative(plain.substr(3));
+        for (const auto& component : relative.parent_path())
+        {
+            parent /= component;
+            outputPins.push_back(MakeDirectory(parent));
+        }
+        CopyFile(source, parent, relative.filename());
+    }
+
+    void CopyFolder(const fs::path& source, const fs::path& destination)
+    {
+        struct Frame { fs::directory_iterator it; fs::path destination; Handle input; Handle output; };
+        std::vector<Frame> pending;
+        pending.push_back({ fs::directory_iterator(source), destination, OpenDirectory(source), MakeDirectory(destination) });
+        while (!pending.empty() && !cancelled())
+        {
+            auto& frame = pending.back();
+            if (frame.it == fs::directory_iterator{})
+            {
+                pending.pop_back();
+                continue;
+            }
+            const auto path = frame.it->path();
+            std::error_code nextError;
+            frame.it.increment(nextError);
+            if (nextError) Failure(path.parent_path().native(), nextError.value());
+            try
+            {
+                if (!IsSafeComponent(path.filename().native())) Error(ERROR_INVALID_NAME);
+                const DWORD attributes = GetFileAttributesW(path.c_str());
+                if (attributes == INVALID_FILE_ATTRIBUTES) Error();
+                if (attributes & FILE_ATTRIBUTE_REPARSE_POINT) Error(ERROR_ACCESS_DENIED);
+                if (attributes & FILE_ATTRIBUTE_DIRECTORY)
+                {
+                    auto input = OpenDirectory(path);
+                    auto child = frame.destination / path.filename();
+                    auto output = MakeDirectory(child);
+                    pending.push_back({ fs::directory_iterator(path), std::move(child), std::move(input), std::move(output) });
+                }
+                else CopyFile(path, frame.destination, path.filename());
+            }
+            catch (const std::system_error& failure) { Failure(path.native(), failure.code().value()); }
+        }
+    }
+
+    void Failure(std::wstring_view path, int error)
+    {
+        ++result.failed;
+        if (result.failed <= 6) result.details += std::format(L"\n{} (Windows error {})", path, error);
+    }
+
+    TransferResult& result;
+    std::function<bool()> cancelled;
+    std::vector<BYTE> buffer;
+};
+}
+
+bool IsFilingListPath(std::wstring_view path)
+{
+    path = DosPath(path);
+    if (path.size() < 3 || path.size() >= 32760 || path[1] != L':' || path[2] != L'\\' ||
+        !((path[0] >= L'A' && path[0] <= L'Z') || (path[0] >= L'a' && path[0] <= L'z'))) return false;
+    path.remove_prefix(3);
+    while (!path.empty())
+    {
+        const auto end = path.find(L'\\');
+        if (!IsSafeComponent(path.substr(0, end))) return false;
+        if (end == path.npos) break;
+        path.remove_prefix(end + 1);
+    }
+    return true;
+}
+
+std::string EncodeFilingPath(std::wstring_view path)
+{
+    const auto size = static_cast<int>(path.size());
+    const int count = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, path.data(), size, nullptr, 0, nullptr, nullptr);
+    if (!count) Error();
+    std::string result(count, '\0');
+    if (!WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, path.data(), size, result.data(), count, nullptr, nullptr)) Error();
+    return result;
+}
+
+TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring& destinationPath,
+    bool fromFilingList, const std::function<bool()>& cancelled)
+{
+    TransferResult result;
+    Transfer transfer(result, cancelled);
+    const auto destination = LongPath(destinationPath);
+    const auto destinationPins = PinDirectories(destination);
+    const auto source = LongPath(sourcePath);
+    std::vector<Handle> sourcePins;
+    std::ifstream list;
+    Handle listPin(CloseHandle, INVALID_HANDLE_VALUE);
+    std::string line;
+    if (fromFilingList)
+    {
+        sourcePins = PinDirectories(source.parent_path());
+        listPin = Handle(CloseHandle, CreateFileW(source.c_str(), GENERIC_READ, FILE_SHARE_READ,
+            nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+        BY_HANDLE_FILE_INFORMATION info{};
+        if (!listPin.IsValid() || !GetFileInformationByHandle(listPin, &info)) Error();
+        if ((info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0 ||
+            GetFileType(listPin) != FILE_TYPE_DISK) Error(ERROR_ACCESS_DENIED);
+        list.open(source, std::ios::binary);
+        if (!list) Error(ERROR_OPEN_FAILED);
+        if (!ReadListLine(list, line)) Error(ERROR_INVALID_DATA);
+        if (line.starts_with("\xef\xbb\xbf")) line.erase(0, 3);
+        if (line != FilingListHeader) Error(ERROR_INVALID_DATA);
+        const auto entries = list.tellg();
+        bool finished = false;
+        while (!cancelled() && ReadListLine(list, line))
+        {
+            if (line == FilingListFooter) { finished = true; break; }
+        }
+        if (cancelled()) { result.cancelled = true; return result; }
+        if (!finished || ReadListLine(list, line)) Error(ERROR_INVALID_DATA);
+        list.clear();
+        list.seekg(entries);
+        if (!list) Error(ERROR_READ_FAULT);
+    }
+    else
+    {
+        sourcePins = PinDirectories(source);
+        const auto original = Canonical(sourcePins.back());
+        const auto target = Canonical(destinationPins.back());
+        if (target.size() >= original.size() && _wcsnicmp(target.c_str(), original.c_str(), original.size()) == 0)
+            Error(ERROR_INVALID_PARAMETER);
+    }
+
+    const auto job = destination / (L"DriveToolkit-Copy-" + UniqueName());
+    if (!CreateDirectoryW(job.c_str(), nullptr)) Error();
+    result.outputFolder = job.native();
+    const auto jobPin = OpenDirectory(job);
+
+    if (fromFilingList)
+    {
+        std::unordered_set<std::wstring> seen;
+        while (!cancelled() && ReadListLine(list, line))
+        {
+            if (line == FilingListFooter) break;
+            if (line.empty()) continue;
+            std::wstring path;
+            try
+            {
+                path = DecodeLine(line);
+                if (!IsFilingListPath(path) || path.ends_with(L'\\')) Error(ERROR_INVALID_NAME);
+                auto key = std::wstring(DosPath(path));
+                std::ranges::transform(key, key.begin(), [](wchar_t c) { return static_cast<wchar_t>(towlower(c)); });
+                if (seen.insert(std::move(key)).second) transfer.CopyListedFile(path, job);
+            }
+            catch (const std::system_error& failure)
+            {
+                transfer.Failure(path.empty() ? L"Invalid filing list row" : path, failure.code().value());
+            }
+        }
+        if (list.bad() || (!list.eof() && !cancelled())) transfer.Failure(source.native(), ERROR_READ_FAULT);
+    }
+    else
+    {
+        const auto plain = DosPath(source.native());
+        fs::path name = fs::path(plain).filename();
+        if (name.empty() && plain.size() > 3) name = fs::path(plain.substr(0, plain.size() - 1)).filename();
+        if (name.empty()) name = std::wstring(1, plain.front());
+        try { transfer.CopyFolder(source, job / name); }
+        catch (const std::system_error& failure) { transfer.Failure(source.native(), failure.code().value()); }
+    }
+    result.cancelled = cancelled();
+    return result;
+}
+}

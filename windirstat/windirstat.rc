@@ -271,7 +271,6 @@ BEGIN
     "2",            33002, VIRTKEY, ALT, NOINVERT
     "3",            33003, VIRTKEY, ALT, NOINVERT
     "4",            33004, VIRTKEY, ALT, NOINVERT
-    "5",            33007, VIRTKEY, ALT, NOINVERT
     VK_F4,          ID_APP_EXIT,            VIRTKEY, ALT, NOINVERT
     "H",            ID_COMPUTE_HASH,        VIRTKEY, CONTROL, NOINVERT
     "I",            ID_CONFIGURE,           VIRTKEY, CONTROL, NOINVERT

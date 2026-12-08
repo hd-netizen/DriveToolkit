@@ -15,21 +15,23 @@
 #include "ExtensionView.h"
 #include "ProgressDlg.h"
 #include "RecoveryDlg.h"
+#include "ToolkitReports.h"
+#include "TransferFiles.h"
 
 
 namespace
 {
 constexpr UINT NavFirst = 33000;
-enum Workspace : UINT { Analyzer = 1, Explorer, Transfer, Audit, Reports = 7 };
+enum Workspace : UINT { Analyzer = 1, Explorer, Transfer, Audit };
 struct WorkspaceLabel { UINT id; const wchar_t* title; };
 constexpr std::array Workspaces{
     WorkspaceLabel{ Analyzer, L"Disk Analyzer" }, WorkspaceLabel{ Explorer, L"Explorer" },
-    WorkspaceLabel{ Transfer, L"Transfer" }, WorkspaceLabel{ Audit, L"Photo Audit" },
-    WorkspaceLabel{ Reports, L"Reports" }
+    WorkspaceLabel{ Transfer, L"Transfer" }, WorkspaceLabel{ Audit, L"Photo Audit" }
 };
 constexpr UINT ScanButton = NavFirst + 10;
 constexpr UINT ExportButton = ScanButton + 1;
 constexpr UINT RecoverButton = ExportButton + 1;
+constexpr UINT LayoutButton = 33015, FolderOptions = 33016, ExpandLayer = 33017, CollapseLayer = 33018;
 
 COLORREF Surface(bool sidebar)
 {
@@ -106,9 +108,15 @@ bool CMainFrame::CreateWorkspace()
     m_watcherFilter.SendNativeMessage(EM_SETCUEBANNER, true, Localization::Lookup(IDS_WATCHER_FILTER).c_str());
     return m_scanButton.Create(L"Scan", style, CRect(), this, ScanButton) &&
         m_exportButton.Create(L"Export", style | WS_DISABLED, CRect(), this, ExportButton) &&
-        m_recoverButton.Create(IsElevationActive() ? L"Recover files" : L"Run elevated",
+        m_recoverButton.Create(L"Recover deleted files",
             style & ~WS_VISIBLE, CRect(), this, RecoverButton) &&
-        m_advancedButton.Create(L"Advanced  ▾", style, CRect(), this, ID_WORKSPACE_ADVANCED);
+        m_layoutButton.Create(L"View layout", style, CRect(), this, LayoutButton) &&
+        m_folderOptions.Create(L"Folder options", style, CRect(), this, FolderOptions) &&
+        m_expandLayer.Create(L"Expand layer", style, CRect(), this, ExpandLayer) &&
+        m_collapseLayer.Create(L"Collapse layer", style, CRect(), this, CollapseLayer) &&
+        m_advancedButton.Create(L"Advanced  ▾", style, CRect(), this, ID_WORKSPACE_ADVANCED) &&
+        m_folderGraph.Create(nullptr, L"Folder map", WS_CHILD | WS_VSCROLL | WS_CLIPSIBLINGS,
+            CRect(), this, 33019);
 }
 
 bool CMainFrame::ShowsExplorer() const
@@ -136,31 +144,46 @@ void CMainFrame::LayoutClient(const CRect& client)
     m_scanButton.SetWindowPos(nullptr, x, actionsY, primaryWidth, actionHeight, position);
     m_exportButton.SetWindowPos(nullptr, x + primaryWidth + ScaleForDpi(8), actionsY,
         ScaleForDpi(130), actionHeight, position);
-    m_recoverButton.SetWindowPos(nullptr, x, actionsY, primaryWidth, actionHeight, position);
-    m_advancedButton.SetWindowPos(nullptr, std::max(x, client.Width() - gutter - ScaleForDpi(106)),
+    const int right = client.Width() - gutter;
+    m_recoverButton.SetWindowPos(nullptr, x, top + ScaleForDpi(222), ScaleForDpi(156), actionHeight, position);
+    m_advancedButton.SetWindowPos(nullptr, std::max(x, right - ScaleForDpi(106)),
         top + ScaleForDpi(16), ScaleForDpi(106), actionHeight, position);
+    m_layoutButton.SetWindowPos(nullptr, std::max(x + ScaleForDpi(276), right - ScaleForDpi(106)),
+        actionsY, ScaleForDpi(106), actionHeight, position);
 
     const bool transfer = m_workspacePage == Transfer;
-    const bool watcher = ShowsExplorer() && m_fileTabbedView->IsActive(FileTab::Watcher);
-    const bool secondary = m_workspacePage == Analyzer || m_workspacePage == Reports;
-    m_scanButton.ShowWindow(transfer || watcher ? SW_HIDE : SW_SHOWNA);
-    m_exportButton.ShowWindow(secondary ? SW_SHOWNA : SW_HIDE);
+    const bool folderGraph = ShowsFolderGraph();
+    const bool watcher = ShowsExplorer() && m_explorerDetails && m_fileTabbedView->IsActive(FileTab::Watcher);
+    m_scanButton.ShowWindow(watcher ? SW_HIDE : SW_SHOWNA);
+    m_exportButton.ShowWindow(watcher ? SW_HIDE : SW_SHOWNA);
     m_recoverButton.ShowWindow(transfer ? SW_SHOWNA : SW_HIDE);
+    m_layoutButton.ShowWindow(m_workspacePage == Analyzer ? SW_SHOWNA : SW_HIDE);
+    m_folderOptions.ShowWindow(folderGraph || ShowsExplorer() ? SW_SHOWNA : SW_HIDE);
+    m_expandLayer.ShowWindow(folderGraph ? SW_SHOWNA : SW_HIDE);
+    m_collapseLayer.ShowWindow(folderGraph ? SW_SHOWNA : SW_HIDE);
+    const int folderY = top + ScaleForDpi(100);
+    m_folderOptions.SetWindowPos(nullptr, x, folderY, ScaleForDpi(112), actionHeight, position);
+    m_expandLayer.SetWindowPos(nullptr, x + ScaleForDpi(118), folderY, ScaleForDpi(105), actionHeight, position);
+    m_collapseLayer.SetWindowPos(nullptr, x + ScaleForDpi(229), folderY, ScaleForDpi(106), actionHeight, position);
     m_watcherFilter.ShowWindow(watcher ? SW_SHOWNA : SW_HIDE);
     if (watcher)
-        m_watcherFilter.SetWindowPos(nullptr, x, actionsY, std::max(0, client.Width() - x - gutter),
-            actionHeight, position);
+        m_watcherFilter.SetWindowPos(nullptr, x, actionsY, std::max(0, right - x), actionHeight, position);
 
-    const int headerHeight = ScaleForDpi(m_workspacePage == Analyzer && height >= ScaleForDpi(380) ? 228 : 118);
-    m_splitter.SetWindowPos(nullptr, x, top + headerHeight, std::max(0, client.Width() - x - gutter),
+    const int headerHeight = ScaleForDpi(m_workspacePage == Analyzer && height >= ScaleForDpi(380) ? 228 : 142);
+    m_splitter.SetWindowPos(nullptr, x, top + headerHeight, std::max(0, right - x),
         std::max(0, height - headerHeight - gutter), position);
-    m_splitter.ShowWindow(m_workspaceHasRoot && (m_workspacePage == Analyzer || ShowsExplorer()) ? SW_SHOWNA : SW_HIDE);
+    m_splitter.ShowWindow(m_workspaceHasRoot && (m_workspacePage == Analyzer || (ShowsExplorer() && !folderGraph)) ?
+        SW_SHOWNA : SW_HIDE);
+    m_folderGraph.SetWindowPos(nullptr, x, top + headerHeight, std::max(0, right - x),
+        std::max(0, height - headerHeight - gutter), position);
+    m_folderGraph.ShowWindow(folderGraph ? SW_SHOWNA : SW_HIDE);
     Invalidate(false);
 }
 
 void CMainFrame::SelectWorkspace(UINT page)
 {
     m_workspacePage = page;
+    m_explorerDetails = false;
     for (size_t i = 0; i < Workspaces.size(); ++i)
     {
         m_navigation[i].active = Workspaces[i].id == page;
@@ -190,11 +213,137 @@ void CMainFrame::ShowAdvancedMenu()
         POINT{ anchor.right, anchor.bottom }, this);
     if (command == ID_FILE_SELECT || command == ID_LOAD_RESULTS || command == ID_REFRESH_ALL)
         SelectWorkspace(Analyzer);
-    else if (command == ID_SEARCH) SelectWorkspace(Explorer);
+    else if (command == ID_SEARCH) { SelectWorkspace(Explorer); m_explorerDetails = true; UpdateLayout(); }
     else if (command == ID_TOOLS_RECOVERY) SelectWorkspace(Transfer);
     else if (command == ID_TOOLKIT_PHOTO_AUDIT) SelectWorkspace(Audit);
-    else if (command == ID_TOOLKIT_INVENTORY) SelectWorkspace(Reports);
+    else if (command == ID_TOOLKIT_INVENTORY) SelectWorkspace(Analyzer);
     if (command != 0) SendMessage(WM_COMMAND, command, 0);
+}
+
+bool CMainFrame::ShowsFolderGraph() const
+{
+    return m_workspacePage == Audit || (ShowsExplorer() && !m_explorerDetails);
+}
+
+void CMainFrame::ShowAnalyzerLayout()
+{
+    auto menu = CMenu::CreatePopup();
+    constexpr UINT categoryMap = 1, treeMap = 2, flame = 3, sunburst = 4, arrangement = 5;
+    const auto* model = CWinDirStatModel::Get();
+    const bool categories = m_visualizationPane->ShowsStorageCategories();
+    const bool ready = !model->IsScanRunning();
+    const UINT enabled = ready ? MF_STRING : MF_STRING | MF_GRAYED;
+    menu.Append(enabled | (categories ? MF_CHECKED : 0), categoryMap, L"Category map");
+    menu.Append(enabled | (!categories && GetGraphPaneType() == GraphPane::TreeMap ? MF_CHECKED : 0), treeMap, L"File treemap");
+    menu.Append(enabled | (!categories && GetGraphPaneType() == GraphPane::FlameGraph ? MF_CHECKED : 0), flame, L"Flame graph");
+    menu.Append(enabled | (!categories && GetGraphPaneType() == GraphPane::Sunburst ? MF_CHECKED : 0), sunburst, L"Sunburst");
+    menu.Append(MF_SEPARATOR, 0, nullptr);
+    menu.Append(enabled, arrangement, L"Pane arrangement…");
+    const auto anchor = m_layoutButton.GetWindowRect();
+    switch (menu.ShowPopup(TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, POINT{ anchor.left, anchor.bottom }, this))
+    {
+        case categoryMap:
+            m_visualizationPane->ShowStorageCategories(true);
+            ShowVisualization(true);
+            ApplyPaneVisibility();
+            break;
+        case treeMap: SelectGraphPane(GraphPane::TreeMap); break;
+        case flame: SelectGraphPane(GraphPane::FlameGraph); break;
+        case sunburst: SelectGraphPane(GraphPane::Sunburst); break;
+        case arrangement: m_layoutPopup.ShowAtButton(anchor); break;
+    }
+    RefreshWorkspace();
+}
+
+void CMainFrame::ShowFolderOptions()
+{
+    auto menu = CMenu::CreatePopup();
+    const auto selected = m_folderGraph.Selection();
+    const UINT oneFolder = selected.size() == 1 && selected.front()->IsTypeOrFlag(IT_DRIVE, IT_DIRECTORY) ?
+        MF_STRING : MF_STRING | MF_GRAYED;
+    menu.Append(oneFolder, 1, L"Focus on selected folder");
+    menu.Append(MF_STRING, 2, L"Show all scanned folders");
+    menu.Append(selected.empty() ? MF_STRING | MF_GRAYED : MF_STRING, 3, L"Hide selected folder branches");
+    menu.Append(MF_STRING, 4, L"Restore hidden branches");
+    if (ShowsExplorer()) menu.Append(MF_STRING, 5, m_explorerDetails ? L"Show folder map" : L"Show detailed file list");
+    const auto anchor = m_folderOptions.GetWindowRect();
+    switch (menu.ShowPopup(TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, POINT{ anchor.left, anchor.bottom }, this))
+    {
+        case 1: m_folderGraph.FocusSelection(); break;
+        case 2: m_folderGraph.ClearFocus(); break;
+        case 3: m_folderGraph.HideSelection(); break;
+        case 4: m_folderGraph.RestoreHidden(); break;
+        case 5:
+            m_explorerDetails = !m_explorerDetails;
+            UpdateLayout();
+            break;
+    }
+}
+
+void CMainFrame::ExportFilingList()
+{
+    auto selected = m_folderGraph.Selection();
+    if (m_explorerDetails && ShowsExplorer()) selected = CWinDirStatModel::Get()->GetAllSelected();
+    if (selected.empty() && m_folderGraph.HasFocusedFolder())
+        if (auto* folder = m_folderGraph.Scope()) selected.push_back(folder);
+    if (selected.empty())
+    {
+        ShowMessageBox(Handle(), L"Select a folder or file first. Hold Ctrl to select several nodes.",
+            L"Export filing list", MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+    const auto destination = CDialog::PickFolder(this);
+    if (!destination) return;
+    SYSTEMTIME utc{};
+    GetSystemTime(&utc);
+    const auto name = std::format(L"Filing_List_{:04}{:02}{:02}_{:02}{:02}{:02}_{:03}.txt",
+        utc.wYear, utc.wMonth, utc.wDay, utc.wHour, utc.wMinute, utc.wSecond, utc.wMilliseconds);
+    const auto path = (std::filesystem::path(*destination) / name).wstring();
+    auto status = DriveToolkit::ReportResult::Cancelled;
+    std::wstring error;
+    CProgressDlg(0, CProgressDlg::Flags::None, this, [&](auto* progress)
+    {
+        try { status = DriveToolkit::ExportFilingList(std::move(selected), path, progress); }
+        catch (const std::exception& failure) { error = Localization::ConvertToWideString(failure.what()); }
+    }).ShowModal();
+    if (!error.empty()) ShowMessageBox(Handle(), error, L"Filing list failed", MB_OK | MB_ICONERROR);
+    else if (status != DriveToolkit::ReportResult::Cancelled)
+        ShowMessageBox(Handle(), path + (status == DriveToolkit::ReportResult::Partial ?
+            L"\n\nSome entries were excluded. Review the scan before relying on this list." : L""),
+            L"Filing list saved", MB_OK | MB_ICONINFORMATION);
+}
+
+void CMainFrame::RunTransfer(const bool fromFilingList)
+{
+    const auto source = fromFilingList ? CDialog::PickFile(CDialog::FilePickerMode::Open,
+        L"DriveToolkit filing lists (*.txt)|*.txt||", this) : CDialog::PickFolder(this);
+    if (!source) return;
+    const auto destination = CDialog::PickFolder(this);
+    if (!destination) return;
+    const auto confirm = std::format(L"Source: {}\nDestination: {}\n\n"
+        L"Copy into a new folder at this destination?", *source, *destination);
+    if (ShowMessageBox(Handle(), confirm, L"Confirm copy", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
+    DriveToolkit::TransferResult report;
+    std::wstring error;
+    CProgressDlg(0, CProgressDlg::Flags::None, this, [&](auto* progress)
+    {
+        try {
+            report = DriveToolkit::CopySelection(*source, *destination, fromFilingList,
+                [progress] { return progress->IsCancelled(); });
+        }
+        catch (const std::exception& failure) { error = Localization::ConvertToWideString(failure.what()); }
+    }).ShowModal();
+
+    if (!error.empty())
+    {
+        ShowMessageBox(Handle(), L"Check the source, filing list and destination. For a folder copy, "
+            L"choose a destination outside the source folder.\n\n" + error, L"Copy failed", MB_OK | MB_ICONERROR);
+        return;
+    }
+    const auto text = std::format(L"{} files copied and size-verified. {} failed.{}\n\n{}{}",
+        report.copied, report.failed, report.cancelled ? L" Copy cancelled." : L"",
+        report.outputFolder, report.details);
+    ShowMessageBox(Handle(), text, L"Copy results", MB_OK | (report.failed ? MB_ICONWARNING : MB_ICONINFORMATION));
 }
 
 void CMainFrame::OnWorkspaceCommand(UINT id)
@@ -220,34 +369,57 @@ void CMainFrame::OnWorkspaceCommand(UINT id)
         return;
     }
 
-    UINT command = 0;
-    if (id == ScanButton)
+    switch (id)
     {
-        switch (m_workspacePage)
-        {
-            case Analyzer:
-                if (model->IsScanRunning()) command = ID_SCAN_STOP;
-                else
-                {
-                    if (const auto folder = CDialog::PickFolder(this))
-                        CWinDirStatModel::Get()->StartScan(*folder);
-                    return;
-                }
-                break;
-            case Explorer: command = ID_SEARCH; break;
-            case Audit: command = ID_TOOLKIT_PHOTO_AUDIT; break;
-            case Reports: command = ID_TOOLKIT_INVENTORY; break;
-        }
+        case LayoutButton: ShowAnalyzerLayout(); return;
+        case FolderOptions: ShowFolderOptions(); return;
+        case ExpandLayer: m_folderGraph.ChangeLayer(true); return;
+        case CollapseLayer: m_folderGraph.ChangeLayer(false); return;
+        case RecoverButton:
+            if (IsElevationActive()) OnToolsRecovery();
+            else if (ShowMessageBox(Handle(),
+                L"Deleted-file recovery needs administrator access to read raw disk records. "
+                L"Continue with elevation, then return to Transfer to open recovery.",
+                L"Recover deleted files", MB_YESNO | MB_ICONQUESTION) == IDYES)
+                SendMessage(WM_COMMAND, ID_RUN_ELEVATED, 0);
+            return;
     }
-    else if (id == ExportButton) command = m_workspacePage == Reports ? ID_LOAD_RESULTS : ID_TOOLKIT_INVENTORY;
-    else if (id == RecoverButton) command = IsElevationActive() ? ID_TOOLS_RECOVERY : ID_RUN_ELEVATED;
-    else
+
+    if (id == ExportButton)
+    {
+        if (m_workspacePage == Transfer) RunTransfer(true);
+        else if (m_workspacePage == Analyzer) SendMessage(WM_COMMAND, ID_TOOLKIT_INVENTORY, 0);
+        else if (model->IsScanSettled()) ExportFilingList();
+        return;
+    }
+    if (id != ScanButton)
     {
         const auto page = id - NavFirst;
         if (std::ranges::contains(Workspaces, page, &WorkspaceLabel::id)) SelectWorkspace(page);
         return;
     }
-    if (command != 0) SendMessage(WM_COMMAND, command, 0);
+
+    switch (m_workspacePage)
+    {
+        case Analyzer:
+            if (model->IsScanRunning()) SendMessage(WM_COMMAND, ID_SCAN_STOP, 0);
+            else if (const auto folder = CDialog::PickFolder(this)) CWinDirStatModel::Get()->StartScan(*folder);
+            break;
+        case Explorer:
+            m_explorerDetails = true;
+            UpdateLayout();
+            SendMessage(WM_COMMAND, ID_SEARCH, 0);
+            break;
+        case Transfer: RunTransfer(false); break;
+        case Audit:
+        {
+            const auto selection = m_folderGraph.Selection();
+            const auto* scope = selection.size() == 1 && selection.front()->IsTypeOrFlag(IT_DRIVE, IT_DIRECTORY) ?
+                selection.front() : m_folderGraph.Scope();
+            if (scope) CWinDirStatModel::Get()->RunPhotoAudit(*scope);
+            break;
+        }
+    }
 }
 
 void CMainFrame::OnUpdateWorkspaceTreemap(CCmdUI* action) const
@@ -271,17 +443,26 @@ void CMainFrame::RefreshWorkspace()
         case Analyzer: primary = running ? L"Stop scan" : L"Scan drive or folder"; break;
         case Explorer: primary = L"Find files"; break;
         case Audit: primary = L"Set up sampling"; break;
-        case Reports: primary = L"Export inventory"; break;
+        case Transfer: primary = L"Copy folder"; break;
     }
     label(m_scanButton, primary);
-    label(m_exportButton, m_workspacePage == Reports ? L"Open snapshot" : L"Export inventory");
-    m_scanButton.EnableWindow(m_workspacePage == Analyzer || settled);
-    m_exportButton.EnableWindow(m_workspacePage == Reports || settled);
+    label(m_exportButton, m_workspacePage == Transfer ? L"Copy from list" :
+        m_workspacePage == Analyzer ? L"Export inventory" : L"Export filing list");
+    m_scanButton.EnableWindow(m_workspacePage == Analyzer || m_workspacePage == Transfer || settled);
+    m_exportButton.EnableWindow(m_workspacePage == Transfer || settled);
+    m_expandLayer.EnableWindow(settled);
+    m_collapseLayer.EnableWindow(settled);
+    m_folderOptions.EnableWindow(settled);
+    const auto* graphRoot = model && model->HasRootItem() ? model->GetRootItem() : nullptr;
     const bool hasRoot = model && model->HasRootItem();
     if (hasRoot != std::exchange(m_workspaceHasRoot, hasRoot))
         UpdateLayout();
+    if (graphRoot != std::exchange(m_graphRoot, graphRoot)) m_folderGraph.Reset();
     if (settled != std::exchange(m_workspaceScanSettled, settled))
+    {
         m_visualizationPane->Invalidate(false);
+        m_folderGraph.Invalidate(false);
+    }
     ::InvalidateRect(Handle(), &m_workspace, FALSE);
 }
 
@@ -331,19 +512,17 @@ void CMainFrame::OnWorkspacePaint()
 
     if (m_workspacePage == Transfer)
     {
-        row(114, L"Source", L"Choose the original volume", L"Destination", L"Choose a different local volume");
-        DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(174), right, top + ScaleForDpi(200)),
-            L"Recover deleted files to another drive. Existing destination files stay intact.", text);
+        row(114, L"Copy a folder", L"Includes subfolders and files", L"Copy from a filing list", L"Copies just the listed files");
+        DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(171), right, top + ScaleForDpi(196)),
+            L"Copies use your Windows access and preserve source files.", text);
+        DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(192), right, top + ScaleForDpi(216)),
+            L"Deleted-file recovery needs administrator access to read raw disk records.", text);
         return;
     }
-    if (m_workspacePage == Audit || m_workspacePage == Reports)
+    if (ShowsFolderGraph())
     {
-        const bool audit = m_workspacePage == Audit;
-        DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(106), right, top + ScaleForDpi(132)),
-            audit ? L"Select a reproducible sample of JPEGs from each folder." :
-                L"Export the current inventory or open a previously saved scan.", text);
-        DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(140), right, top + ScaleForDpi(168)),
-            model && model->IsScanSettled() ? source : (audit ? L"Scan a drive or folder before sampling." : L"Scan a drive or folder before exporting."), text);
+        DrawWorkspaceText(hdc, CRect(x + ScaleForDpi(276), top + ScaleForDpi(56), right, top + ScaleForDpi(88)),
+            L"Ctrl+click to select multiple nodes", text);
         return;
     }
 
@@ -957,6 +1136,8 @@ void CMainFrame::OnToolsWatcher()
     if (visible)
     {
         SelectWorkspace(Explorer);
+        m_explorerDetails = true;
+        UpdateLayout();
         GetFileTabbedView()->SetActiveTab(FileTab::Watcher);
     }
 }
@@ -974,6 +1155,8 @@ void CMainFrame::OnToolsTab(const UINT commandId)
     if (m_fileTabbedView->IsTabVisible(tab))
     {
         SelectWorkspace(Explorer);
+        m_explorerDetails = true;
+        UpdateLayout();
         m_fileTabbedView->SetActiveTab(tab);
     }
 }
@@ -995,6 +1178,8 @@ void CMainFrame::ShowExplorerTab(FileTab tab)
         return;
     }
     SelectWorkspace(Explorer);
+    m_explorerDetails = true;
+    UpdateLayout();
     m_fileTabbedView->SetActiveTab(tab);
 }
 

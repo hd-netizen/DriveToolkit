@@ -3,6 +3,7 @@
 
 #include "pch.h"
 #include "ToolkitReports.h"
+#include "TransferFiles.h"
 #include "ReportSupport.h"
 #include "Finder.h"
 #include "Filtering.h"
@@ -361,6 +362,39 @@ ReportResult ExportInventory(const CItem& root, const std::wstring& destination,
     return incomplete ? ReportResult::Partial : ReportResult::Complete;
 }
 
+ReportResult ExportFilingList(std::vector<CItem*> roots, const std::wstring& filePath, CProgressDlg* progress)
+{
+    CItem::PruneNested(roots);
+    std::ofstream file;
+    file.exceptions(std::ios::badbit | std::ios::failbit);
+    file.open(Finder::MakeLongPathCompatible(filePath), std::ios::binary | std::ios::noreplace);
+    file << FilingListHeader << '\n';
+    bool limited = false;
+    for (const auto* root : roots)
+    {
+        limited |= root->IsTypeOrFlag(ITF_SCANERROR);
+        if (!Walk(*root, progress, [&](const CItem& item, size_t)
+        {
+            if (Exclusion(item))
+            {
+                limited = true;
+                return false;
+            }
+            if (item.IsTypeOrFlag(IT_FILE))
+            {
+                const auto path = item.GetPath();
+                if (IsFilingListPath(path)) file << EncodeFilingPath(path) << '\n';
+                else limited = true;
+            }
+            return true;
+        })) return ReportResult::Cancelled;
+    }
+    // The footer is required by the importer. Cancelled or failed exports cannot be used.
+    file << FilingListFooter << '\n';
+    file.close();
+    return limited ? ReportResult::Partial : ReportResult::Complete;
+}
+
 PhotoAuditCounts PreviewPhotoAudit(const CItem& root, const PhotoAuditOptions& options, CProgressDlg* progress)
 {
     PhotoAuditCounts counts;
@@ -385,6 +419,10 @@ ReportResult ExportPhotoAudit(const CItem& root, const std::wstring& destination
     ReportParts population(dir, "Population_Register.csv", 250000, std::string(AuditColumns));
     ReportParts samples(dir, "Selected_Sample.csv", 250000, std::string(AuditColumns));
     ReportParts strata(dir, "Stratum_Statistics.csv", 250000, "folder_path,jpeg_count,selected_count");
+    std::ofstream filing;
+    filing.exceptions(std::ios::badbit | std::ios::failbit);
+    filing.open(dir / L"Filing_List.txt", std::ios::binary | std::ios::noreplace);
+    filing << FilingListHeader << '\n';
     std::uint64_t eligible = 0;
     if (!WalkPhotoFolders(root, progress, [&](const CItem& folder, const auto& children)
     {
@@ -413,12 +451,16 @@ ReportResult ExportPhotoAudit(const CItem& root, const std::wstring& destination
             if (chosen)
             {
                 samples.Write(row);
+                const auto path = item->GetPath();
+                if (IsFilingListPath(path)) filing << EncodeFilingPath(path) << '\n';
                 ++next;
             }
         }
     }))
         return ReportResult::Cancelled;
 
+    filing << FilingListFooter << '\n';
+    filing.close();
     std::array reports{ &population, &samples, &strata };
     for (auto* report : reports) report->Finish();
     PublishManifest(dir, L"Sampling_Methodology.json", std::format(

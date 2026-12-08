@@ -317,6 +317,13 @@ void CWinDirStatModel::OnPhotoAudit()
     const auto* root = GetRootItem();
     if (items.size() == 1 && items.front()->IsTypeOrFlag(IT_DRIVE, IT_DIRECTORY))
         root = items.front();
+    RunPhotoAudit(*root);
+}
+
+void CWinDirStatModel::RunPhotoAudit(const CItem& auditRoot)
+{
+    if (!IsScanSettled()) return;
+    const auto* root = &auditRoot;
     const auto scope = root->IsTypeOrFlag(IT_MYCOMPUTER) ? L"All scanned drives and folders" : root->GetPath();
     ToolkitReportDialog dialog(GetMainWindow(), true, scope);
     if (dialog.ShowModal() != IDOK) return;

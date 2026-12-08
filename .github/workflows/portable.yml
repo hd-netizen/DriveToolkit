@@ -13,14 +13,6 @@ jobs:
   portable:
     runs-on: windows-2025-vs2026
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: x64
-            architecture: x64
-          - platform: Win32
-            architecture: x86
     steps:
       - uses: actions/checkout@v6
         with:
@@ -31,13 +23,13 @@ jobs:
       - name: Compile
         shell: pwsh
         run: |
-          msbuild windirstat.sln /m /t:windirstat /p:Configuration=Release /p:Platform=${{ matrix.platform }}
+          msbuild windirstat.sln /m /t:windirstat /p:Configuration=Release /p:Platform=x64
           if ($LASTEXITCODE -ne 0) { throw "MSBuild failed with exit code $LASTEXITCODE" }
       - name: Stage portable executable
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path package
-          Copy-Item "build/WinDirStat_${{ matrix.architecture }}.exe" package/DriveToolkit-portable.exe
+          Copy-Item "build/WinDirStat_x64.exe" package/DriveToolkit-portable.exe
           Copy-Item README.md, LICENSE.md, CONTRIBUTORS.md, CHANGELOG.md, UPSTREAM.md package/
       - name: Smoke test portable scan and export
         shell: pwsh
@@ -45,10 +37,8 @@ jobs:
       - name: Smoke test the native workspace
         shell: pwsh
         run: |
-          $preview = if ('${{ matrix.architecture }}' -eq 'x64') { './workspace-preview' } else { '' }
-          ./tests/Test-WorkspaceLayout.ps1 -Executable ./package/DriveToolkit-portable.exe -PreviewDirectory $preview
+          ./tests/Test-WorkspaceLayout.ps1 -Executable ./package/DriveToolkit-portable.exe -PreviewDirectory ./workspace-preview
       - uses: actions/upload-artifact@v6
-        if: matrix.architecture == 'x64'
         with:
           name: DriveToolkit-workspace-preview
           path: workspace-preview/*.png
@@ -56,11 +46,11 @@ jobs:
       - name: Test recovery output safety
         shell: pwsh
         run: |
-          ./tests/Test-Recovery.ps1 -BuildOnly -Platform ${{ matrix.platform }}
+          ./tests/Test-Recovery.ps1 -BuildOnly -Platform x64
           if ($LASTEXITCODE -ne 0) { throw "Recovery tests did not compile" }
           $fixture = Join-Path $env:RUNNER_TEMP ("recovery-output-" + [guid]::NewGuid())
           try {
-            & "./intermediate/recovery-tests/${{ matrix.platform }}/RecoveryTests.exe" --output-safety $fixture
+            & "./intermediate/recovery-tests/x64/RecoveryTests.exe" --output-safety $fixture
             if ($LASTEXITCODE -ne 0) { throw "Recovery output safety tests failed" }
           } finally {
             if (Test-Path -LiteralPath $fixture) { Remove-Item -LiteralPath $fixture -Recurse -Force }
@@ -68,14 +58,14 @@ jobs:
       - name: Archive and checksum
         shell: pwsh
         run: |
-          $name = "DriveToolkit-portable-${{ matrix.architecture }}.zip"
+          $name = "DriveToolkit-portable-x64.zip"
           Compress-Archive -Path package/* -DestinationPath $name
           $hash = (Get-FileHash -LiteralPath $name -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $name" | Set-Content -LiteralPath "$name.sha256" -Encoding ascii
       - uses: actions/upload-artifact@v6
         with:
-          name: DriveToolkit-portable-${{ matrix.architecture }}
+          name: DriveToolkit-portable-x64
           path: |
-            DriveToolkit-portable-${{ matrix.architecture }}.zip
-            DriveToolkit-portable-${{ matrix.architecture }}.zip.sha256
+            DriveToolkit-portable-x64.zip
+            DriveToolkit-portable-x64.zip.sha256
           if-no-files-found: error

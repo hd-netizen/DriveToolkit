@@ -212,6 +212,8 @@ POWERSHELL.EXE -NoLogo -ExecutionPolicy Unrestricted -NoProfile -File "$(Project
     <ClInclude Include="Constants.h" />
     <ClInclude Include="BlockingQueue.h" />
     <ClInclude Include="ToolkitReports.h" />
+    <ClInclude Include="TransferFiles.h" />
+    <ClInclude Include="Views\FolderGraph.h" />
     <ClInclude Include="ReportSupport.h" />
     <ClInclude Include="CsvLoader.h" />
     <ClInclude Include="WinDirStatModel.h" />
@@ -270,6 +272,8 @@ POWERSHELL.EXE -NoLogo -ExecutionPolicy Unrestricted -NoProfile -File "$(Project
     <ClCompile Include="Controls\FlameGraph.cpp" />
     <ClCompile Include="Controls\Sunburst.cpp" />
     <ClCompile Include="Controls\XYSlider.cpp" />
+    <ClCompile Include="TransferFiles.cpp" />
+    <ClCompile Include="Views\FolderGraph.cpp" />
     <ClCompile Include="ToolkitReports.cpp" />
     <ClCompile Include="CsvLoader.cpp" />
     <ClCompile Include="DarkMode.cpp" />

@@ -11,6 +11,7 @@
 #include "FileTabbedView.h"
 #include "Dialogs/ProgressDlg.h"
 #include "LayoutPopup.h"
+#include "FolderGraph.h"
 
 class CWdsSplitterWnd;
 class CMainFrame;
@@ -227,8 +228,17 @@ public:
     CItem* m_workingItem = nullptr;
 
     CWdsSplitterWnd m_subSplitter{ COptions::SubSplitterPos.Ptr() }; // Nested splitter holding two of the panes
-    std::array<CWorkspaceButton, 5> m_navigation;
-    CWorkspaceButton m_scanButton, m_exportButton, m_recoverButton, m_advancedButton;
+    std::array<CWorkspaceButton, 4> m_navigation;
+    CWorkspaceButton m_scanButton, m_exportButton, m_recoverButton, m_advancedButton, m_layoutButton,
+        m_folderOptions, m_expandLayer, m_collapseLayer;
+    CFolderGraph m_folderGraph;
+    bool m_explorerDetails = false;
+    const CItem* m_graphRoot = nullptr;
+    bool ShowsFolderGraph() const;
+    void ShowFolderOptions();
+    void ShowAnalyzerLayout();
+    void ExportFilingList();
+    void RunTransfer(bool fromFilingList);
     bool m_workspaceScanSettled = false;
     bool m_workspaceHasRoot = false;
     unsigned m_workspacePage = 1;
@@ -385,9 +395,8 @@ inline std::span<const RouteEntry> CMainFrame::Routes()
 {
     static constexpr std::array entries
     {
-        Route::Control<&OnWorkspaceCommand>(BN_CLICKED, 33000, ID_WORKSPACE_ADVANCED),
+        Route::Control<&OnWorkspaceCommand>(BN_CLICKED, 33000, 33018),
         Route::Command<&OnWorkspaceCommand>(33001, 33004),
-        Route::Command<&OnWorkspaceCommand>(33007),
         Route::Command<&OnWorkspaceCommand>(ID_WORKSPACE_TREEMAP, ID_WORKSPACE_ADVANCED),
         Route::Update<&OnUpdateWorkspaceTreemap>(ID_WORKSPACE_TREEMAP),
         Route::Window<&OnWorkspacePaint>(WM_PAINT),

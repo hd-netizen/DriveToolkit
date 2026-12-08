@@ -142,6 +142,7 @@ public:
     static bool WatcherListHasFocus();
     static bool PermsListHasFocus();
     std::span<CItem* const> GetSelectedItemsView();
+    void RunPhotoAudit(const CItem& root);
     std::vector<CItem*> GetAllSelected();
     void InvalidateSelectionCache() { m_selectionCacheValid = false; }
     static CTreeListControl* GetFocusControl();
