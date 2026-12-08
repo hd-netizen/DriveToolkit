@@ -221,7 +221,7 @@ protected:
     void OnRefreshAll();
     void OnSaveReport(UINT commandId) const;
     void OnExportInventory() const;
-    void OnPhotoAudit() const;
+    void OnPhotoAudit();
     void OnUpdateToolkitReport(CCmdUI* cmd) const;
     void OnLoadResults();
     void OnEditCopy();

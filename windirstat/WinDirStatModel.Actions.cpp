@@ -424,7 +424,7 @@ void CWinDirStatModel::OnExportInventory() const
     ShowReportResult(result, path, error);
 }
 
-void CWinDirStatModel::OnPhotoAudit() const
+void CWinDirStatModel::OnPhotoAudit()
 {
     if (!IsScanSettled()) return;
     const auto items = GetSelectedItemsView();

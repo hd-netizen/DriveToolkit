@@ -11,7 +11,6 @@
 #include "ExtensionView.h"
 #include "PageAdvanced.h"
 #include "PageFiltering.h"
-#include "PageCleanups.h"
 #include "PageFileTree.h"
 #include "PageTreeMap.h"
 #include "PagePermissions.h"
@@ -682,7 +681,8 @@ bool CMainFrame::PreCreateWindow(CREATESTRUCT& cs)
     }
 
     // Prevent flashing of the main window when launching in non-interactive mode
-    if (!CDirStatApp::Get()->GetSaveToPath().empty() ||
+    if (!CDirStatApp::Get()->GetInventoryPath().empty() ||
+        !CDirStatApp::Get()->GetSaveToPath().empty() ||
         !CDirStatApp::Get()->GetSaveDupesToPath().empty() ||
         !CDirStatApp::Get()->GetSavePermsToPath().empty())
     {
