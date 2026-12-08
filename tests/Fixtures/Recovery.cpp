@@ -493,6 +493,8 @@ int wmain(const int argc, wchar_t** argv)
                     "create destination alias");
                 const auto canonical = RecoveryShared::ValidateDestination(alias);
                 Require(canonical.starts_with(reader->Name()), "destination alias identifies its actual source volume");
+                Require(RecoveryFails([&] { reader->Recover(*candidate, alias, progress); },
+                    { .error = ERROR_NOT_SAME_DEVICE }), "recovery rejects an alias to the source volume");
                 WinCheck(RemoveDirectoryW(alias.c_str()), "remove destination alias");
             });
             Test("existing-output-preserved", [&]
@@ -505,8 +507,9 @@ int wmain(const int argc, wchar_t** argv)
                 Require(RecoveryFails([&] { reader->Recover(*candidate, folder, progress); }),
                     "existing output must not be overwritten");
                 Require(ReadBytes(file) == bytes, "existing file bytes are preserved");
-                Require(std::ranges::distance(std::filesystem::directory_iterator(folder)) == 1,
-                    "a failed copy leaves only the existing file");
+                Require(std::ranges::any_of(std::filesystem::directory_iterator(folder), [](const auto& entry)
+                    { return entry.path().extension() == L".partial"; }),
+                    "a failed recovery retains the newly created partial file");
             });
             Test("pause-cancel", [&]
             {

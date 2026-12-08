@@ -83,7 +83,6 @@ std::wstring TranslateError(HRESULT hr = static_cast<HRESULT>(GetLastError()));
 bool ShellExecuteWrapper(const std::wstring& lpFile, const std::wstring& lpParameters = L"",
         const std::wstring& lpVerb = L"", HWND hwnd = GetMainWindowHandle(),
         const std::wstring& lpDirectory = L"", INT nShowCmd = SW_NORMAL, ULONG fMask = 0, HANDLE* process = nullptr);
-bool ExecuteCommandInConsole(const std::wstring& command, const std::wstring& title = L"");
 std::optional<std::wstring> RemoveSelectedHistoryEntry(const MSG* pMsg, CComboBox& comboBox,
     std::vector<std::wstring>& history);
 

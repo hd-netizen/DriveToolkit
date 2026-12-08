@@ -547,6 +547,12 @@ void RecoveryDlg::OnRecover()
         DisplayError(ErrorText(failure));
         return;
     }
+    const auto& source = m_volume->Name();
+    if (_wcsnicmp(destination.c_str(), source.c_str(), source.size()) == 0)
+    {
+        DisplayError(Localization::Lookup(IDS_TOOLKIT_RECOVERY_OTHER_VOLUME));
+        return;
+    }
     for (const auto index : selected) m_outcomes[index].clear();
     m_list.Invalidate(false);
     m_recovering = true;

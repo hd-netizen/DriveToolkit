@@ -95,7 +95,10 @@ std::wstring RecoveryShared::Recover(const Record& record, const std::wstring& f
 {
     // Resolve the destination and honor cancellation before filesystem-specific recovery.
     progress.Check();
-    return RecoverFile(record, ValidateDestination(folder), progress);
+    const auto destination = ValidateDestination(folder);
+    if (_wcsnicmp(destination.c_str(), Name().c_str(), Name().size()) == 0)
+        throw Failure{ L"IDS_TOOLKIT_RECOVERY_OTHER_VOLUME", ERROR_NOT_SAME_DEVICE };
+    return RecoverFile(record, destination, progress);
 }
 
 std::span<const BYTE> RecoveryShared::ReadVolumeSpan(const ULONGLONG offset, const size_t size,
@@ -169,7 +172,7 @@ std::wstring RecoveryShared::ValidateDestination(const std::wstring& folder)
     if (!directory.IsValid()) throw Failure{ {}, GetLastError() };
     std::vector<wchar_t> path(MaxPathLength);
 
-    // Resolve aliases to a volume GUID so same-volume confirmation uses the actual destination.
+    // Resolve aliases to a volume GUID so the destination can be checked against the source.
     DWORD size = GetFinalPathNameByHandleW(directory, path.data(), static_cast<DWORD>(path.size()),
         FILE_NAME_NORMALIZED | VOLUME_NAME_GUID);
 
@@ -179,9 +182,6 @@ std::wstring RecoveryShared::ValidateDestination(const std::wstring& folder)
     const auto end = canonical.find(L'}');
     if (!canonical.starts_with(L"\\\\?\\Volume{") || end == std::wstring::npos)
         throw Failure{ {}, ERROR_DIRECTORY };
-    const auto root = canonical.substr(0, end + 1) + L"\\";
-    if (_wcsicmp(root.c_str(), Name().c_str()) == 0)
-        throw Failure{ {}, ERROR_NOT_SAME_DEVICE };
     BY_HANDLE_FILE_INFORMATION info = {};
     if (!GetFileInformationByHandle(directory, &info)) throw Failure{ {}, GetLastError() };
     if (!(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) throw Failure{ {}, ERROR_DIRECTORY };

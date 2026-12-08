@@ -400,3 +400,4 @@ MSI_OptionsDlgDescription=Select the options below to customize your WinDirStat 
 MSI_OptionsDlgDesktopShortcut=Create Desktop Shortcut
 MSI_OptionsDlgHeaderTitle=Install Options
 MSI_OptionsDlgTitle=WinDirStat Options
+IDS_TOOLKIT_RECOVERY_OTHER_VOLUME=Choose a destination on a different local volume.

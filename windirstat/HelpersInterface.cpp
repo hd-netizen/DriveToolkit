@@ -502,15 +502,6 @@ bool ShellExecuteWrapper(const std::wstring& lpFile, const std::wstring& lpParam
     return bResult;
 }
 
-bool ExecuteCommandInConsole(const std::wstring& command, const std::wstring& title)
-{
-    const std::wstring cmd = GetSysDirectory() + L"\\CMD.EXE";
-    const std::wstring cmdline = std::format(LR"(/C "TITLE {} - {} & {} & PAUSE")",
-        wds::strWinDirStat, title, command);
-
-    return ShellExecuteWrapper(cmd, cmdline, L"runas");
-}
-
 std::wstring GetLocalizedMenuText(const std::wstring_view textId, const std::wstring_view detail)
 {
     static const std::wregex decorations(LR"(\s*\(&.\)(?:\t.*)?$|\t.*$|&(&?))",
