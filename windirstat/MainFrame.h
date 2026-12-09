@@ -326,8 +326,6 @@ protected:
     void OnUpdateWatcherAutoScroll(CCmdUI* pCmdUI);
     void OnWatcherClear();
     void OnUpdateWatcherClear(CCmdUI* pCmdUI);
-    void OnToolsRecovery();
-    void OnUpdateToolsRecovery(CCmdUI* pCmdUI) const;
     void OnToolsTab(UINT commandId);
     void OnUpdateToolsTab(CCmdUI* pCmdUI) const;
     void OnViewWindowLayout();

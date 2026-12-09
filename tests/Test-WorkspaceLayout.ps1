@@ -22,6 +22,10 @@ try {
     $nested = Join-Path $source 'Project\Archive'
     New-Item -ItemType Directory -Path $nested -Force | Out-Null
     [IO.File]::WriteAllBytes((Join-Path $nested 'Records.pdf'), [byte[]]::new(2MB))
+    $snapshot = Join-Path $fixture 'saved-inventory.txt'
+    $snapshotJob = Start-Process -FilePath $app -ArgumentList ('/saveto "{0}" "{1}"' -f $snapshot, $source) -PassThru
+    if (!$snapshotJob.WaitForExit(60000)) { $snapshotJob.Kill(); throw 'Snapshot save timed out.' }
+    if ($snapshotJob.ExitCode -ne 0) { throw 'Snapshot save failed.' }
     Add-Type @'
 using System;
 using System.Runtime.InteropServices;
@@ -102,7 +106,7 @@ public static class WorkspaceUi {
     [void][WorkspaceUi]::PostMessage($window, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
     if (!$process.WaitForExit(10000)) { throw 'The empty workspace could not close.' }
 
-    $process = Start-Process -FilePath $app -ArgumentList ('"{0}"' -f $source) -PassThru
+    $process = Start-Process -FilePath $app -ArgumentList ('/loadfrom "{0}"' -f $snapshot) -PassThru
     Wait-For { $process.MainWindowHandle -ne [IntPtr]::Zero }
     $window = $process.MainWindowHandle
     [void][WorkspaceUi]::SetWindowPos($window, [IntPtr]::Zero, 20, 20, 940, 725, 0x0014)
@@ -110,7 +114,8 @@ public static class WorkspaceUi {
     $transfer = [WorkspaceUi]::GetDlgItem($window, 33003)
     $scan = [WorkspaceUi]::GetDlgItem($window, 33010)
     $export = [WorkspaceUi]::GetDlgItem($window, 33011)
-    $recover = [WorkspaceUi]::GetDlgItem($window, 33012)
+    $extra = [WorkspaceUi]::GetDlgItem($window, 33012)
+    $openInventory = [WorkspaceUi]::GetDlgItem($window, 33021)
     $advanced = [WorkspaceUi]::GetDlgItem($window, 33014)
     $audit = [WorkspaceUi]::GetDlgItem($window, 33004)
     $folderMap = [WorkspaceUi]::GetDlgItem($window, 33019)
@@ -124,8 +129,9 @@ public static class WorkspaceUi {
     }
     if (![WorkspaceUi]::IsWindowVisible($advanced)) { throw 'Advanced is missing.' }
     Wait-For { [WorkspaceUi]::IsWindowVisible($scan) -and [WorkspaceUi]::IsWindowEnabled($export) }
-    if ([WorkspaceUi]::IsWindowVisible($recover)) { throw 'Recovery button is visible in the analyzer.' }
+    if ([WorkspaceUi]::IsWindowVisible($extra)) { throw 'Workspace extra action is visible in the analyzer.' }
     # Dispatch the standard button-click notification through the native frame.
+    if (![WorkspaceUi]::IsWindowVisible($openInventory)) { throw 'Open inventory is missing.' }
     if (![WorkspaceUi]::IsWindowVisible($layout)) { throw 'View layout is missing.' }
     Save-WorkspacePreview 'disk-analyzer.png'
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33014, $advanced)
@@ -136,7 +142,7 @@ public static class WorkspaceUi {
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33013, [IntPtr]::Zero)
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33013, [IntPtr]::Zero)
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33003, $transfer)
-    Wait-For { [WorkspaceUi]::IsWindowVisible($recover) -and (Get-ControlText $recover) -eq 'C  Destination' -and (Get-ControlText $scan) -eq 'A  Source folder' -and (Get-ControlText $export) -eq 'B  Copy method' }
+    Wait-For { [WorkspaceUi]::IsWindowVisible($extra) -and (Get-ControlText $extra) -eq 'C  Destination' -and (Get-ControlText $scan) -eq 'A  Source folder' -and (Get-ControlText $export) -eq 'B  Copy method' }
     Save-WorkspacePreview 'transfer.png'
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33004, $audit)
     Wait-For { (Get-ControlText $scan) -eq 'Choose photo folder' -and (Get-ControlText $export) -eq 'Copy photo sample' -and ![WorkspaceUi]::IsWindowVisible($folderMap) }
@@ -146,7 +152,7 @@ public static class WorkspaceUi {
     Save-WorkspacePreview 'folder-map.png'
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33018, $collapse)
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33001, $analyzer)
-    Wait-For { [WorkspaceUi]::IsWindowVisible($scan) -and ![WorkspaceUi]::IsWindowVisible($recover) }
+    Wait-For { [WorkspaceUi]::IsWindowVisible($scan) -and ![WorkspaceUi]::IsWindowVisible($extra) }
     [void][WorkspaceUi]::PostMessage($window, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
     if (!$process.WaitForExit(10000)) { throw 'The interactive workspace did not close.' }
 }

@@ -14,7 +14,6 @@
 #include "DrawTextCache.h"
 #include "ExtensionView.h"
 #include "ProgressDlg.h"
-#include "RecoveryDlg.h"
 #include "ToolkitReports.h"
 #include "TransferFiles.h"
 
@@ -221,7 +220,6 @@ void CMainFrame::ShowAdvancedMenu()
     if (command == ID_FILE_SELECT || command == ID_LOAD_RESULTS || command == ID_REFRESH_ALL)
         SelectWorkspace(Analyzer);
     else if (command == ID_SEARCH) { SelectWorkspace(Explorer); m_explorerDetails = true; UpdateLayout(); }
-    else if (command == ID_TOOLKIT_PHOTO_AUDIT) SelectWorkspace(Audit);
     else if (command == ID_TOOLKIT_INVENTORY) SelectWorkspace(Analyzer);
     if (command != 0) SendMessage(WM_COMMAND, command, 0);
 }
@@ -602,6 +600,7 @@ void CMainFrame::RefreshWorkspace()
     if (graphRoot != std::exchange(m_graphRoot, graphRoot)) m_folderGraph.Reset();
     if (settled != std::exchange(m_workspaceScanSettled, settled))
     {
+        m_folderGraph.InvalidateInventory();
         if (m_workspacePage == Audit) UpdateLayout();
         m_visualizationPane->Invalidate(false);
         m_folderGraph.Invalidate(false);
@@ -701,16 +700,6 @@ void CMainFrame::OnWorkspacePaint()
     if (progress > 0) dc.FillSolidRect(x, track, static_cast<int>((right - x) * progress), height, Accent());
     DrawWorkspaceText(hdc, CRect(x, track + height, right, top + ScaleForDpi(228)),
         m_visualizationPane->ShowsStorageCategories() ? L"Storage distribution · By category" : L"Storage distribution · By file", text);
-}
-
-void CMainFrame::OnToolsRecovery()
-{
-    if (IsElevationActive()) RecoveryDlg(this).ShowModal();
-}
-
-void CMainFrame::OnUpdateToolsRecovery(CCmdUI* pCmdUI) const
-{
-    pCmdUI->Enable(IsElevationActive());
 }
 
 void CMainFrame::SetLogicalFocus(const LOGICAL_FOCUS lf)

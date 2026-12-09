@@ -178,7 +178,6 @@ BEGIN
                 MENUITEM "Clear activity list", ID_WATCHER_CLEAR
             END
             MENUITEM "IDS_MENU_PERMISSIONS",        ID_TOOLS_PERMISSIONS
-            MENUITEM "&Photo Audit Sampling...",     ID_TOOLKIT_PHOTO_AUDIT
             MENUITEM "IDS_MENU_STORAGE_ANALYTICS",  ID_TOOLS_STORAGE_ANALYTICS
         END
         POPUP "Display"

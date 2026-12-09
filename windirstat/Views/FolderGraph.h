@@ -11,6 +11,7 @@ class CFolderGraph final : public MessageTarget<CFolderGraph, CWnd>
 public:
     void Reset();
     void ResetViewport();
+    void InvalidateInventory() { m_contents.clear(); }
     void SetPhotoMode(bool photos);
     void TogglePreview();
     bool IsPreviewEnabled() const { return m_preview; }
@@ -48,7 +49,12 @@ private:
     std::unordered_map<std::wstring, bool> m_expanded;
     std::unordered_map<std::wstring, CPoint> m_positions;
     std::unordered_map<std::wstring, std::wstring> m_notes;
-    std::unordered_map<const CItem*, std::vector<const CItem*>> m_ranked;
+    struct FolderContents
+    {
+        std::vector<const CItem*> ranked;
+        COLORREF color = 0;
+    };
+    std::unordered_map<const CItem*, FolderContents> m_contents;
     std::unordered_set<std::wstring> m_extraLayers;
     std::unordered_map<int, unsigned> m_rates;
     std::wstring m_dragPath, m_notePath;

@@ -63,7 +63,7 @@ void CFolderGraph::Reset()
     m_expanded.clear();
     m_positions.clear();
     m_notes.clear();
-    m_ranked.clear();
+    m_contents.clear();
     m_extraLayers.clear();
     m_rates.clear();
     m_preview = false;
@@ -159,6 +159,7 @@ void CFolderGraph::FocusSelection()
 {
     const auto selection = Selection();
     if (selection.size() != 1 || !IsFolder(*selection.front())) return;
+    ResetViewport();
     m_scope = selection.front()->GetPath();
     m_selection.clear();
     m_layers = std::max(1, m_layers);
@@ -168,6 +169,7 @@ void CFolderGraph::FocusSelection()
 
 void CFolderGraph::ClearFocus()
 {
+    ResetViewport();
     m_scope.clear();
     m_selection.clear();
     m_scroll = 0;
@@ -195,15 +197,33 @@ int CFolderGraph::AddBranch(const CItem& item, int parent, int column, int& row,
     const auto path = item.IsTypeOrFlag(IT_MYCOMPUTER) ? std::wstring{} : item.GetPath();
     const auto id = static_cast<int>(m_nodes.size());
     const bool folder = IsFolder(item);
-    auto [entry, inserted] = m_ranked.try_emplace(&item);
-    auto& ranked = entry->second;
-    std::array<unsigned, KindCount> kinds{};
-    if (folder && inserted)
+    m_nodes.push_back({ path, path.empty() ? L"Scanned locations" : item.GetName(), parent, column, 0, folder });
+    m_nodes[id].sampleLayer = sampleLayer;
+    if (!folder)
     {
+        m_nodes[id].color = Colors[Kind(item)];
+        m_nodes[id].y = row++;
+        return id;
+    }
+
+    auto [entry, inserted] = m_contents.try_emplace(&item);
+    auto& [ranked, color] = entry->second;
+    if (inserted)
+    {
+        std::array<unsigned, KindCount> kinds{};
         for (const auto* child : item.GetChildren())
-            if ((IsFolder(*child) || (child->IsTypeOrFlag(IT_FILE) && (!m_photoMode || IsPicture(*child)))) &&
-                (!m_photoMode || !(child->GetAttributes() & FILE_ATTRIBUTE_REPARSE_POINT)))
-                ranked.push_back(child);
+        {
+            if (m_photoMode && (child->GetAttributes() & FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+            if (IsFolder(*child)) ranked.push_back(child);
+            else if (child->IsTypeOrFlag(IT_FILE))
+            {
+                const auto kind = Kind(*child);
+                ++kinds[kind];
+                if (!m_photoMode || kind == Pictures) ranked.push_back(child);
+            }
+        }
+        const auto dominant = std::ranges::max_element(kinds);
+        color = Colors[*dominant ? dominant - kinds.begin() : FolderDefault];
         std::ranges::sort(ranked, [](const CItem* left, const CItem* right)
         {
             if (IsFolder(*left) != IsFolder(*right)) return IsFolder(*left);
@@ -211,16 +231,9 @@ int CFolderGraph::AddBranch(const CItem& item, int parent, int column, int& row,
             return left->GetNameView() < right->GetNameView();
         });
     }
-    if (folder)
-        for (const auto* child : ranked)
-            if (child->IsTypeOrFlag(IT_FILE)) ++kinds[Kind(*child)];
-    const auto dominant = std::ranges::max_element(kinds);
-    const auto color = folder ? Colors[*dominant ? dominant - kinds.begin() : FolderDefault] : Colors[Kind(item)];
-    m_nodes.push_back({ path, path.empty() ? L"Scanned locations" : item.GetName(), parent, column, 0, folder });
     m_nodes[id].color = color;
-    m_nodes[id].sampleLayer = sampleLayer;
     const auto expansion = m_expanded.find(path);
-    if (!folder || column >= 64 || (expansion == m_expanded.end() ? column >= m_layers : !expansion->second))
+    if (column >= 64 || (expansion == m_expanded.end() ? column >= m_layers : !expansion->second))
     {
         m_nodes[id].y = row++;
         return id;
