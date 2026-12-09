@@ -37,7 +37,7 @@ struct RecoveryPreview
 {
     std::vector<PlannedCopy> matched;
     std::uint64_t bytes = 0, unmatched = 0, duplicates = 0;
-    std::wstring unmatchedExamples;
+    std::wstring matchedExamples, unmatchedExamples;
 };
 
 RecoveryPreview PreviewRecoverySelection(const CItem& root, const std::wstring& filename, CProgressDlg* progress);

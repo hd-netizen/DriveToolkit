@@ -5,6 +5,12 @@ on:
     branches: [master, 'feature/**']
   pull_request:
   workflow_dispatch:
+    inputs:
+      benchmark_records:
+        description: Synthetic inventory size for the performance baseline
+        type: choice
+        options: ['100000', '1000000', '5000000']
+        default: '100000'
 
 permissions:
   contents: read
@@ -84,6 +90,16 @@ jobs:
           name: DriveToolkit-workspace-preview
           path: workspace-preview/
           if-no-files-found: warn
+      - name: Measure the inventory baseline
+        shell: pwsh
+        env:
+          BENCHMARK_RECORDS: ${{ inputs.benchmark_records || '100000' }}
+        run: ./tests/Measure-InventoryBaseline.ps1 -Executable ./package/DriveToolkit-portable.exe -Output ./inventory-baseline.json -Records $env:BENCHMARK_RECORDS
+      - uses: actions/upload-artifact@v6
+        with:
+          name: DriveToolkit-inventory-baseline
+          path: inventory-baseline.json
+          if-no-files-found: error
       - name: Archive and checksum
         shell: pwsh
         run: |

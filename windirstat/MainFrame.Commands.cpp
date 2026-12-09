@@ -399,13 +399,13 @@ void CMainFrame::ShowFolderOptions()
 
 namespace
 {
-std::wstring NewFilingPath(const std::wstring& destination)
+std::wstring TimestampedPath(const std::wstring& destination, std::wstring_view prefix, std::wstring_view suffix)
 {
     SYSTEMTIME utc{};
     GetSystemTime(&utc);
     return (std::filesystem::path(destination) /
-        std::format(L"Filing_List_{:04}{:02}{:02}_{:02}{:02}{:02}_{:03}Z.tsv",
-        utc.wYear, utc.wMonth, utc.wDay, utc.wHour, utc.wMinute, utc.wSecond, utc.wMilliseconds)).wstring();
+        std::format(L"{}{:04}{:02}{:02}_{:02}{:02}{:02}_{:03}Z{}",
+        prefix, utc.wYear, utc.wMonth, utc.wDay, utc.wHour, utc.wMinute, utc.wSecond, utc.wMilliseconds, suffix)).wstring();
 }
 }
 
@@ -435,7 +435,7 @@ void CMainFrame::ExportFilingList()
     }
     const auto destination = CDialog::PickFolder(this);
     if (!destination) return;
-    const auto path = NewFilingPath(*destination);
+    const auto path = TimestampedPath(*destination, L"Filing_List_", L".tsv");
     auto status = DriveToolkit::ReportResult::Cancelled;
     std::wstring error;
     CProgressDlg(0, CProgressDlg::Flags::None, this, [&](auto* progress)
@@ -474,8 +474,7 @@ void CMainFrame::RunRetirementAssistant(bool importSelection)
             return;
         const auto destination = CDialog::PickFolder(this);
         if (!destination) return;
-        const auto reportName = std::filesystem::path(NewFilingPath(*destination)).stem().wstring().substr(12);
-        const auto path = (std::filesystem::path(*destination) / (L"AI-Review-" + reportName)).wstring();
+        const auto path = TimestampedPath(*destination, L"AI-Review-", L"");
         auto status = DriveToolkit::ReportResult::Cancelled;
         CProgressDlg(root->GetItemsCount() + 1, CProgressDlg::Flags::None, this, [&](auto* progress)
         {
@@ -511,8 +510,9 @@ void CMainFrame::RunRetirementAssistant(bool importSelection)
         return;
     }
     const auto review = std::format(L"Inventory folder\n{}\n\nMatched {} files ({} logical bytes)\n"
-        L"Unmatched {}\nDuplicate rows {}{}{}", scope, preview.matched.size(), preview.bytes,
-        preview.unmatched, preview.duplicates, preview.unmatchedExamples.empty() ? L"" : L"\n\nUnmatched examples",
+        L"Unmatched {}\nDuplicate rows {}{}{}{}{}", scope, preview.matched.size(), preview.bytes,
+        preview.unmatched, preview.duplicates, preview.matchedExamples.empty() ? L"" : L"\n\nMatched examples",
+        preview.matchedExamples, preview.unmatchedExamples.empty() ? L"" : L"\n\nUnmatched examples",
         preview.unmatchedExamples);
     if (preview.matched.empty())
     {
@@ -523,7 +523,7 @@ void CMainFrame::RunRetirementAssistant(bool importSelection)
         L"Recovery selection preview", MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) != IDYES) return;
     const auto destination = CDialog::PickFolder(this);
     if (!destination) return;
-    const auto path = NewFilingPath(*destination);
+    const auto path = TimestampedPath(*destination, L"Filing_List_", L".tsv");
     CProgressDlg save(0, CProgressDlg::Flags::None, this, [&](auto* progress)
     {
         try { DriveToolkit::WriteRelativeFilingList(scope, path, preview.matched, [progress] { return progress->IsCancelled(); }); }
@@ -592,7 +592,7 @@ void CMainFrame::ExportPhotoFilingList()
     const auto folder = auditRoot->GetPath();
     const auto destination = CDialog::PickFolder(this);
     if (!destination) return;
-    const auto path = NewFilingPath(*destination);
+    const auto path = TimestampedPath(*destination, L"Filing_List_", L".tsv");
     std::wstring error;
     CProgressDlg dialog(0, CProgressDlg::Flags::None, this, [&](auto* progress)
     {

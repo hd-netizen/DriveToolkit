@@ -460,6 +460,7 @@ RecoveryPreview PreviewRecoverySelection(const CItem& root, const std::wstring& 
             return;
         }
         if (!seen.insert(item).second) { ++result.duplicates; return; }
+        if (result.matched.size() < 5) result.matchedExamples += L"\n" + relative;
         result.bytes += item->GetSizeLogical();
         result.matched.push_back({path, {}});
     }, [progress] { return Cancelled(progress); });

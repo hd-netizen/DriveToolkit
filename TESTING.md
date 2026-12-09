@@ -16,6 +16,10 @@ msbuild windirstat.sln /m /t:windirstat /p:Configuration=Release /p:Platform=x64
 
 Run the production source guard with `python tests/Test-SafetySurface.py`. The portable report helper tests can be run with `g++ -std=c++23 -Wall -Wextra -pedantic tests/ToolkitReportTests.cpp -o toolkit-report-tests`.
 
+## Performance baseline
+
+The Windows workflow uses 100,000 empty files in folders of 1,000 entries. It publishes the total wall time and observed peak working set for scanning and saving a TXT snapshot and for scanning and exporting an AI Review Package. The second run can benefit from the filesystem cache. Use the workflow dispatch size input for one million or five million records where the runner permits. These measurements do not isolate scanner time from report generation.
+
 ## Remaining manual gates
 
 Keep publishing passing builds as prereleases. Before declaring a stable release, validate on clean Windows 10 and 11 systems and physical USB and SD media. Test disconnect and reconnection, NTFS, FAT32, exFAT, OneDrive hydrated and online-only files, restricted SMB shares, long paths, Unicode, access-denied directories, junctions, symlinks and hard links. Exercise keyboard navigation and verify controls at 100%, 125%, 150% and 200% DPI, in light and dark, and in small and large windows. The runner's screenshot check does not substitute for those visual checks.
