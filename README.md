@@ -4,7 +4,7 @@ DriveToolkit is a portable Windows disk inventory and data-discovery application
 
 ## Download and run
 
-Open the [portable build checks for the safety-audited PR](https://github.com/hd-netizen/DriveToolkit/pull/1/checks) and use the successful run for the current revision. Under **Artifacts**, choose **DriveToolkit-portable-x64** for 64-bit Windows. Sign in to GitHub to download, then extract the artifact and the portable ZIP inside it. Run `DriveToolkit-portable.exe` from a writable folder or USB drive. The app stores its settings beside the executable.
+Open [GitHub Releases](https://github.com/hd-netizen/DriveToolkit/releases) and download **DriveToolkit-portable-x64.zip** under **Assets**. Extract the ZIP and run `DriveToolkit-portable.exe` from a writable folder or USB drive. The app stores its settings beside the executable.
 
 See [TESTING.md](TESTING.md) for validation coverage. Use an external destination on a different local volume for raw recovery.
 
