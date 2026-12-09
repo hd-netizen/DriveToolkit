@@ -60,7 +60,7 @@ jobs:
           $name = "DriveToolkit-portable-x64.zip"
           New-Item -ItemType Directory -Path portable-release
           Copy-Item package/DriveToolkit-portable.exe portable-release/
-          '[Transfer]' | Set-Content -LiteralPath portable-release/DriveToolkit-portable.ini -Encoding ascii
+          '[Transfer]' | Set-Content -LiteralPath portable-release/DriveToolkit-portable.ini -Encoding unicode
           'DriveToolkit transfer diagnostics' | Set-Content -LiteralPath portable-release/DriveToolkit-portable.log -Encoding ascii
           @(
             (Get-Content -LiteralPath README.md -Raw)
