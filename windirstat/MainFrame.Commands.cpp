@@ -33,6 +33,43 @@ constexpr UINT ExtraButton = ExportButton + 1;
 constexpr UINT RunCopy = 33020, ImportInventory = 33021;
 constexpr UINT LayoutButton = 33015, FolderOptions = 33016, ExpandLayer = 33017, CollapseLayer = 33018;
 
+class NumberOptionDialog final : public CDialog
+{
+public:
+    NumberOptionDialog(WindowRef parent, std::wstring title, std::wstring label, UINT initial, UINT minimum, UINT maximum)
+        : CDialog(IDD_TOOLKIT_NUMBER, parent), value(initial), title(std::move(title)), label(std::move(label)),
+          minimum(minimum), maximum(maximum) {}
+    UINT value;
+
+protected:
+    bool OnInitDialog() override
+    {
+        DarkMode::AdjustControls(Handle());
+        SetText(title);
+        GetDlgItem(IDC_TOOLKIT_NUMBER_LABEL).SetText(label);
+        GetDlgItem(IDC_TOOLKIT_PARAMETER).SetText(std::to_wstring(value));
+        return CDialog::OnInitDialog();
+    }
+
+    void OnOK() override
+    {
+        BOOL translated = FALSE;
+        const auto input = GetDlgItemInt(Handle(), IDC_TOOLKIT_PARAMETER, &translated, FALSE);
+        if (!translated || input < minimum || input > maximum)
+        {
+            ShowMessageBox(Handle(), std::format(L"Enter a whole number from {} to {}.", minimum, maximum),
+                title, MB_OK | MB_ICONWARNING);
+            return;
+        }
+        value = input;
+        CDialog::OnOK();
+    }
+
+private:
+    std::wstring title, label;
+    UINT minimum, maximum;
+};
+
 COLORREF Surface(bool sidebar)
 {
     if (DarkMode::IsHighContrastActive()) return DarkMode::Color(DarkMode::ColorRole::Window);
@@ -274,10 +311,10 @@ void CMainFrame::ShowFolderOptions()
     if (m_workspacePage == Audit)
     {
         menu.Append(oneFolder, 7, L"Add or remove extra layer for selection");
-        menu.Append(MF_STRING, 8, L"Copy with original folder structure");
-        for (UINT layers = 0; layers < 6; ++layers)
-            menu.Append(MF_STRING | (m_flattenDepth == static_cast<int>(layers) ? MF_CHECKED : 0),
-                10 + layers, std::format(L"Keep {} folder layers when copying", layers));
+        menu.Append(MF_STRING | (m_flattenDepth < 0 ? MF_CHECKED : 0), 8, L"Copy with original folder structure");
+        menu.Append(MF_STRING | (m_flattenDepth >= 0 ? MF_CHECKED : 0), 9,
+            m_flattenDepth >= 0 ? std::format(L"Keep {} folder layers when copying…", m_flattenDepth) :
+                L"Choose how many folder layers to keep…");
         menu.Append(MF_SEPARATOR);
         menu.Append(MF_STRING, 16, L"Export photo audit registers (JPEG sampling)");
         menu.Append(MF_STRING, 17, L"Export filing list for selected nodes");
@@ -289,6 +326,13 @@ void CMainFrame::ShowFolderOptions()
         case 6: m_folderGraph.ResetViewport(); break;
         case 7: m_folderGraph.ToggleExtraLayer(); break;
         case 8: m_flattenDepth = -1; break;
+        case 9:
+        {
+            NumberOptionDialog dialog(this, L"Photo copy layout", L"Folder layers to keep (0 for a flat folder)",
+                static_cast<UINT>(std::max(0, m_flattenDepth)), 0, 32767);
+            if (dialog.ShowModal() == IDOK) m_flattenDepth = static_cast<int>(dialog.value);
+            break;
+        }
         case 16: if (const auto* scope = m_folderGraph.Scope()) CWinDirStatModel::Get()->RunPhotoAudit(*scope); break;
         case 17: ExportFilingList(); break;
         case 1: m_folderGraph.FocusSelection(); break;
@@ -299,9 +343,7 @@ void CMainFrame::ShowFolderOptions()
             m_explorerDetails = !m_explorerDetails;
             UpdateLayout();
             break;
-        default:
-            if (action >= 10 && action < 16) m_flattenDepth = static_cast<int>(action - 10);
-            break;
+
     }
 }
 
@@ -353,6 +395,7 @@ void CMainFrame::ChooseTransferMethod()
     menu.Append(MF_STRING, 10, L"Random sampling · about 10%");
     menu.Append(MF_STRING, 20, L"Random sampling · about 20%");
     menu.Append(MF_STRING, 50, L"Random sampling · about 50%");
+    menu.Append(MF_STRING, 101, L"Random sampling · choose percentage…");
     const auto bounds = m_exportButton.GetWindowRect();
     const auto method = menu.ShowPopup(TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN,
         POINT{bounds.left, bounds.bottom}, this);
@@ -366,8 +409,16 @@ void CMainFrame::ChooseTransferMethod()
     }
     else
     {
+        unsigned percentage = method >= 10 ? method : 0;
+        if (method == 101)
+        {
+            NumberOptionDialog dialog(this, L"Random sampling", L"Approximate percentage of files to copy",
+                m_randomPercent ? m_randomPercent : 20, 1, 100);
+            if (dialog.ShowModal() != IDOK) return;
+            percentage = dialog.value;
+        }
         m_filingList.clear();
-        m_randomPercent = method >= 10 ? method : 0;
+        m_randomPercent = percentage;
     }
     RefreshWorkspace();
 }

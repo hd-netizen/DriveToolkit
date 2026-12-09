@@ -19,7 +19,7 @@ The sidebar opens **Disk Analyzer**, **Explorer**, **Transfer**, and **Photo Aud
 ## Transfer
 
 1. Choose the source folder under **A**.
-2. Choose **B** and select **Copy all**, **Import a filing list**, or random sampling at about 10%, 20%, or 50%. Filing-list copies use only the listed files within the chosen source folder. Random sampling selects files independently.
+2. Choose **B** and select **Copy all**, **Import a filing list**, or random sampling with a preset or custom percentage. Filing-list copies use only the listed files within the chosen source folder. Random sampling selects files independently.
 3. Choose the destination under **C**, then start the copy.
 
 DriveToolkit creates a new job folder, preserves source files, and checks each copy by rereading and comparing size and SHA-256 before publishing its filename. The receipt records verified copies and failures. Import a generated retry list to retry individual failures.
@@ -32,7 +32,7 @@ Use **Save inventory** and **Open inventory** in Disk Analyzer. The default TXT 
 
 Choose a folder to scan. The folder map displays directories and image files with thumbnails when available. Scroll over a folder to adjust the sampling rate for that layer in 5-point steps. Ctrl+wheel zooms in Photo Audit. **Folder options** can add or remove an extra layer at a selected folder to give its contents a separate sampling depth.
 
-Use **Preview sample** to hide unselected images. **Copy photo sample** copies the same sample, including selected images in branches outside the visible page. In **Folder options**, choose the original folder structure or keep zero to five layers when copying. When flattening produces duplicate filenames, DriveToolkit adds a numeric suffix. The JPEG audit registers remain available under **Folder options**.
+Use **Preview sample** to hide unselected images. **Copy photo sample** copies the same sample, including selected images in branches outside the visible page. In **Folder options**, choose the original folder structure or choose how many folder layers to keep when copying. Zero puts all selected images in one folder. When flattening produces duplicate filenames, DriveToolkit adds a numeric suffix. The JPEG audit registers remain available under **Folder options**.
 
 ## Export schema
 
