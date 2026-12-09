@@ -1,0 +1,57 @@
+name: Publish tested portable builds
+on:
+  workflow_run:
+    workflows: [DriveToolkit portable builds]
+    branches: [master]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful portable workflow run ID
+        required: true
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      BUILD_RUN: ${{ inputs.run_id || github.event.workflow_run.id }}
+    steps:
+      - name: Verify build provenance
+        id: build
+        run: |
+          set -euo pipefail
+          [[ "$BUILD_RUN" =~ ^[0-9]+$ ]]
+          run=$(gh api "repos/$GH_REPO/actions/runs/$BUILD_RUN")
+          jq -e --arg repo "$GH_REPO" '.head_repository.full_name == $repo and .head_branch == "master" and .path == ".github/workflows/portable.yml" and .conclusion == "success"' <<< "$run"
+          echo "sha=$(jq -r .head_sha <<< "$run")" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v7
+        with:
+          name: DriveToolkit-portable-x64
+          run-id: ${{ env.BUILD_RUN }}
+          github-token: ${{ github.token }}
+      - name: Publish the tested ZIP and checksum
+        env:
+          BUILD_SHA: ${{ steps.build.outputs.sha }}
+        run: |
+          set -euo pipefail
+          tr -d '\r' < DriveToolkit-portable-x64.zip.sha256 | sha256sum -c
+          header=$(gh api "repos/$GH_REPO/contents/windirstat/Version.h?ref=$BUILD_SHA" --jq .content | base64 -d)
+          version=$(awk '/^#define PRD_MAJVER /{a=$3} /^#define PRD_MINVER /{b=$3} /^#define PRD_PATCH /{c=$3} END{print a "." b "." c}' <<< "$header")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$version-build.$BUILD_RUN"
+          if gh release view "$tag" >/dev/null 2>&1; then exit 0; fi
+          cat > release-notes.md <<NOTES
+          Download **DriveToolkit-portable-x64.zip** under **Assets**, extract it, and run **DriveToolkit-portable.exe**.
+          Windows x64 CI passed. Manual Windows and physical USB validation gates remain open.
+          [View the build and tests](https://github.com/$GH_REPO/actions/runs/$BUILD_RUN).
+          NOTES
+          gh release create "$tag" DriveToolkit-portable-x64.zip DriveToolkit-portable-x64.zip.sha256 \
+            --target "$BUILD_SHA" --title "DriveToolkit $version · Windows x64 · build $BUILD_RUN" \
+            --notes-file release-notes.md --prerelease
