@@ -32,6 +32,32 @@ jobs:
           } finally {
             if (Test-Path -LiteralPath $fixture) { Remove-Item -LiteralPath $fixture -Recurse -Force }
           }
+      - name: Exercise file transfers through a Windows network share
+        shell: pwsh
+        run: |
+          $share = 'DriveToolkitCI-' + [guid]::NewGuid().ToString('N')
+          $fixture = Join-Path $env:RUNNER_TEMP $share
+          $path = '\\localhost\' + $share
+          New-Item -ItemType Directory -Path $fixture | Out-Null
+          $created = $false
+          try {
+            try {
+              New-SmbShare -Name $share -Path $fixture -FullAccess ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -ErrorAction Stop | Out-Null
+              $created = $true
+            } catch {
+              Write-Warning "The Windows runner could not create a local SMB share. Network integration was skipped."
+              return
+            }
+            if (!(Test-Path -LiteralPath $path)) {
+              Write-Warning "The runner cannot open its own SMB share. Network integration was skipped."
+              return
+            }
+            & "./intermediate/recovery-tests/x64/RecoveryTests.exe" --transfer-only $path
+            if ($LASTEXITCODE -ne 0) { throw "UNC share transfer checks failed" }
+          } finally {
+            if ($created) { Remove-SmbShare -Name $share -Force }
+            Remove-Item -LiteralPath $fixture -Recurse -Force
+          }
       - name: Compile
         shell: pwsh
         run: |

@@ -380,6 +380,13 @@ void CheckTransfer(const std::wstring& fixture)
         catch (const std::system_error&) { rejected = true; }
         Require(rejected, "another root is rejected");
     });
+    Test("accept filesystem share paths and reject device paths and traversal", [&]
+    {
+        Require(DriveToolkit::IsFilingListPath(LR"(\\server\share)"), "UNC share root accepted");
+        Require(DriveToolkit::IsFilingListPath(LR"(\\?\UNC\server\share\folder\file.txt)"), "extended UNC path accepted");
+        Require(!DriveToolkit::IsFilingListPath(LR"(\\server\share\..\outside.txt)"), "UNC traversal rejected");
+        Require(!DriveToolkit::IsFilingListPath(LR"(\\.\pipe\name)"), "device paths rejected");
+    });
     Test("reject recursive destination and incomplete filing list", [&]
     {
         bool rejected = false;
@@ -412,6 +419,12 @@ int wmain(const int argc, wchar_t** argv)
         if (argc == 3 && std::wstring_view(argv[1]) == L"--output-safety")
         {
             CheckRecoveryOutput(argv[2]);
+            CheckTransfer(argv[2]);
+            return failures == 0 ? 0 : 1;
+        }
+
+        if (argc == 3 && std::wstring_view(argv[1]) == L"--transfer-only")
+        {
             CheckTransfer(argv[2]);
             return failures == 0 ? 0 : 1;
         }
