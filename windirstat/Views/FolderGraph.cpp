@@ -70,7 +70,7 @@ void CFolderGraph::Reset()
     m_rates.clear();
     m_preview = false;
     ResetViewport();
-    m_layers = m_photoMode ? 3 : 1;
+    m_layers = 1;
     m_scroll = 0;
     if (Handle()) Invalidate(false);
 }
@@ -295,7 +295,7 @@ int CFolderGraph::AddBranch(const CItem& item, int parent, int column, int& row,
         return id;
     }
 
-    const size_t limit = m_pageOffsets.contains(path) ? m_pageOffsets.at(path) : m_photoMode ? 50 : 3;
+    const size_t limit = m_pageOffsets.contains(path) ? m_pageOffsets.at(path) : m_photoMode ? 6 : 3;
     const int firstRow = row;
     size_t shown = 0;
     int branch = id;
@@ -397,7 +397,12 @@ void CFolderGraph::OnPaint()
             left + width < 0 || left - dot > area.right) continue;
         node.hit = CRect(left - dot, center - gap / 2, left + width - dot, center + gap / 2);
         const bool selected = !node.more && !node.dummy && IsSelected(node.path);
-        if (selected) dc.FillSolidRect(node.hit, DarkMode::Color(DarkMode::ColorRole::Selection));
+        if (selected)
+        {
+            CRect highlight(node.hit);
+            highlight.Deflate(0, std::max(1, gap / 10));
+            dc.FillSolidRect(highlight, DarkMode::Color(DarkMode::ColorRole::Selection));
+        }
         const CBrush marker(DarkMode::IsHighContrastActive() || node.more ? accent : node.color);
         {
             const GdiObjectSelection brush(&dc, &marker);
@@ -628,7 +633,7 @@ bool CFolderGraph::OnMouseWheel(UINT keys, short delta, CPoint screen)
         ScrollTo(m_scroll - delta * ScaleForDpi(3) / 4);
         return true;
     }
-    const auto next = std::clamp(m_zoom * std::pow(1.2, delta / 120.0), 0.4, 5.0);
+    const auto next = std::clamp(m_zoom * std::pow(1.2, delta / 120.0), 0.65, 5.0);
     m_panX = static_cast<int>(std::lround((m_panX + point.x) * next / m_zoom - point.x));
     m_scroll = static_cast<int>(std::lround((m_scroll + point.y) * next / m_zoom - point.y));
     m_zoom = next;

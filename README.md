@@ -30,7 +30,7 @@ Use **Save inventory** and **Open inventory** in Disk Analyzer. The default TXT 
 
 ## Photo Audit
 
-Choose a folder to scan. The folder map displays directories and image files with thumbnails when available. Scroll over a folder to adjust the sampling rate for that layer in 5-point steps. Ctrl+wheel zooms in Photo Audit. **Folder options** can add or remove an extra layer at a selected folder to give its contents a separate sampling depth.
+Explorer and Photo Audit open the current Disk Analyzer scan or saved inventory. Use Folder options to focus a subfolder. The photo folder map displays directories and image files with thumbnails when available. Scroll over a folder to adjust the sampling rate for that layer in 5-point steps. Ctrl+wheel zooms in Photo Audit. **Folder options** can add or remove an extra layer at a selected folder to give its contents a separate sampling depth.
 
 Use **Preview sample** to hide unselected images. **Export photo list** records the same sample, including selected images in branches outside the visible page. In **Folder options**, choose the original folder structure or choose how many folder layers to keep when copying. Zero puts all selected images in one folder. When flattening produces duplicate filenames, DriveToolkit adds a numeric suffix. Open Transfer to copy the exported sample. The JPEG audit registers remain available under **Folder options**.
 

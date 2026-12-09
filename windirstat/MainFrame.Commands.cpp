@@ -113,12 +113,20 @@ void CWorkspaceButton::DrawItem(LPDRAWITEMSTRUCT item)
     const bool focused = (item->itemState & ODS_FOCUS) != 0;
     const bool disabled = (item->itemState & ODS_DISABLED) != 0;
     const bool selected = !disabled && (active || (item->itemState & ODS_SELECTED) != 0);
-    const auto back = selected ? Accent() : Surface(nav);
+    const auto back = selected ? Accent() : DarkMode::Color(DarkMode::ColorRole::Window);
     const auto fore = disabled ? DarkMode::Color(DarkMode::ColorRole::DisabledText) :
         selected ? (DarkMode::IsHighContrastActive() ? GetSysColor(COLOR_HIGHLIGHTTEXT) : RGB(255, 255, 255)) :
         DarkMode::Color(DarkMode::ColorRole::WindowText);
     const HBRUSH brush = CreateSolidBrush(back);
-    FillRect(item->hDC, &item->rcItem, brush);
+    const CBrush surface(Surface(nav));
+    FillRect(item->hDC, &item->rcItem, surface);
+    CRect face(item->rcItem);
+    face.Deflate(ScaleForDpi(2), ScaleForDpi(2));
+    {
+        const GdiObjectSelection fill(item->hDC, brush);
+        const GdiObjectSelection border(item->hDC, GetStockObject(NULL_PEN));
+        RoundRect(item->hDC, face.left, face.top, face.right, face.bottom, ScaleForDpi(10), ScaleForDpi(10));
+    }
     DeleteObject(brush);
     CRect bounds(item->rcItem);
     bounds.left += ScaleForDpi(8);
@@ -180,11 +188,11 @@ void CMainFrame::LayoutClient(const CRect& client)
     const int actionsY = top + ScaleForDpi(56);
     const int primaryWidth = ScaleForDpi(130), actionHeight = ScaleForDpi(32);
     m_scanButton.SetWindowPos(nullptr, x, actionsY, primaryWidth, actionHeight, position);
-    m_exportButton.SetWindowPos(nullptr, x + primaryWidth + ScaleForDpi(8), actionsY,
+    m_exportButton.SetWindowPos(nullptr, m_workspacePage == Audit ? x : x + primaryWidth + ScaleForDpi(8), actionsY,
         ScaleForDpi(130), actionHeight, position);
     const int right = client.Width() - gutter;
     m_importButton.SetWindowPos(nullptr, x + ScaleForDpi(276), actionsY, ScaleForDpi(116), actionHeight, position);
-    m_extraButton.SetWindowPos(nullptr, x + ScaleForDpi(276), actionsY, ScaleForDpi(142), actionHeight, position);
+    m_extraButton.SetWindowPos(nullptr, x + ScaleForDpi(m_workspacePage == Audit ? 138 : 276), actionsY, ScaleForDpi(142), actionHeight, position);
     m_copyButton.SetWindowPos(nullptr, x, top + ScaleForDpi(181), ScaleForDpi(145), actionHeight, position);
     m_advancedButton.SetWindowPos(nullptr, std::max(x, right - ScaleForDpi(106)),
         top + ScaleForDpi(16), ScaleForDpi(106), actionHeight, position);
@@ -194,7 +202,7 @@ void CMainFrame::LayoutClient(const CRect& client)
     const bool transfer = m_workspacePage == Transfer;
     const bool folderGraph = ShowsFolderGraph();
     const bool watcher = ShowsExplorer() && m_explorerDetails && m_fileTabbedView->IsActive(FileTab::Watcher);
-    m_scanButton.ShowWindow(watcher ? SW_HIDE : SW_SHOWNA);
+    m_scanButton.ShowWindow(watcher || m_workspacePage == Audit ? SW_HIDE : SW_SHOWNA);
     m_exportButton.ShowWindow(watcher ? SW_HIDE : SW_SHOWNA);
     m_importButton.ShowWindow(m_workspacePage == Analyzer ? SW_SHOWNA : SW_HIDE);
     m_extraButton.ShowWindow(transfer || m_workspacePage == Audit ? SW_SHOWNA : SW_HIDE);
@@ -416,8 +424,7 @@ void CMainFrame::ExportFilingList()
 bool CMainFrame::IsAuditReady() const
 {
     const auto* model = CWinDirStatModel::Get();
-    return !m_auditSource.empty() && model->IsScanSettled() &&
-        _wcsicmp(model->GetScanPathSpec().c_str(), m_auditSource.c_str()) == 0;
+    return model && model->IsScanSettled();
 }
 
 void CMainFrame::ChooseTransferMethod()
@@ -672,12 +679,6 @@ void CMainFrame::OnWorkspaceCommand(UINT id)
             RefreshWorkspace();
             break;
         case Audit:
-            if (const auto folder = CDialog::PickFolder(this))
-            {
-                auto* scan = CWinDirStatModel::Get();
-                if (scan->StartScan(*folder)) m_auditSource = scan->GetScanPathSpec();
-                UpdateLayout();
-            }
             break;
     }
 }
@@ -702,7 +703,7 @@ void CMainFrame::RefreshWorkspace()
     {
         case Analyzer: primary = running ? L"Stop scan" : L"Scan drive or folder"; break;
         case Explorer: primary = L"Find files"; break;
-        case Audit: primary = L"Choose photo folder"; break;
+        case Audit: break;
         case Transfer: primary = L"A  Source folder"; break;
     }
     label(m_scanButton, primary);
@@ -747,13 +748,13 @@ void CMainFrame::OnWorkspacePaint()
 
     const HDC hdc = dc;
     const GdiObjectSelection navigationFont(hdc, GetAppFont(Handle()));
-    DrawWorkspaceText(hdc, CRect(ScaleForDpi(16), top + gap, rail - gap, top + ScaleForDpi(34)), L"Workspace",
+    DrawWorkspaceText(hdc, CRect(ScaleForDpi(16), top + gap, rail - gap, top + ScaleForDpi(34)), L"DriveToolkit",
         DarkMode::Color(DarkMode::ColorRole::WindowText));
     const GdiObjectSelection font(hdc, GetAppFont(Handle()));
     const auto text = DarkMode::Color(DarkMode::ColorRole::WindowText);
     LOGFONTW heading{};
     GetObjectW(GetAppFont(Handle()), sizeof(heading), &heading);
-    heading.lfHeight = -ScaleForDpi(20);
+    heading.lfHeight = -ScaleForDpi(24);
     heading.lfWeight = FW_SEMIBOLD;
     const auto headingFont = CreateFontIndirectW(&heading);
     {
@@ -789,9 +790,12 @@ void CMainFrame::OnWorkspacePaint()
     }
     if (ShowsFolderGraph())
     {
+        if (root)
+            DrawWorkspaceText(hdc, CRect(x + ScaleForDpi(280), top + ScaleForDpi(56), right, top + ScaleForDpi(88)),
+                source, DarkMode::Color(DarkMode::ColorRole::WindowText));
         const auto guide = m_workspacePage == Audit ?
             (IsAuditReady() ? L"Wheel on a folder changes that layer’s rate. Ctrl+wheel zooms." :
-                L"Choose a local folder to view its images.") :
+                L"Scan a folder or open a saved inventory in Disk Analyzer.") :
             L"Click to toggle. Drag a box to select. Shift-drag to deselect.";
         DrawWorkspaceText(hdc, CRect(x + ScaleForDpi(344),
             top + ScaleForDpi(100), right, top + ScaleForDpi(132)), guide, text);

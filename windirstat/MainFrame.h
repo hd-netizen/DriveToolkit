@@ -242,7 +242,7 @@ public:
     void ExportPhotoFilingList();
     void RememberFilingList(const std::wstring& root, const std::wstring& path);
     void ChooseTransferMethod();
-    std::wstring m_transferSource, m_transferTarget, m_filingList, m_auditSource;
+    std::wstring m_transferSource, m_transferTarget, m_filingList;
     unsigned m_randomPercent = 0;
     int m_flattenDepth = -1;
     bool IsAuditReady() const;
