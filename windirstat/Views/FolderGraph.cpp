@@ -176,8 +176,8 @@ std::vector<CItem*> CFolderGraph::Selection() const
     if (!scope || m_selection.empty()) return items;
     for (const auto& path : m_selection)
     {
-        if (!scope->FindItemByPath(path, false, IT_DIRECTORY | IT_DRIVE | IT_FILE)) continue;
         auto* root = scope->FindItemByPath(path, false, IT_DIRECTORY | IT_DRIVE | IT_FILE);
+        if (!root) continue;
         std::vector<CItem*> pending{root};
         while (!pending.empty())
         {

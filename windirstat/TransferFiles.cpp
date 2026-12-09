@@ -130,7 +130,7 @@ bool ReadListLine(std::istream& input, std::string& line)
         if (line.size() >= maxLine) Error(ERROR_INVALID_DATA);
         line.push_back(static_cast<char>(c));
     }
-    if (input.bad()) Error(ERROR_READ_FAULT);
+    if (input.bad() || (input.fail() && !input.eof())) Error(ERROR_READ_FAULT);
     if (line.ends_with('\r')) line.pop_back();
     return !line.empty() || !input.eof();
 }
@@ -217,6 +217,7 @@ public:
                 if (!readPin.IsValid() || !GetFileInformationByHandle(readPin, &info) ||
                     (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) continue;
                 std::ifstream records(filename, std::ios::binary);
+                if (!records) continue;
                 std::string line;
                 while (!cancelled() && ReadListLine(records, line))
                 {
