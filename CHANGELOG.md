@@ -1,3 +1,11 @@
+## DriveToolkit 2.1.0
+
+- Default to Flame graph and add cursor-centered zoom to Analyzer and Explorer.
+- Save and reopen TXT inventory snapshots with completion checks and a quick check for changed files.
+- Add size-ranked folder expansion, larger pages, draggable nodes and notes.
+- Add guided A/B/C transfers and a folder-based Photo Audit preview with selectable export depth.
+- Hide deleted-file recovery from the workspace.
+
 ## DriveToolkit 2.0.0
 
 - Verify each folder and filing-list copy with a SHA-256 read-back before publishing the file.

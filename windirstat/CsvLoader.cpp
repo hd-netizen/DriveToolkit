@@ -348,7 +348,14 @@ static CItem* BuildAndAttachItem(const std::wstring& namePath, const std::wstrin
     return newitem;
 }
 
-static CItem* LoadResultsCsv(std::ifstream& reader)
+static constexpr std::string_view SnapshotEnd = "# DriveToolkit snapshot complete";
+
+static bool IsTextSnapshot(const std::wstring& path)
+{
+    return _wcsicmp(std::filesystem::path(path).extension().c_str(), L".txt") == 0;
+}
+
+static CItem* LoadResultsCsv(std::ifstream& reader, bool requireCompletion)
 {
     CItem* newroot = nullptr;
     std::string linebuf;
@@ -356,11 +363,19 @@ static CItem* LoadResultsCsv(std::ifstream& reader)
     std::unordered_map<std::wstring, CItem*, string_hash, std::equal_to<>> parentMap;
 
     bool headerProcessed = false;
+    bool complete = false;
     std::array<size_t, FIELD_COUNT> orderMap{};
     size_t maxRequiredField = 0;
     for (std::vector<std::wstring_view> fields; std::getline(reader, linebuf); fields.clear())
     {
+        if (linebuf.ends_with('\r')) linebuf.pop_back();
         if (linebuf.empty()) continue;
+        if (requireCompletion && linebuf == SnapshotEnd && headerProcessed && !complete)
+        {
+            complete = true;
+            continue;
+        }
+        if (complete) { delete newroot; return nullptr; }
 
         // Convert to wide string
         line.resize(linebuf.size() + 1);
@@ -430,6 +445,7 @@ static CItem* LoadResultsCsv(std::ifstream& reader)
         }
     }
 
+    if (reader.bad() || (requireCompletion && !complete)) { delete newroot; return nullptr; }
     FinalizeImportedResults(newroot);
 
     return newroot;
@@ -501,7 +517,7 @@ CItem* LoadResults(const std::wstring& path)
         reader.seekg(0);
     }
 
-    return IsJsonPath(path) ? LoadResultsJson(reader) : LoadResultsCsv(reader);
+    return IsJsonPath(path) ? LoadResultsJson(reader) : LoadResultsCsv(reader, IsTextSnapshot(path));
 }
 
 // Walk the item tree depth-first, parents before children, and return a flat ordered list
@@ -712,9 +728,12 @@ bool SaveResults(const std::wstring& path, CItem* rootItem)
     std::ofstream outf = OpenReport(path);
     if (!outf.is_open()) return false;
 
-    return IsJsonPath(path)
+    const bool saved = IsJsonPath(path)
         ? SaveResultsJson(outf, items, cols, adjustedSizes, includeOwner)
-        : SaveResultsCsv (outf, items, cols, adjustedSizes, includeOwner);
+        : SaveResultsCsv(outf, items, cols, adjustedSizes, includeOwner);
+    if (saved && IsTextSnapshot(path)) outf << SnapshotEnd << "\r\n";
+    if (path != L"-") outf.close();
+    return saved && !outf.fail();
 }
 
 static std::vector<std::tuple<std::wstring, const CItem*, bool>>

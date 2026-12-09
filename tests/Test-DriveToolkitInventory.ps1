@@ -31,6 +31,12 @@ try {
     $exitCode = Invoke-Toolkit ('/inventoryto "{0}" "{1}"' -f $destination, $source)
     if ($exitCode -ne 0) { throw "Scan exited with code $exitCode" }
 
+    $snapshot = Join-Path $fixture 'inventory.txt'
+    $exitCode = Invoke-Toolkit ('/saveto "{0}" "{1}"' -f $snapshot, $source)
+    if ($exitCode -ne 0 -or (Get-Content -LiteralPath $snapshot -Tail 1) -cne '# DriveToolkit snapshot complete') {
+        throw 'The TXT inventory snapshot did not finish cleanly.'
+    }
+
     # CLI report destinations must never replace a file, even when it is in the scan.
     $guard = Join-Path $fixture 'must survive.txt'
     [System.IO.File]::WriteAllText($guard, 'preserve this content')

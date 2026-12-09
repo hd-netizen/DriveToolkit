@@ -322,6 +322,29 @@ void CheckTransfer(const std::wstring& fixture)
         for (const auto& entry : fs::recursive_directory_iterator(retry.outputFolder))
             Require(entry.path().filename() != chosen.filename(), "verified file excluded from retry");
     });
+    Test("scoped filing lists and flattened copy plans stay within the chosen source", [&]
+    {
+        const auto outside = base / L"outside.jpg";
+        WriteBytes(outside.wstring(), bytes);
+        const auto list = base / L"scoped.txt";
+        {
+            std::ofstream file(list, std::ios::binary | std::ios::noreplace);
+            file << DriveToolkit::FilingListHeader << '\n' << DriveToolkit::EncodeFilingPath(chosen.wstring()) << '\n'
+                << DriveToolkit::EncodeFilingPath(outside.wstring()) << '\n' << DriveToolkit::FilingListFooter << '\n';
+        }
+        const auto scoped = DriveToolkit::CopySelection(list.wstring(), target.wstring(), true,
+            [] { return false; }, {}, {source.wstring()});
+        Require(scoped.copied == 1 && scoped.failed == 1, "out-of-scope filing list entry rejected");
+        const std::vector<DriveToolkit::PlannedCopy> plan{
+            {chosen.wstring(), L"flattened.txt"}, {outside.wstring(), L"foreign.txt"},
+            {chosen.wstring(), L"..\\escape.txt"}
+        };
+        const auto result = DriveToolkit::CopySelection(source.wstring(), target.wstring(), false,
+            [] { return false; }, {}, {source.wstring(), 0, &plan});
+        Require(result.copied == 1 && result.failed == 2, "flattened plan rejects outside and invalid paths");
+        Require(ReadBytes((fs::path(result.outputFolder) / L"flattened.txt").wstring()) == bytes, "flattened output verified");
+        Require(ReadBytes(outside.wstring()) == bytes, "out-of-scope source remains intact");
+    });
     Test("reject recursive destination and incomplete filing list", [&]
     {
         bool rejected = false;

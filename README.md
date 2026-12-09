@@ -1,4 +1,4 @@
-# DriveToolkit 2.0
+# DriveToolkit 2.1
 
 DriveToolkit is a portable Windows disk inventory and data-discovery application based on WinDirStat. It uses the native scanner, treemap, directory tree, file statistics and search.
 
@@ -12,25 +12,27 @@ See [TESTING.md](TESTING.md) for validation coverage. Use an external destinatio
 
 The sidebar opens **Disk Analyzer**, **Explorer**, **Transfer**, and **Photo Audit**. Press **Alt+A** for Advanced or **Alt+1** through **Alt+4** to switch workspaces. Use **Advanced → Scan and snapshots** to open a saved scan or configure a multi-drive scan.
 
-- **Disk Analyzer** exports the complete inventory. **View layout** offers the file treemap, category map, flame graph, sunburst, and pane arrangement. The file treemap is the default on a fresh setup.
-- **Explorer** and **Photo Audit** show a left-to-right folder map. Each parent shows up to three children at a time. Select **…** to page through the rest. **Expand layer** and **Collapse layer** change the displayed depth up to five layers. Focus a folder to continue deeper.
-- Click a node to select it, or Ctrl+click several nodes. **Folder options** can focus one selected folder, return to the full scan, hide selected folder branches, or restore them. The Explorer options also include the detailed file list.
-- **Export filing list** includes selected files and all inventoried files under selected folders, including nested folders. If you have focused a folder and selected nothing, it uses the focused folder. Hidden branches only affect the view. Scan limitations and skipped paths can make a list incomplete.
+- **Disk Analyzer** opens the Flame graph by default on a fresh setup. Scroll to zoom around the pointer and use Shift+wheel to scroll vertically. **View layout** also offers the file treemap, category map, sunburst, and pane arrangement.
+- **Explorer** ranks folders by total size, then files by size. Double-click a folder to expand or collapse it. Select **…** to reveal 47 more entries at a time. Scroll to zoom, drag empty space to pan, drag a node to move it, and right-click a node to add a session note. Node colors identify PDF, PowerPoint, Word, Excel, images, and other files. A folder uses the most common type among its immediate files.
+- Ctrl+click to select several nodes. **Folder options** can focus a folder, hide or restore branches, and reset zoom and pan. **Export filing list** includes all inventoried descendants of the selected folders, subject to scan coverage.
 
 ## Transfer
 
-- **Copy folder** copies the chosen folder and its subfolders into a new job folder at the destination.
-- **Copy from list** takes a DriveToolkit filing list and copies only its listed files. The output preserves paths beneath a folder named for each source drive. Filing lists use UTF-8, one absolute local drive path per line, with DriveToolkit format and completion markers.
-- Ordinary copies run with the current Windows account's access. The app leaves existing files intact, skips reparse points, preserves file timestamps, and checks available space before each file. The progress dialog shows bytes copied and then bytes verified for the current file. DriveToolkit flushes and rereads the destination, compares its SHA-256 digest with the original, and publishes the filename after both size and digest match. A failed or cancelled copy can leave a `.partial` file in its new job folder. The completion summary shows the path to its UTF-8 CSV receipt. Each verified row records the source, destination, byte count and SHA-256. Failed rows record Windows error codes. The last row records completion, cancellation or completion with errors. A receipt without that last row is incomplete. Receipts contain full paths. When an individual file fails, use **Copy from list** with the generated retry list after resolving the error. The retry runs in a fresh job folder. Check the receipt separately for inaccessible folders, invalid rows and interruptions where files could not be enumerated.
-- **Recover deleted files** uses a separate workflow. It needs administrator access to read raw filesystem records and requires a destination on a different local volume.
+1. Choose the source folder under **A**.
+2. Choose **B** and select **Copy all**, **Import a filing list**, or random sampling at about 10%, 20%, or 50%. Filing-list copies use only the listed files within the chosen source folder. Random sampling selects files independently.
+3. Choose the destination under **C**, then start the copy.
 
-## Inventory workflow
+DriveToolkit creates a new job folder, preserves source files, and checks each copy by rereading and comparing size and SHA-256 before publishing its filename. The receipt records verified copies and failures. Import a generated retry list to retry individual failures.
 
-1. Scan one or more drives or folders. Elevation is optional for protected locations.
-2. When the scan settles, choose **Export inventory** in Disk Analyzer. Choose the row limit and a destination parent folder. DriveToolkit creates a separate output directory.
-3. Start with `Summary.txt` and review `Scan_Errors.txt` and `Export_Manifest.json`. Use **Advanced → Scan and snapshots** for separately reopenable CSV/JSON scan snapshots.
+## Save and reopen an inventory
 
-For script use, run `DriveToolkit-portable.exe /inventoryto "D:\NewInventory" "C:\Source"` with a destination folder that does not exist. Wait for the process to exit. Code 0 represents a successful export of the enumerated scope. Code 2 represents a completed export with limited scan scope. Code 1 indicates invalid input or failure. This command runs without requesting elevation.
+Use **Save inventory** and **Open inventory** in Disk Analyzer. The default TXT snapshot includes a completion marker so DriveToolkit can reject an interrupted save. Existing CSV and JSON scan snapshots are supported. Opening a snapshot checks up to 512 existing local file records for size and timestamp differences or missing files. Choose **Refresh from disk** if you need the current view, including new files. Use **Advanced → Scan and snapshots → Export Inventory Package** to create the detailed reports below.
+
+## Photo Audit
+
+Choose a folder to scan. The folder map displays directories and image files with thumbnails when available. Scroll over a folder to adjust the sampling rate for that layer in 5-point steps. Ctrl+wheel zooms in Photo Audit. **Folder options** can add or remove an extra layer at a selected folder to give its contents a separate sampling depth.
+
+Use **Preview sample** to hide unselected images. **Copy photo sample** copies the same sample, including selected images in branches outside the visible page. In **Folder options**, choose the original folder structure or keep zero to five layers when copying. When flattening produces duplicate filenames, DriveToolkit adds a numeric suffix. The JPEG audit registers remain available under **Folder options**.
 
 ## Export schema
 

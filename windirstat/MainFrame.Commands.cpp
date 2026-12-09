@@ -431,14 +431,20 @@ void CMainFrame::RunTransfer(const bool photo)
                 std::ranges::sort(plan, {}, &DriveToolkit::PlannedCopy::source);
                 // Give flattened files a unique name before copying when their names collide.
                 std::set<std::wstring> used;
+                const auto foldCase = [](std::wstring key)
+                {
+                    _wcslwr_s(key.data(), key.size() + 1);
+                    return key;
+                };
+                for (const auto& entry : plan)
+                    for (auto parent = fs::path(entry.relativePath).parent_path(); !parent.empty(); parent = parent.parent_path())
+                        used.insert(foldCase(parent.native()));
                 for (auto& entry : plan)
                 {
                     const fs::path original(entry.relativePath);
                     for (unsigned suffix = 2;; ++suffix)
                     {
-                        auto key = entry.relativePath;
-                        _wcslwr_s(key.data(), key.size() + 1);
-                        if (used.insert(key).second) break;
+                        if (used.insert(foldCase(entry.relativePath)).second) break;
                         entry.relativePath = (original.parent_path() /
                             std::format(L"{} ({}){}", original.stem().native(), suffix, original.extension().native())).native();
                     }
@@ -545,8 +551,8 @@ void CMainFrame::OnWorkspaceCommand(UINT id)
         case Audit:
             if (const auto folder = CDialog::PickFolder(this))
             {
-                m_auditSource = *folder;
-                CWinDirStatModel::Get()->StartScan(*folder);
+                auto* scan = CWinDirStatModel::Get();
+                if (scan->StartScan(*folder)) m_auditSource = scan->GetScanPathSpec();
                 UpdateLayout();
             }
             break;
@@ -579,14 +585,16 @@ void CMainFrame::RefreshWorkspace()
     label(m_scanButton, primary);
     label(m_exportButton, m_workspacePage == Transfer ? L"B  Copy method" :
         m_workspacePage == Analyzer ? L"Save inventory" : m_workspacePage == Audit ? L"Copy photo sample" : L"Export filing list");
-    label(m_extraButton, m_workspacePage == Transfer ? L"C  Destination" : L"Toggle sample preview");
+    label(m_extraButton, m_workspacePage == Transfer ? L"C  Destination" :
+        m_folderGraph.IsPreviewEnabled() ? L"Show all images" : L"Preview sample");
     m_scanButton.EnableWindow(m_workspacePage != Explorer || settled);
     m_exportButton.EnableWindow(m_workspacePage == Transfer || (m_workspacePage == Audit ? IsAuditReady() : settled));
     m_extraButton.EnableWindow(m_workspacePage == Transfer || IsAuditReady());
     m_copyButton.EnableWindow(!m_transferSource.empty() && !m_transferTarget.empty());
-    m_expandLayer.EnableWindow(settled);
-    m_collapseLayer.EnableWindow(settled);
-    m_folderOptions.EnableWindow(settled);
+    const bool canBrowse = m_workspacePage == Audit ? IsAuditReady() : settled;
+    m_expandLayer.EnableWindow(canBrowse);
+    m_collapseLayer.EnableWindow(canBrowse);
+    m_folderOptions.EnableWindow(canBrowse);
     const auto* graphRoot = model && model->HasRootItem() ? model->GetRootItem() : nullptr;
     const bool hasRoot = model && model->HasRootItem();
     if (hasRoot != std::exchange(m_workspaceHasRoot, hasRoot))
@@ -660,9 +668,11 @@ void CMainFrame::OnWorkspacePaint()
         const auto guide = m_workspacePage == Audit ?
             (IsAuditReady() ? L"Wheel on a folder changes that layer’s rate. Ctrl+wheel zooms." :
                 L"Choose a local folder to view its images.") :
-            L"Wheel zooms. Drag nodes to arrange. Right-click to add a note.";
-        DrawWorkspaceText(hdc, CRect(x + ScaleForDpi(m_workspacePage == Audit ? 426 : 276),
-            top + ScaleForDpi(56), right, top + ScaleForDpi(88)), guide, text);
+            L"Wheel to zoom. Double-click folders. Right-click to add a note.";
+        DrawWorkspaceText(hdc, CRect(x + ScaleForDpi(344),
+            top + ScaleForDpi(100), right, top + ScaleForDpi(132)), guide, text);
+        if (m_workspacePage == Audit && !IsAuditReady())
+            DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(148), right, top + ScaleForDpi(180)), guide, text);
         return;
     }
 

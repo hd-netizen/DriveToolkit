@@ -23,10 +23,14 @@
 #include <random>
 #include <stdexcept>
 
-static std::optional<std::wstring> ChooseReportPath(const CDialog::FilePickerMode mode)
+static std::optional<std::wstring> ChooseReportPath(const CDialog::FilePickerMode mode, bool snapshot)
 {
+    if (snapshot)
+        return CDialog::PickFile(mode,
+            L"DriveToolkit snapshot (*.txt)|*.txt|CSV inventory (*.csv)|*.csv|JSON inventory (*.json)|*.json||",
+            nullptr, L"txt");
     return CDialog::PickFile(mode,
-        std::format(L"{} (*.csv;*.json;*.txt)|*.csv;*.json;*.txt|{} (*.*)|*.*||",
+        std::format(L"{} (*.csv;*.json)|*.csv;*.json|{} (*.*)|*.*||",
         Localization::Lookup(IDS_FILE_FILTER), Localization::Lookup(IDS_ALL_FILES)));
 }
 void CWinDirStatModel::OnUpdateCentralHandler(CCmdUI* pCmdUI)
@@ -163,7 +167,7 @@ void CWinDirStatModel::OnRefreshAll()
 
 void CWinDirStatModel::OnSaveReport(const UINT commandId) const
 {
-    const auto path = ChooseReportPath(CDialog::FilePickerMode::Save);
+    const auto path = ChooseReportPath(CDialog::FilePickerMode::Save, commandId == ID_SAVE_RESULTS);
     if (!path) return;
     bool saved = false;
     CProgressDlg(0, CProgressDlg::Flags::NoCancel, GetMainWindow(), [&](CProgressDlg*)
@@ -370,7 +374,7 @@ void CWinDirStatModel::RunPhotoAudit(const CItem& auditRoot)
 void CWinDirStatModel::OnLoadResults()
 {
     // Request the file path from the user
-    const auto path = ChooseReportPath(CDialog::FilePickerMode::Open);
+    const auto path = ChooseReportPath(CDialog::FilePickerMode::Open, true);
     if (!path) return;
 
     CItem* newroot = nullptr;

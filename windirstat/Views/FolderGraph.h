@@ -3,6 +3,8 @@
 #pragma once
 
 #include "pch.h"
+#include <condition_variable>
+#include <deque>
 
 class CFolderGraph final : public MessageTarget<CFolderGraph, CWnd>
 {
@@ -11,6 +13,7 @@ public:
     void ResetViewport();
     void SetPhotoMode(bool photos);
     void TogglePreview();
+    bool IsPreviewEnabled() const { return m_preview; }
     void ToggleExtraLayer();
     const auto& Rates() const { return m_rates; }
     const auto& ExtraLayers() const { return m_extraLayers; }
@@ -68,6 +71,13 @@ private:
     void OnRButtonUp(UINT keys, CPoint pt);
     void SaveNote();
     const Node* Hit(CPoint point) const;
+    std::shared_ptr<Gdiplus::Bitmap> GetThumbnail(const std::wstring& path);
+    void LoadThumbnails(std::stop_token stop, HWND window);
+    std::mutex m_thumbnailMutex;
+    std::condition_variable_any m_thumbnailReady;
+    std::deque<std::wstring> m_thumbnailQueue;
+    std::unordered_map<std::wstring, std::shared_ptr<Gdiplus::Bitmap>> m_thumbnails;
+    std::jthread m_thumbnailWorker;
     bool OnMouseWheel(UINT keys, short delta, CPoint point);
     void OnVScroll(UINT code, UINT pos, WindowRef control);
     void ScrollTo(int position);

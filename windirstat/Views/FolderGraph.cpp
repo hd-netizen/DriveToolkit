@@ -3,10 +3,11 @@
 
 #include "pch.h"
 #include "FolderGraph.h"
+#include "TransferFiles.h"
 
 namespace
 {
-enum FileKind { Pdf, PowerPoint, Word, Excel, Pictures, Other, Folder, KindCount };
+enum FileKind { Pdf, PowerPoint, Word, Excel, Pictures, Other, FolderDefault, KindCount };
 constexpr std::array<COLORREF, KindCount> Colors{
     RGB(200, 67, 67), RGB(209, 109, 64), RGB(60, 121, 211), RGB(36, 148, 91),
     RGB(148, 95, 199), RGB(123, 137, 154), RGB(188, 142, 65)
@@ -50,6 +51,11 @@ std::span<const RouteEntry> CFolderGraph::Routes()
 
 void CFolderGraph::Reset()
 {
+    {
+        const std::scoped_lock lock(m_thumbnailMutex);
+        m_thumbnailQueue.clear();
+        m_thumbnails.clear();
+    }
     m_scope.clear();
     m_selection.clear();
     m_hidden.clear();
@@ -62,7 +68,7 @@ void CFolderGraph::Reset()
     m_rates.clear();
     m_preview = false;
     ResetViewport();
-    m_layers = 1;
+    m_layers = m_photoMode ? 3 : 1;
     m_scroll = 0;
     if (Handle()) Invalidate(false);
 }
@@ -144,7 +150,8 @@ std::vector<CItem*> CFolderGraph::Selection() const
 
 void CFolderGraph::ChangeLayer(bool expand)
 {
-    m_layers = std::clamp(m_layers + (expand ? 1 : -1), 0, 5);
+    m_layers = std::clamp(m_layers + (expand ? 1 : -1), 0, 32);
+    m_expanded.clear();
     Invalidate(false);
 }
 
@@ -194,7 +201,8 @@ int CFolderGraph::AddBranch(const CItem& item, int parent, int column, int& row,
     if (folder && inserted)
     {
         for (const auto* child : item.GetChildren())
-            if (IsFolder(*child) || (child->IsTypeOrFlag(IT_FILE) && (!m_photoMode || IsPicture(*child))))
+            if ((IsFolder(*child) || (child->IsTypeOrFlag(IT_FILE) && (!m_photoMode || IsPicture(*child)))) &&
+                (!m_photoMode || !(child->GetAttributes() & FILE_ATTRIBUTE_REPARSE_POINT)))
                 ranked.push_back(child);
         std::ranges::sort(ranked, [](const CItem* left, const CItem* right)
         {
@@ -207,7 +215,7 @@ int CFolderGraph::AddBranch(const CItem& item, int parent, int column, int& row,
         for (const auto* child : ranked)
             if (child->IsTypeOrFlag(IT_FILE)) ++kinds[Kind(*child)];
     const auto dominant = std::ranges::max_element(kinds);
-    const auto color = folder ? Colors[*dominant ? dominant - kinds.begin() : Folder] : Colors[Kind(item)];
+    const auto color = folder ? Colors[*dominant ? dominant - kinds.begin() : FolderDefault] : Colors[Kind(item)];
     m_nodes.push_back({ path, path.empty() ? L"Scanned locations" : item.GetName(), parent, column, 0, folder });
     m_nodes[id].color = color;
     m_nodes[id].sampleLayer = sampleLayer;
@@ -218,7 +226,7 @@ int CFolderGraph::AddBranch(const CItem& item, int parent, int column, int& row,
         return id;
     }
 
-    const size_t limit = m_pageOffsets.contains(path) ? m_pageOffsets.at(path) : 3;
+    const size_t limit = m_pageOffsets.contains(path) ? m_pageOffsets.at(path) : m_photoMode ? 50 : 3;
     const int firstRow = row;
     size_t shown = 0;
     int branch = id;
@@ -228,10 +236,14 @@ int CFolderGraph::AddBranch(const CItem& item, int parent, int column, int& row,
         branch = static_cast<int>(m_nodes.size());
         m_nodes.push_back({ path, L"Extra layer", id, column + 1, 0, true });
         m_nodes.back().dummy = true;
-        m_nodes.back().color = Colors[Folder];
+        m_nodes.back().color = Colors[FolderDefault];
         m_nodes.back().sampleLayer = ++sampleLayer;
     }
-    if (m_photoMode && m_rates.contains(sampleLayer)) m_nodes[id].label += std::format(L"  [{}%]", m_rates.at(sampleLayer));
+    if (m_photoMode)
+    {
+        m_nodes[branch].label += std::format(L"  [{}%]", m_rates.contains(sampleLayer) ? m_rates.at(sampleLayer) : 100);
+        m_nodes[id].sampleLayer = sampleLayer;
+    }
     const auto sampled = m_photoMode && m_preview ? SampleImages(item, m_rates.contains(sampleLayer) ? m_rates.at(sampleLayer) : 100)
         : std::vector<const CItem*>{};
     const std::unordered_set<const CItem*> visibleSamples(sampled.begin(), sampled.end());
@@ -275,7 +287,7 @@ void CFolderGraph::OnPaint()
 
     int rows = 0;
     AddBranch(*scope, -1, 0, rows);
-    const int gap = static_cast<int>(ScaleForDpi(32) * m_zoom);
+    const int gap = static_cast<int>(ScaleForDpi(m_photoMode ? 66 : 32) * m_zoom);
     const int pad = static_cast<int>(ScaleForDpi(16) * m_zoom);
     const int dot = std::max(2, static_cast<int>(ScaleForDpi(5) * m_zoom));
     const int width = static_cast<int>(ScaleForDpi(208) * m_zoom);
@@ -312,7 +324,8 @@ void CFolderGraph::OnPaint()
     for (auto& node : m_nodes)
     {
         const int left = x(node), center = y(node);
-        if (center + gap / 2 < 0 || center - gap / 2 > area.bottom) continue;
+        if (center + gap / 2 < 0 || center - gap / 2 > area.bottom ||
+            left + width < 0 || left - dot > area.right) continue;
         node.hit = CRect(left - dot, center - gap / 2, left + width - dot, center + gap / 2);
         const bool selected = !node.more && m_selection.contains(node.path);
         if (selected) dc.FillSolidRect(node.hit, DarkMode::Color(DarkMode::ColorRole::Selection));
@@ -323,6 +336,16 @@ void CFolderGraph::OnPaint()
         }
         SetTextColor(dc, selected ? DarkMode::Color(DarkMode::ColorRole::SelectionText) : foreground);
         CRect label(left + dot * 2, center - gap / 2, left + width - dot, center + gap / 2);
+        if (m_photoMode && !node.folder && !node.more)
+        {
+            if (const auto thumbnail = GetThumbnail(node.path))
+            {
+                const int size = std::max(1, gap - ScaleForDpi(8));
+                Gdiplus::Graphics graphics(dc.Handle());
+                graphics.DrawImage(thumbnail.get(), label.left, center - size / 2, size, size);
+                label.left += size + dot;
+            }
+        }
         const auto note = m_notes.find(node.path);
         if (!node.more && !node.dummy && note != m_notes.end() && !note->second.empty())
         {
@@ -332,6 +355,57 @@ void CFolderGraph::OnPaint()
             DrawTextW(dc, note->second.c_str(), -1, &textBox, DT_END_ELLIPSIS | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
         }
         DrawTextW(dc, node.label.c_str(), -1, &label, DT_END_ELLIPSIS | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+    }
+}
+
+std::shared_ptr<Gdiplus::Bitmap> CFolderGraph::GetThumbnail(const std::wstring& path)
+{
+    if (!DriveToolkit::IsFilingListPath(path)) return {};
+    const std::scoped_lock lock(m_thumbnailMutex);
+    if (const auto it = m_thumbnails.find(path); it != m_thumbnails.end()) return it->second;
+    if (m_thumbnailQueue.size() >= 64) return {};
+    if (m_thumbnails.size() >= 512) return {};
+    m_thumbnails.emplace(path, nullptr);
+    m_thumbnailQueue.push_back(path);
+    if (!m_thumbnailWorker.joinable())
+        m_thumbnailWorker = std::jthread([this, window = Handle()](std::stop_token stop) { LoadThumbnails(stop, window); });
+    m_thumbnailReady.notify_one();
+    return {};
+}
+
+void CFolderGraph::LoadThumbnails(std::stop_token stop, HWND window)
+{
+    while (!stop.stop_requested())
+    {
+        std::wstring path;
+        {
+            std::unique_lock lock(m_thumbnailMutex);
+            if (!m_thumbnailReady.wait(lock, stop, [this] { return !m_thumbnailQueue.empty(); })) return;
+            path = std::move(m_thumbnailQueue.front());
+            m_thumbnailQueue.pop_front();
+        }
+        auto thumbnail = std::make_shared<Gdiplus::Bitmap>(100, 100, PixelFormat32bppARGB);
+        {
+            Gdiplus::Bitmap source(path.c_str(), FALSE);
+            const auto width = source.GetWidth(), height = source.GetHeight();
+            if (!width || !height || static_cast<std::uint64_t>(width) * height > 80'000'000) thumbnail.reset();
+            else
+            {
+                const double scale = 100.0 / std::max(width, height);
+                const int w = std::max(1, static_cast<int>(width * scale));
+                const int h = std::max(1, static_cast<int>(height * scale));
+                Gdiplus::Graphics graphics(thumbnail.get());
+                graphics.Clear(Gdiplus::Color(0, 0, 0, 0));
+                graphics.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBilinear);
+                // DrawImage may decode the source, so leave the queue unlocked.
+                graphics.DrawImage(&source, (100 - w) / 2, (100 - h) / 2, w, h);
+            }
+        }
+        {
+            const std::scoped_lock lock(m_thumbnailMutex);
+            if (const auto it = m_thumbnails.find(path); it != m_thumbnails.end()) it->second = std::move(thumbnail);
+        }
+        ::InvalidateRect(window, nullptr, FALSE);
     }
 }
 
