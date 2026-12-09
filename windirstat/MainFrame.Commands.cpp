@@ -432,7 +432,13 @@ void CMainFrame::ExportFilingList()
 bool CMainFrame::IsAuditReady() const
 {
     const auto* model = CWinDirStatModel::Get();
-    return model && model->IsScanSettled();
+    if (!model || !model->IsScanSettled() || !model->HasRootItem()) return false;
+    const auto* root = model->GetRootItem();
+    if (root->IsTypeOrFlag(IT_DIRECTORY, IT_DRIVE)) return root->IsTypeOrFlag(ITF_LOCAL);
+    return std::ranges::any_of(root->GetChildren(), [](const CItem* item)
+    {
+        return item->IsTypeOrFlag(IT_DIRECTORY, IT_DRIVE) && item->IsTypeOrFlag(ITF_LOCAL);
+    });
 }
 
 void CMainFrame::ChooseTransferMethod()
