@@ -186,7 +186,7 @@ void CMainFrame::LayoutClient(const CRect& client)
     {
         const int stackedY = top + ScaleForDpi(38) + static_cast<int>(i) * buttonHeight;
         const int y = Workspaces[i].id == Transfer ?
-            std::max(stackedY, client.bottom - gutter - buttonHeight) : stackedY;
+            std::max(stackedY, static_cast<int>(client.bottom) - gutter - buttonHeight) : stackedY;
         m_navigation[i].SetWindowPos(nullptr, gutter / 2, y, std::max(0, rail - gutter), buttonHeight, position);
     }
 
