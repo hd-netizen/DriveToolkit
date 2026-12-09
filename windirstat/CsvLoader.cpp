@@ -731,7 +731,7 @@ bool SaveResults(const std::wstring& path, CItem* rootItem)
     const bool saved = IsJsonPath(path)
         ? SaveResultsJson(outf, items, cols, adjustedSizes, includeOwner)
         : SaveResultsCsv(outf, items, cols, adjustedSizes, includeOwner);
-    if (saved && IsTextSnapshot(path)) outf << SnapshotEnd << "\r\n";
+    if (saved && IsTextSnapshot(path)) outf << "\r\n" << SnapshotEnd << "\r\n";
     if (path != L"-") outf.close();
     return saved && !outf.fail();
 }
