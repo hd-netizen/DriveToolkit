@@ -977,7 +977,10 @@ void CMainFrame::OnWorkspacePaint()
             L"Start a scan to see what is using your storage.", text);
         return;
     }
-    if (!ShowsExplorer() || !m_fileTabbedView->IsActive(FileTab::Watcher))
+    if (m_workspacePage == Analyzer)
+        DrawWorkspaceText(hdc, CRect(x + ScaleForDpi(162), top + gap,
+            right - ScaleForDpi(118), top + ScaleForDpi(48)), source, text);
+    else if (!m_fileTabbedView->IsActive(FileTab::Watcher))
         DrawWorkspaceText(hdc, CRect(x + ScaleForDpi(276), top + ScaleForDpi(56), right, top + ScaleForDpi(88)),
             source, text);
     if (m_workspacePage != Analyzer || bounds.Height() < ScaleForDpi(380)) return;
