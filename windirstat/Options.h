@@ -367,6 +367,9 @@ public:
     inline static Setting<std::vector<std::wstring>> SelectDrivesDrives{ OptionsDriveSelect, L"SelectDrivesDrives" };
     inline static Setting<std::vector<std::wstring>> SelectDrivesFolder{ OptionsDriveSelect, L"SelectDrivesFolder" };
     inline static Setting<std::vector<std::wstring>> SelectDrivesCloud{ OptionsDriveSelect, L"SelectDrivesCloud" };
+    inline static Setting<std::wstring> LastFilingList{ L"Transfer", L"LastFilingList", L"" };
+    inline static Setting<std::wstring> LastFilingRoot{ L"Transfer", L"LastFilingRoot", L"" };
+    inline static Setting<std::wstring> LastTransferDestination{ L"Transfer", L"LastDestination", L"" };
     inline static Setting<std::wstring> SearchTerm{ OptionsSearch, L"SearchTerm" };
     inline static Setting<std::wstring> SearchHistory{ OptionsSearch, L"SearchHistory" };
     inline static Setting<std::wstring> SearchOwner{ OptionsSearch, L"SearchOwner" };

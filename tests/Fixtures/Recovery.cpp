@@ -246,9 +246,12 @@ void CheckTransfer(const std::wstring& fixture)
     const auto bytes = Pattern(1024 * 1024 + 123, 19);
     WriteBytes(chosen.wstring(), bytes);
     WriteBytes(omitted.wstring(), Pattern(2048, 7));
+    unsigned jobNumber = 0;
     const auto run = [&](const auto& input, bool listed)
     {
-        return DriveToolkit::CopySelection(input.wstring(), target.wstring(), listed, [] { return false; });
+        const auto separate = target / std::to_wstring(++jobNumber);
+        fs::create_directory(separate);
+        return DriveToolkit::CopySelection(input.wstring(), separate.wstring(), listed, [] { return false; });
     };
     Test("copy folder preserves files and empty directories", [&]
     {
@@ -277,7 +280,7 @@ void CheckTransfer(const std::wstring& fixture)
         Require(result.copied == 1 && result.failed == 0, "exactly one file copied");
         size_t copied = 0;
         for (const auto& entry : fs::recursive_directory_iterator(result.outputFolder))
-            if (entry.is_regular_file() && entry.path() != fs::path(result.receiptPath))
+            if (entry.is_regular_file() && entry.path() != fs::path(result.receiptPath) && entry.path().filename() != L"Verified-history.tsv")
             {
                 Require(entry.path().filename() == chosen.filename(), "only selected filename published");
                 Require(ReadBytes(entry.path().wstring()) == bytes, "selected file contents preserved");

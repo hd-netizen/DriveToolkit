@@ -362,13 +362,10 @@ ReportResult ExportInventory(const CItem& root, const std::wstring& destination,
     return incomplete ? ReportResult::Partial : ReportResult::Complete;
 }
 
-ReportResult ExportFilingList(std::vector<CItem*> roots, const std::wstring& filePath, CProgressDlg* progress)
+ReportResult ExportFilingList(std::vector<CItem*> roots, const std::wstring& scope, const std::wstring& filePath, CProgressDlg* progress)
 {
     CItem::PruneNested(roots);
-    std::ofstream file;
-    file.exceptions(std::ios::badbit | std::ios::failbit);
-    file.open(Finder::MakeLongPathCompatible(filePath), std::ios::binary | std::ios::noreplace);
-    file << FilingListHeader << '\n';
+    std::vector<PlannedCopy> entries;
     bool limited = false;
     for (const auto* root : roots)
     {
@@ -380,18 +377,17 @@ ReportResult ExportFilingList(std::vector<CItem*> roots, const std::wstring& fil
                 limited = true;
                 return false;
             }
-            if (item.IsTypeOrFlag(IT_FILE))
+            if (item.IsTypeOrFlag(IT_FILE, IT_DIRECTORY, IT_DRIVE))
             {
                 const auto path = item.GetPath();
-                if (IsFilingListPath(path)) file << EncodeFilingPath(path) << '\n';
-                else limited = true;
+                if (path != scope && IsFilingListPath(path))
+                    entries.push_back({path, {}, !item.IsTypeOrFlag(IT_FILE)});
             }
             return true;
         })) return ReportResult::Cancelled;
     }
-    // The footer is required by the importer. Cancelled or failed exports cannot be used.
-    file << FilingListFooter << '\n';
-    file.close();
+    WriteRelativeFilingList(scope, filePath, entries, [progress] { return Cancelled(progress); });
+    if (Cancelled(progress)) return ReportResult::Cancelled;
     return limited ? ReportResult::Partial : ReportResult::Complete;
 }
 

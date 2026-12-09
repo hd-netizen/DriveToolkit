@@ -238,7 +238,9 @@ public:
     void ShowFolderOptions();
     void ShowAnalyzerLayout();
     void ExportFilingList();
-    void RunTransfer(bool photo = false);
+    void RunTransfer();
+    void ExportPhotoFilingList();
+    void RememberFilingList(const std::wstring& root, const std::wstring& path);
     void ChooseTransferMethod();
     std::wstring m_transferSource, m_transferTarget, m_filingList, m_auditSource;
     unsigned m_randomPercent = 0;

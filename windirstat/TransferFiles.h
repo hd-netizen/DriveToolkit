@@ -12,6 +12,8 @@ namespace DriveToolkit
 {
 inline constexpr std::string_view FilingListHeader = "DriveToolkit Filing List v1";
 
+inline constexpr std::string_view RelativeFilingListHeader = "DriveToolkit Filing List v2";
+
 inline constexpr std::string_view FilingListFooter = "DriveToolkit Filing List End";
 
 using TransferProgress = std::function<void(bool verifying, std::uint64_t done, std::uint64_t size)>;
@@ -22,6 +24,8 @@ struct TransferResult
     std::wstring details;
     std::uint64_t copied = 0;
     std::uint64_t failed = 0;
+    std::uint64_t alreadyCopied = 0;
+    bool historyComplete = true;
     bool receiptComplete = false;
     std::wstring receiptPath;
     std::wstring retryListPath;
@@ -33,6 +37,7 @@ struct PlannedCopy
 {
     std::wstring source;
     std::wstring relativePath;
+    bool directory = false;
 };
 struct TransferOptions
 {
@@ -41,6 +46,8 @@ struct TransferOptions
     const std::vector<PlannedCopy>* plan = nullptr;
 };
 
+void WriteRelativeFilingList(const std::wstring& root, const std::wstring& output,
+    const std::vector<PlannedCopy>& entries, const std::function<bool()>& cancelled);
 bool IsFilingListPath(std::wstring_view path);
 std::string EncodeFilingPath(std::wstring_view path);
 TransferResult CopySelection(const std::wstring& source, const std::wstring& destination,

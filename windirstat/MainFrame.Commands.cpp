@@ -224,6 +224,13 @@ void CMainFrame::LayoutClient(const CRect& client)
 
 void CMainFrame::SelectWorkspace(UINT page)
 {
+    if (page == Transfer)
+    {
+        m_filingList = COptions::LastFilingList.Obj();
+        m_transferSource = COptions::LastFilingRoot.Obj();
+        m_transferTarget = COptions::LastTransferDestination.Obj();
+        if (!m_filingList.empty()) m_randomPercent = 0;
+    }
     m_workspacePage = page;
     m_folderGraph.SetPhotoMode(page == Audit);
     m_explorerDetails = false;
@@ -347,37 +354,60 @@ void CMainFrame::ShowFolderOptions()
     }
 }
 
+namespace
+{
+std::wstring NewFilingPath(const std::wstring& destination)
+{
+    SYSTEMTIME utc{};
+    GetSystemTime(&utc);
+    return (std::filesystem::path(destination) /
+        std::format(L"Filing_List_{:04}{:02}{:02}_{:02}{:02}{:02}_{:03}Z.tsv",
+        utc.wYear, utc.wMonth, utc.wDay, utc.wHour, utc.wMinute, utc.wSecond, utc.wMilliseconds)).wstring();
+}
+}
+
+void CMainFrame::RememberFilingList(const std::wstring& root, const std::wstring& path)
+{
+    COptions::LastFilingRoot = root;
+    COptions::LastFilingList = path;
+}
+
 void CMainFrame::ExportFilingList()
 {
+    const auto* scope = m_folderGraph.Scope();
+    if (!scope || !DriveToolkit::IsFilingListPath(scope->GetPath()))
+    {
+        ShowMessageBox(Handle(), L"Focus a folder on one local drive before exporting this list.",
+            L"Export filing list", MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+    const auto root = scope->GetPath();
     auto selected = m_folderGraph.Selection();
     if (m_explorerDetails && ShowsExplorer()) selected = CWinDirStatModel::Get()->GetAllSelected();
-    if (selected.empty() && m_folderGraph.HasFocusedFolder())
-        if (auto* folder = m_folderGraph.Scope()) selected.push_back(folder);
     if (selected.empty())
     {
-        ShowMessageBox(Handle(), L"Select a folder or file first. Hold Ctrl to select several nodes.",
+        ShowMessageBox(Handle(), L"Select a folder or file first. Click or drag to select nodes. Hold Shift while dragging to deselect.",
             L"Export filing list", MB_OK | MB_ICONINFORMATION);
         return;
     }
     const auto destination = CDialog::PickFolder(this);
     if (!destination) return;
-    SYSTEMTIME utc{};
-    GetSystemTime(&utc);
-    const auto name = std::format(L"Filing_List_{:04}{:02}{:02}_{:02}{:02}{:02}_{:03}.txt",
-        utc.wYear, utc.wMonth, utc.wDay, utc.wHour, utc.wMinute, utc.wSecond, utc.wMilliseconds);
-    const auto path = (std::filesystem::path(*destination) / name).wstring();
+    const auto path = NewFilingPath(*destination);
     auto status = DriveToolkit::ReportResult::Cancelled;
     std::wstring error;
     CProgressDlg(0, CProgressDlg::Flags::None, this, [&](auto* progress)
     {
-        try { status = DriveToolkit::ExportFilingList(std::move(selected), path, progress); }
+        try { status = DriveToolkit::ExportFilingList(std::move(selected), root, path, progress); }
         catch (const std::exception& failure) { error = Localization::ConvertToWideString(failure.what()); }
     }).ShowModal();
     if (!error.empty()) ShowMessageBox(Handle(), error, L"Filing list failed", MB_OK | MB_ICONERROR);
     else if (status != DriveToolkit::ReportResult::Cancelled)
+    {
+        RememberFilingList(root, path);
         ShowMessageBox(Handle(), path + (status == DriveToolkit::ReportResult::Partial ?
             L"\n\nSome entries were excluded. Review the scan before relying on this list." : L""),
             L"Filing list saved", MB_OK | MB_ICONINFORMATION);
+    }
 }
 
 bool CMainFrame::IsAuditReady() const
@@ -402,7 +432,7 @@ void CMainFrame::ChooseTransferMethod()
     if (!method) return;
     if (method == 2)
     {
-        const auto list = CDialog::PickFile(CDialog::FilePickerMode::Open, L"DriveToolkit filing lists (*.txt)|*.txt||", this);
+        const auto list = CDialog::PickFile(CDialog::FilePickerMode::Open, L"DriveToolkit filing lists (*.tsv;*.txt)|*.tsv;*.txt||", this);
         if (!list) return;
         m_filingList = *list;
         m_randomPercent = 0;
@@ -423,27 +453,19 @@ void CMainFrame::ChooseTransferMethod()
     RefreshWorkspace();
 }
 
-void CMainFrame::RunTransfer(const bool photo)
+void CMainFrame::ExportPhotoFilingList()
 {
-    const auto* auditRoot = photo && IsAuditReady() ? m_folderGraph.Scope() : nullptr;
-    if (photo && !auditRoot) return;
-    const auto folder = photo ? auditRoot->GetPath() : m_transferSource;
-    const auto destination = photo ? CDialog::PickFolder(this) : std::optional(m_transferTarget);
-    if (!destination || folder.empty() || destination->empty()) return;
-    const bool fromFilingList = !photo && !m_filingList.empty();
-    const auto& source = fromFilingList ? m_filingList : folder;
-    const auto method = photo ? (m_flattenDepth < 0 ? L"Photo sample, original folder structure" :
-        std::format(L"Photo sample, keep {} folder layers", m_flattenDepth)) :
-        fromFilingList ? L"Filing list: " + m_filingList :
-        m_randomPercent ? std::format(L"Random sampling, about {}%", m_randomPercent) : L"Copy all";
-    const auto confirm = std::format(L"Source folder: {}\nMethod: {}\nDestination: {}\n\n"
-        L"Copy into a new folder here and verify each file with SHA-256?", folder, method, *destination);
-    if (ShowMessageBox(Handle(), confirm, L"Confirm copy", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
-    DriveToolkit::TransferResult report;
+    const auto* auditRoot = IsAuditReady() ? m_folderGraph.Scope() : nullptr;
+    if (!auditRoot) return;
+    const auto folder = auditRoot->GetPath();
+    const auto destination = CDialog::PickFolder(this);
+    if (!destination) return;
+    const auto path = NewFilingPath(*destination);
     std::wstring error;
-    CProgressDlg(0, CProgressDlg::Flags::None, this, [&](auto* progress)
+    CProgressDlg dialog(0, CProgressDlg::Flags::None, this, [&](auto* progress)
     {
-        try {
+        try
+        {
             std::vector<DriveToolkit::PlannedCopy> plan;
             if (auditRoot)
             {
@@ -475,7 +497,7 @@ void CMainFrame::RunTransfer(const bool photo)
                         plan.push_back({file->GetPath(), output.native()});
                     }
                 }
-                if (progress->IsCancelled()) { report.cancelled = true; return; }
+                if (progress->IsCancelled()) return;
                 if (plan.empty()) { error = L"No images are selected at the current sampling rates."; return; }
                 std::ranges::sort(plan, {}, &DriveToolkit::PlannedCopy::source);
                 // Give flattened files a unique name before copying when their names collide.
@@ -499,11 +521,42 @@ void CMainFrame::RunTransfer(const bool photo)
                     }
                 }
             }
-            report = DriveToolkit::CopySelection(source, *destination, fromFilingList,
+            DriveToolkit::WriteRelativeFilingList(folder, path, plan, [progress] { return progress->IsCancelled(); });
+        }
+        catch (const std::exception& failure) { error = Localization::ConvertToWideString(failure.what()); }
+    });
+    dialog.ShowModal();
+    if (dialog.WasCancelled()) return;
+    if (!error.empty()) ShowMessageBox(Handle(), error, L"Photo filing list failed", MB_OK | MB_ICONERROR);
+    else
+    {
+        RememberFilingList(folder, path);
+        ShowMessageBox(Handle(), path, L"Photo filing list saved", MB_OK | MB_ICONINFORMATION);
+    }
+}
+
+void CMainFrame::RunTransfer()
+{
+    const auto& folder = m_transferSource;
+    const auto& destination = m_transferTarget;
+    if (folder.empty() || destination.empty()) return;
+    const bool fromFilingList = !m_filingList.empty();
+    const auto& source = fromFilingList ? m_filingList : folder;
+    const auto method = fromFilingList ? L"Filing list: " + m_filingList :
+        m_randomPercent ? std::format(L"Random sampling, about {}%", m_randomPercent) : L"Copy all";
+    const auto confirm = std::format(L"Source folder: {}\nMethod: {}\nDestination: {}\n\n"
+        L"Copy into a new folder here and verify files with SHA-256?", folder, method, destination);
+    if (ShowMessageBox(Handle(), confirm, L"Confirm copy", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
+    DriveToolkit::TransferResult report;
+    std::wstring error;
+    CProgressDlg(0, CProgressDlg::Flags::None, this, [&](auto* progress)
+    {
+        try {
+            report = DriveToolkit::CopySelection(source, destination, fromFilingList,
                 [progress] { return progress->IsCancelled(); },
                 [progress](bool verifying, std::uint64_t done, std::uint64_t size)
                 { progress->SetFileProgress(verifying, done, size); },
-                {fromFilingList || photo ? folder : std::wstring{}, photo ? 0 : m_randomPercent, photo ? &plan : nullptr});
+                {fromFilingList ? folder : std::wstring{}, m_randomPercent});
         }
         catch (const std::exception& failure) { error = Localization::ConvertToWideString(failure.what()); }
     }).ShowModal();
@@ -519,6 +572,9 @@ void CMainFrame::RunTransfer(const bool photo)
         report.receiptComplete ? L"Transfer receipt: " + report.receiptPath :
             report.outputFolder.empty() ? L"No job folder created." : L"Incomplete receipt in " + report.outputFolder,
         report.details);
+    if (report.alreadyCopied)
+        text += std::format(L"\n\nSkipped {} files already copied. Their destination contents still match.", report.alreadyCopied);
+    if (!report.historyComplete) text += L"\n\nCopy history could not be fully saved.";
     if (report.retryListComplete)
         text += L"\n\nRetry failed files using Copy from list:\n" + report.retryListPath;
     else if (!report.retryListPath.empty())
@@ -562,7 +618,11 @@ void CMainFrame::OnWorkspaceCommand(UINT id)
         case ExtraButton:
             if (m_workspacePage == Audit) m_folderGraph.TogglePreview();
             if (m_workspacePage == Transfer)
-                if (const auto folder = CDialog::PickFolder(this)) m_transferTarget = *folder;
+                if (const auto folder = CDialog::PickFolder(this))
+                {
+                    m_transferTarget = *folder;
+                    COptions::LastTransferDestination = *folder;
+                }
             RefreshWorkspace();
             return;
     }
@@ -570,7 +630,7 @@ void CMainFrame::OnWorkspaceCommand(UINT id)
     if (id == ExportButton)
     {
         if (m_workspacePage == Transfer) ChooseTransferMethod();
-        else if (m_workspacePage == Audit) RunTransfer(true);
+        else if (m_workspacePage == Audit) ExportPhotoFilingList();
         else if (m_workspacePage == Analyzer) SendMessage(WM_COMMAND, ID_SAVE_RESULTS, 0);
         else if (model->IsScanSettled()) ExportFilingList();
         return;
@@ -633,7 +693,7 @@ void CMainFrame::RefreshWorkspace()
     }
     label(m_scanButton, primary);
     label(m_exportButton, m_workspacePage == Transfer ? L"B  Copy method" :
-        m_workspacePage == Analyzer ? L"Save inventory" : m_workspacePage == Audit ? L"Copy photo sample" : L"Export filing list");
+        m_workspacePage == Analyzer ? L"Save inventory" : m_workspacePage == Audit ? L"Export photo list" : L"Export filing list");
     label(m_extraButton, m_workspacePage == Transfer ? L"C  Destination" :
         m_folderGraph.IsPreviewEnabled() ? L"Show all images" : L"Preview sample");
     m_scanButton.EnableWindow(m_workspacePage != Explorer || settled);

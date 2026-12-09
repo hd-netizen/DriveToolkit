@@ -43,7 +43,12 @@ private:
         int sampleLayer = 0;
     };
     std::wstring m_scope;
-    std::unordered_set<std::wstring> m_selection, m_hidden;
+    std::unordered_set<std::wstring> m_selection, m_excluded, m_hidden;
+    std::wstring m_selectionAnchor;
+    std::optional<CRect> m_selectionBox;
+    bool m_boxSelecting = false, m_subtractBox = false, m_moved = false;
+    bool IsSelected(std::wstring_view path) const;
+    void SelectNode(const std::wstring& path, bool include);
     std::unordered_map<std::wstring, size_t> m_pageOffsets;
     std::vector<Node> m_nodes;
     std::unordered_map<std::wstring, bool> m_expanded;

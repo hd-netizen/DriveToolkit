@@ -58,6 +58,8 @@ void CFolderGraph::Reset()
     }
     m_scope.clear();
     m_selection.clear();
+    m_excluded.clear();
+    m_selectionAnchor.clear();
     m_hidden.clear();
     m_pageOffsets.clear();
     m_expanded.clear();
@@ -135,16 +137,64 @@ CItem* CFolderGraph::Scope() const
     return root->FindItemByPath(m_scope, false, IT_DRIVE | IT_DIRECTORY);
 }
 
+bool CFolderGraph::IsSelected(std::wstring_view path) const
+{
+    while (!path.empty())
+    {
+        if (m_selection.contains(std::wstring(path))) return true;
+        if (m_excluded.contains(std::wstring(path))) return false;
+        const auto slash = path.find_last_of(L"\\/");
+        if (slash == path.npos) break;
+        const auto parent = path.substr(0, slash);
+        if (parent.size() == 2 && path[1] == L':')
+        {
+            const auto drive = std::wstring(path.substr(0, 3));
+            return m_selection.contains(drive);
+        }
+        path = parent;
+    }
+    return false;
+}
+
+static bool InBranch(std::wstring_view path, std::wstring_view branch)
+{
+    return path == branch || (path.starts_with(branch) && path.size() > branch.size() &&
+        (branch.ends_with(L'\\') || path[branch.size()] == L'\\'));
+}
+
+void CFolderGraph::SelectNode(const std::wstring& path, bool include)
+{
+    std::erase_if(m_selection, [&](const auto& value) { return InBranch(value, path); });
+    std::erase_if(m_excluded, [&](const auto& value) { return InBranch(value, path); });
+    (include ? m_selection : m_excluded).insert(path);
+}
+
 std::vector<CItem*> CFolderGraph::Selection() const
 {
     std::vector<CItem*> items;
     auto* scope = Scope();
-    if (!scope) return items;
+    if (!scope || m_selection.empty()) return items;
     for (const auto& path : m_selection)
     {
-        auto* item = scope->FindItemByPath(path, false, IT_DIRECTORY | IT_DRIVE | IT_FILE);
-        if (item) items.push_back(item);
+        if (!scope->FindItemByPath(path, false, IT_DIRECTORY | IT_DRIVE | IT_FILE)) continue;
+        auto* root = scope->FindItemByPath(path, false, IT_DIRECTORY | IT_DRIVE | IT_FILE);
+        std::vector<CItem*> pending{root};
+        while (!pending.empty())
+        {
+            auto* item = pending.back();
+            pending.pop_back();
+            const auto current = item->GetPath();
+            if (m_excluded.contains(current)) continue;
+            if (IsFolder(*item) && std::ranges::any_of(m_excluded,
+                [&](const auto& excluded) { return InBranch(excluded, current); }))
+            {
+                for (auto* child : item->GetChildren())
+                    if (child->IsTypeOrFlag(IT_FILE, IT_DIRECTORY, IT_DRIVE)) pending.push_back(child);
+            }
+            else items.push_back(item);
+        }
     }
+    CItem::PruneNested(items);
     return items;
 }
 
@@ -162,6 +212,8 @@ void CFolderGraph::FocusSelection()
     ResetViewport();
     m_scope = selection.front()->GetPath();
     m_selection.clear();
+    m_excluded.clear();
+    m_selectionAnchor.clear();
     m_layers = std::max(1, m_layers);
     m_scroll = 0;
     Invalidate(false);
@@ -172,6 +224,8 @@ void CFolderGraph::ClearFocus()
     ResetViewport();
     m_scope.clear();
     m_selection.clear();
+    m_excluded.clear();
+    m_selectionAnchor.clear();
     m_scroll = 0;
     Invalidate(false);
 }
@@ -182,6 +236,8 @@ void CFolderGraph::HideSelection()
     for (const auto* item : Selection())
         if (item != scope && IsFolder(*item)) m_hidden.insert(item->GetPath());
     m_selection.clear();
+    m_excluded.clear();
+    m_selectionAnchor.clear();
     Invalidate(false);
 }
 
@@ -340,7 +396,7 @@ void CFolderGraph::OnPaint()
         if (center + gap / 2 < 0 || center - gap / 2 > area.bottom ||
             left + width < 0 || left - dot > area.right) continue;
         node.hit = CRect(left - dot, center - gap / 2, left + width - dot, center + gap / 2);
-        const bool selected = !node.more && m_selection.contains(node.path);
+        const bool selected = !node.more && !node.dummy && IsSelected(node.path);
         if (selected) dc.FillSolidRect(node.hit, DarkMode::Color(DarkMode::ColorRole::Selection));
         const CBrush marker(DarkMode::IsHighContrastActive() || node.more ? accent : node.color);
         {
@@ -369,6 +425,7 @@ void CFolderGraph::OnPaint()
         }
         DrawTextW(dc, node.label.c_str(), -1, &label, DT_END_ELLIPSIS | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
     }
+    if (m_selectionBox) DrawFocusRect(dc, &*m_selectionBox);
 }
 
 std::shared_ptr<Gdiplus::Bitmap> CFolderGraph::GetThumbnail(const std::wstring& path)
@@ -433,29 +490,24 @@ void CFolderGraph::OnLButtonDown(UINT keys, CPoint pt)
 {
     if (!Scope()) return;
     const auto node = Hit(pt);
+    m_moved = false;
+    m_dragStart = pt;
     if (!node)
     {
         m_dragPath.clear();
         m_dragOrigin = CPoint(m_panX, m_scroll);
-        m_dragStart = pt;
+        m_boxSelecting = !(keys & MK_CONTROL);
+        m_subtractBox = (keys & MK_SHIFT) != 0;
         ::SetCapture(Handle());
         return;
     }
     if (node->more)
-    {
         m_pageOffsets[node->path] = node->offset;
-    }
-    else if (!node->path.empty())
+    else if (!node->path.empty() && !node->dummy)
     {
-        if (!(keys & MK_CONTROL)) m_selection.clear();
-        if (!m_selection.insert(node->path).second) m_selection.erase(node->path);
-        if (!node->dummy)
-        {
-            m_dragPath = node->path;
-            m_dragOrigin = m_positions.try_emplace(node->path, CPoint(0, 0)).first->second;
-            m_dragStart = pt;
-            ::SetCapture(Handle());
-        }
+        m_dragPath = node->path;
+        m_dragOrigin = m_positions.try_emplace(node->path, CPoint(0, 0)).first->second;
+        ::SetCapture(Handle());
     }
     Invalidate(false);
 }
@@ -469,20 +521,53 @@ void CFolderGraph::OnLButtonDblClk(UINT, CPoint pt)
     Invalidate(false);
 }
 
-void CFolderGraph::OnLButtonUp(UINT, CPoint)
+void CFolderGraph::OnLButtonUp(UINT keys, CPoint)
 {
-    if (::GetCapture() == Handle()) ::ReleaseCapture();
+    if (::GetCapture() != Handle()) return;
+    if (m_selectionBox)
+    {
+        for (const auto& node : m_nodes)
+        {
+            CRect overlap;
+            if (!node.more && !node.dummy && !node.path.empty() && overlap.Intersect(node.hit, *m_selectionBox))
+                SelectNode(node.path, !m_subtractBox);
+        }
+    }
+    else if (!m_moved && !m_dragPath.empty())
+    {
+        if ((keys & MK_SHIFT) && !m_selectionAnchor.empty())
+        {
+            const auto anchor = std::ranges::find(m_nodes, m_selectionAnchor, &Node::path);
+            const auto end = std::ranges::find(m_nodes, m_dragPath, &Node::path);
+            if (anchor != m_nodes.end() && end != m_nodes.end())
+                for (auto it = std::min(anchor, end); it <= std::max(anchor, end); ++it)
+                    if (!it->more && !it->dummy && !it->path.empty()) SelectNode(it->path, true);
+        }
+        else SelectNode(m_dragPath, !IsSelected(m_dragPath));
+        m_selectionAnchor = m_dragPath;
+    }
+    ::ReleaseCapture();
+    Invalidate(false);
 }
 
 void CFolderGraph::OnCaptureChanged(WindowRef)
 {
     m_dragPath.clear();
+    m_boxSelecting = false;
+    m_selectionBox.reset();
+    Invalidate(false);
 }
 
 void CFolderGraph::OnMouseMove(UINT keys, CPoint pt)
 {
     if (!(keys & MK_LBUTTON) || ::GetCapture() != Handle()) return;
-    if (m_dragPath.empty())
+    if (!m_moved && std::abs(pt.x - m_dragStart.x) < GetSystemMetrics(SM_CXDRAG) &&
+        std::abs(pt.y - m_dragStart.y) < GetSystemMetrics(SM_CYDRAG)) return;
+    m_moved = true;
+    if (m_boxSelecting)
+        m_selectionBox = CRect(std::min(pt.x, m_dragStart.x), std::min(pt.y, m_dragStart.y),
+            std::max(pt.x, m_dragStart.x), std::max(pt.y, m_dragStart.y));
+    else if (m_dragPath.empty())
     {
         m_panX = m_dragOrigin.x + m_dragStart.x - pt.x;
         m_scroll = m_dragOrigin.y + m_dragStart.y - pt.y;
