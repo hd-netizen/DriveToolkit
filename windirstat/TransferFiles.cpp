@@ -78,13 +78,22 @@ std::vector<Handle> PinDirectories(const fs::path& path)
 
 std::wstring Canonical(HANDLE handle)
 {
-    constexpr DWORD flags = FILE_NAME_NORMALIZED | VOLUME_NAME_GUID;
-    const DWORD length = GetFinalPathNameByHandleW(handle, nullptr, 0, flags);
+    DWORD flags = FILE_NAME_NORMALIZED | VOLUME_NAME_GUID;
+    DWORD length = GetFinalPathNameByHandleW(handle, nullptr, 0, flags);
+    const bool useNetworkPath = !length && GetLastError() == ERROR_PATH_NOT_FOUND;
+    if (useNetworkPath)
+    {
+        // Mapped shares have a normalized UNC name but no local volume GUID.
+        flags = FILE_NAME_NORMALIZED | VOLUME_NAME_DOS;
+        length = GetFinalPathNameByHandleW(handle, nullptr, 0, flags);
+    }
     if (!length) Error();
     std::wstring result(length, L'\0');
     const DWORD actual = GetFinalPathNameByHandleW(handle, result.data(), length, flags);
-    if (!actual || actual >= length) Error();
+    if (!actual) Error();
+    if (actual >= length) Error(ERROR_INSUFFICIENT_BUFFER);
     result.resize(actual);
+    if (useNetworkPath && !result.starts_with(L"\\\\?\\UNC\\")) Error(ERROR_PATH_NOT_FOUND);
     if (!result.ends_with(L'\\')) result += L'\\';
     return result;
 }

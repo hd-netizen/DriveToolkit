@@ -1,4 +1,4 @@
-# DriveToolkit 2.3.1
+# DriveToolkit 2.3.2
 
 DriveToolkit is a portable Windows disk inventory and data-discovery application based on WinDirStat. It uses the native scanner, treemap, directory tree, file statistics and search.
 
