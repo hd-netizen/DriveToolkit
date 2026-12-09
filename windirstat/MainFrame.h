@@ -230,7 +230,7 @@ public:
     CWdsSplitterWnd m_subSplitter{ COptions::SubSplitterPos.Ptr() }; // Nested splitter holding two of the panes
     std::array<CWorkspaceButton, 4> m_navigation;
     CWorkspaceButton m_scanButton, m_exportButton, m_extraButton, m_copyButton, m_importButton, m_advancedButton, m_layoutButton,
-        m_folderOptions, m_expandLayer, m_collapseLayer;
+        m_folderOptions, m_expandLayer, m_collapseLayer, m_fitGraph;
     CFolderGraph m_folderGraph;
     bool m_explorerDetails = false;
     const CItem* m_graphRoot = nullptr;

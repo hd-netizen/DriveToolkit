@@ -11,6 +11,7 @@ class CFolderGraph final : public MessageTarget<CFolderGraph, CWnd>
 public:
     void Reset();
     void ResetViewport();
+    void ExpandAll();
     void InvalidateInventory() { m_contents.clear(); }
     void SetPhotoMode(bool photos);
     void TogglePreview();
@@ -37,7 +38,8 @@ private:
         int parent, column, y = 0;
         bool folder, more = false;
         size_t offset = 0;
-        CRect hit;
+        CRect hit, disclosure;
+        bool expanded = false, expandable = false;
         COLORREF color = 0;
         bool dummy = false;
         int sampleLayer = 0;
@@ -65,11 +67,13 @@ private:
     std::wstring m_dragPath, m_notePath;
     CEdit m_noteEdit;
     CPoint m_dragStart, m_dragOrigin;
-    double m_zoom = 1.0;
+    double m_zoom = 1.0, m_fitZoom = 1.0;
+    bool m_fit = true, m_showAll = false;
+    double m_fitX = 0, m_fitY = 0;
     int m_panX = 0;
     bool m_photoMode = false, m_preview = false;
     int m_layers = 1;
-    int m_scroll = 0, m_contentHeight = 0;
+    int m_panY = 0;
 
     int AddBranch(const CItem& item, int parent, int column, int& row, int sampleLayer = 0);
     void OnPaint();
@@ -90,6 +94,5 @@ private:
     std::unordered_map<std::wstring, std::shared_ptr<Gdiplus::Bitmap>> m_thumbnails;
     std::jthread m_thumbnailWorker;
     bool OnMouseWheel(UINT keys, short delta, CPoint point);
-    void OnVScroll(UINT code, UINT pos, WindowRef control);
-    void ScrollTo(int position);
+    void ToggleBranch(const Node& node);
 };

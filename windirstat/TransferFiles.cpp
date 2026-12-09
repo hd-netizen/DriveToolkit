@@ -38,6 +38,13 @@ bool IsSafeComponent(std::wstring_view name)
         name.find(L'\0') == std::wstring_view::npos && name.back() != L'.' && name.back() != L' ';
 }
 
+bool IsCloudPlaceholder(HANDLE handle)
+{
+    FILE_ATTRIBUTE_TAG_INFO info{};
+    return GetFileInformationByHandleEx(handle, FileAttributeTagInfo, &info, sizeof(info)) &&
+        (info.ReparseTag & ~IO_REPARSE_TAG_CLOUD_MASK) == IO_REPARSE_TAG_CLOUD;
+}
+
 // Exclusive access against replacement while an operation descends into a directory.
 Handle OpenDirectory(const fs::path& path)
 {
@@ -47,7 +54,8 @@ Handle OpenDirectory(const fs::path& path)
     BY_HANDLE_FILE_INFORMATION info{};
     if (!GetFileInformationByHandle(handle, &info)) Error();
     if ((info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0 ||
-        (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) Error(ERROR_ACCESS_DENIED);
+        ((info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 && !IsCloudPlaceholder(handle)))
+        Error(ERROR_ACCESS_DENIED);
     return handle;
 }
 
@@ -74,6 +82,15 @@ std::vector<Handle> PinDirectories(const fs::path& path)
         rest.remove_prefix(separator + 1);
     }
     return pins;
+}
+
+std::vector<Handle> OpenTransferFolder(const std::wstring& path, std::string_view role)
+{
+    try { return PinDirectories(LongPath(path)); }
+    catch (const std::system_error& failure)
+    {
+        throw std::system_error(failure.code(), std::format("Opening {} folder {}", role, EncodeFilingPath(path)));
+    }
 }
 
 std::wstring Canonical(HANDLE handle)
@@ -296,12 +313,18 @@ public:
     void CopyFile(const fs::path& source, const fs::path& parent, const fs::path& name, bool verifyOnly = false)
     {
         Handle input(CloseHandle, CreateFileW(source.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
-            OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+            OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN | FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OPEN_NO_RECALL, nullptr));
         if (!input.IsValid()) Error();
         BY_HANDLE_FILE_INFORMATION info{};
         if (!GetFileInformationByHandle(input, &info)) Error();
-        if ((info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0 ||
-            GetFileType(input) != FILE_TYPE_DISK) Error(ERROR_ACCESS_DENIED);
+        if ((info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || GetFileType(input) != FILE_TYPE_DISK)
+            Error(ERROR_ACCESS_DENIED);
+        if (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)
+        {
+            if (!IsCloudPlaceholder(input)) Error(ERROR_ACCESS_DENIED);
+            constexpr DWORD unavailable = FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
+            if (info.dwFileAttributes & unavailable) Error(ERROR_FILE_OFFLINE);
+        }
 
         if (CheckPrevious(source, input) || cancelled()) return;
         if (verifyOnly) { ++result.unverified; return; }
@@ -438,7 +461,6 @@ public:
                 if (!IsSafeComponent(path.filename().native())) Error(ERROR_INVALID_NAME);
                 const DWORD attributes = GetFileAttributesW(path.c_str());
                 if (attributes == INVALID_FILE_ATTRIBUTES) Error();
-                if (attributes & FILE_ATTRIBUTE_REPARSE_POINT) Error(ERROR_ACCESS_DENIED);
                 if (attributes & FILE_ATTRIBUTE_DIRECTORY)
                 {
                     auto input = OpenDirectory(path);
@@ -508,12 +530,18 @@ void WriteRelativeFilingList(const std::wstring& root, const std::wstring& outpu
     const std::vector<PlannedCopy>& entries, const std::function<bool()>& cancelled)
 {
     const auto source = LongPath(root);
-    const auto pins = PinDirectories(source);
+    const auto pins = OpenTransferFolder(root, "filing list source");
     auto destination = LongPath(output);
-    const auto outputPins = PinDirectories(destination.parent_path());
+    const auto outputPins = OpenTransferFolder(destination.parent_path().native(), "filing list output");
     std::ofstream list;
     list.exceptions(std::ios::badbit | std::ios::failbit);
-    list.open(destination, std::ios::binary | std::ios::noreplace);
+    try { list.open(destination, std::ios::binary | std::ios::noreplace); }
+    catch (const std::ios_base::failure&)
+    {
+        const auto code = GetLastError();
+        throw std::system_error(code ? static_cast<int>(code) : ERROR_OPEN_FAILED, std::system_category(),
+            "Creating filing list " + EncodeFilingPath(output));
+    }
     list << RelativeFilingListHeader << '\n' << RootMetadata(source, pins.back()) << '\n';
     for (const auto& entry : entries)
     {
@@ -534,15 +562,7 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
 {
     TransferResult result;
     Transfer transfer(result, cancelled, progress);
-    const auto openFolder = [](const std::wstring& path, std::string_view role)
-    {
-        try { return PinDirectories(LongPath(path)); }
-        catch (const std::system_error& failure)
-        {
-            throw std::system_error(failure.code(), std::format("Opening {} folder {}", role, EncodeFilingPath(path)));
-        }
-    };
-    const auto destinationPins = openFolder(destinationPath, "destination");
+    const auto destinationPins = OpenTransferFolder(destinationPath, "destination");
     const auto destination = LongPath(destinationPath);
     const auto source = LongPath(sourcePath);
     std::vector<Handle> sourcePins;
@@ -553,7 +573,7 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
     std::wstring scope;
     if (!options.sourceScope.empty())
     {
-        scopePins = openFolder(options.sourceScope, "source");
+        scopePins = OpenTransferFolder(options.sourceScope, "source");
         try { scope = Canonical(scopePins.back()); }
         catch (const std::system_error& failure)
         {
@@ -563,7 +583,7 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
     bool relativeList = false;
     if (fromFilingList)
     {
-        sourcePins = openFolder(source.parent_path().native(), "filing list parent");
+        sourcePins = OpenTransferFolder(source.parent_path().native(), "filing list parent");
         listPin = Handle(CloseHandle, CreateFileW(source.c_str(), GENERIC_READ, FILE_SHARE_READ,
             nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
         BY_HANDLE_FILE_INFORMATION info{};
@@ -603,7 +623,7 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
     }
     else
     {
-        sourcePins = openFolder(sourcePath, "source");
+        sourcePins = OpenTransferFolder(sourcePath, "source");
         const auto original = Canonical(sourcePins.back());
         const auto target = Canonical(destinationPins.back());
         if (target.size() >= original.size() && _wcsnicmp(target.c_str(), original.c_str(), original.size()) == 0)

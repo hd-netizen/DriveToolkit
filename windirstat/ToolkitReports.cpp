@@ -372,7 +372,8 @@ ReportResult ExportFilingList(std::vector<CItem*> roots, const std::wstring& sco
         limited |= root->IsTypeOrFlag(ITF_SCANERROR);
         if (!Walk(*root, progress, [&](const CItem& item, size_t)
         {
-            if (Exclusion(item))
+            const auto exclusion = Exclusion(item);
+            if (exclusion && (!item.SupportsFilesystemApis() || !item.IsTypeOrFlag(ITRP_CLOUD)))
             {
                 limited = true;
                 return false;

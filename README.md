@@ -1,4 +1,4 @@
-# DriveToolkit 2.3.2
+# DriveToolkit 2.3.3
 
 DriveToolkit is a portable Windows disk inventory and data-discovery application based on WinDirStat. It uses the native scanner, treemap, directory tree, file statistics and search.
 
@@ -13,7 +13,7 @@ See [TESTING.md](TESTING.md) for validation coverage. Use an external destinatio
 The sidebar opens **Disk Analyzer**, **Explorer**, **Transfer**, and **Photo Audit**. Press **Alt+A** for Advanced or **Alt+1** through **Alt+4** to switch workspaces. Use **Advanced → Scan and snapshots** to open a saved scan or configure a multi-drive scan.
 
 - **Disk Analyzer** opens the Flame graph by default on a fresh setup. Scroll to zoom around the pointer and use Shift+wheel to scroll vertically. **View layout** also offers the file treemap, category map, sunburst, and pane arrangement.
-- **Explorer** ranks folders by total size, then files by size. Double-click a folder to expand or collapse it. Select **…** to reveal 47 more entries at a time. Scroll to zoom, drag empty space to pan, drag a node to move it, and right-click a node to add a session note. Node colors identify PDF, PowerPoint, Word, Excel, images, and other files. A folder uses the most common type among its immediate files.
+- **Explorer** ranks folders by total size, then files by size. Click the + or − beside a folder or double-click its label to open or close that branch. Use More depth or Less depth to change the whole map and Fit graph to show it in the window. Folder options can expand all branches within the graph’s 10,000-node and 64-layer limits. Select **…** to reveal 47 more entries at a time. Scroll to zoom, drag empty space to pan, drag a node to move it, and right-click a node to add a session note. Node colors identify PDF, PowerPoint, Word, Excel, images, and other files. A folder uses the most common type among its immediate files.
 - Click a node to toggle it. Shift-click selects the visible range. Drag a box from empty space to add nodes, or Shift-drag to remove them. Ctrl-drag from empty space pans. Selecting a folder includes its descendants. Deselecting it clears selections below it. Use **Export filing list** when the selection is ready.
 
 ## Filing lists and Transfer

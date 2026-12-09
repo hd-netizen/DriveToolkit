@@ -44,7 +44,6 @@ std::span<const RouteEntry> CFolderGraph::Routes()
         Route::Window<&OnRButtonUp>(WM_RBUTTONUP),
         Route::Control<&SaveNote>(EN_KILLFOCUS, 33101),
         Route::Window<&OnMouseWheel>(WM_MOUSEWHEEL),
-        Route::Window<&OnVScroll>(WM_VSCROLL),
     };
     return routes;
 }
@@ -71,14 +70,15 @@ void CFolderGraph::Reset()
     m_preview = false;
     ResetViewport();
     m_layers = 1;
-    m_scroll = 0;
+    m_showAll = false;
+    m_panY = 0;
     if (Handle()) Invalidate(false);
 }
 
 void CFolderGraph::ResetViewport()
 {
-    m_zoom = 1.0;
-    m_panX = m_scroll = 0;
+    m_fit = true;
+    m_panX = m_panY = 0;
     if (Handle()) Invalidate(false);
 }
 
@@ -200,9 +200,20 @@ std::vector<CItem*> CFolderGraph::Selection() const
 
 void CFolderGraph::ChangeLayer(bool expand)
 {
-    m_layers = std::clamp(m_layers + (expand ? 1 : -1), 0, 32);
+    if (!expand && m_showAll && !m_nodes.empty())
+        m_layers = std::ranges::max(m_nodes, {}, &Node::column).column;
+    m_layers = std::clamp(m_layers + (expand ? 1 : -1), 0, 64);
+    if (m_layers == 0) m_showAll = false;
     m_expanded.clear();
     Invalidate(false);
+}
+
+void CFolderGraph::ExpandAll()
+{
+    m_layers = 64;
+    m_showAll = true;
+    m_expanded.clear();
+    ResetViewport();
 }
 
 void CFolderGraph::FocusSelection()
@@ -215,7 +226,7 @@ void CFolderGraph::FocusSelection()
     m_excluded.clear();
     m_selectionAnchor.clear();
     m_layers = std::max(1, m_layers);
-    m_scroll = 0;
+    m_panY = 0;
     Invalidate(false);
 }
 
@@ -226,7 +237,7 @@ void CFolderGraph::ClearFocus()
     m_selection.clear();
     m_excluded.clear();
     m_selectionAnchor.clear();
-    m_scroll = 0;
+    m_panY = 0;
     Invalidate(false);
 }
 
@@ -289,13 +300,16 @@ int CFolderGraph::AddBranch(const CItem& item, int parent, int column, int& row,
     }
     m_nodes[id].color = color;
     const auto expansion = m_expanded.find(path);
-    if (column >= 64 || (expansion == m_expanded.end() ? column >= m_layers : !expansion->second))
+    m_nodes[id].expandable = !ranked.empty() && column < 64;
+    m_nodes[id].expanded = m_nodes[id].expandable &&
+        (expansion == m_expanded.end() ? column < m_layers : expansion->second);
+    if (!m_nodes[id].expanded)
     {
         m_nodes[id].y = row++;
         return id;
     }
 
-    const size_t limit = m_pageOffsets.contains(path) ? m_pageOffsets.at(path) : m_photoMode ? 6 : 3;
+    const size_t limit = m_showAll ? ranked.size() : m_pageOffsets.contains(path) ? m_pageOffsets.at(path) : m_photoMode ? 6 : 3;
     const int firstRow = row;
     size_t shown = 0;
     int branch = id;
@@ -356,23 +370,36 @@ void CFolderGraph::OnPaint()
 
     int rows = 0;
     AddBranch(*scope, -1, 0, rows);
-    const int gap = static_cast<int>(ScaleForDpi(m_photoMode ? 66 : 32) * m_zoom);
-    const int pad = static_cast<int>(ScaleForDpi(16) * m_zoom);
-    const int dot = std::max(2, static_cast<int>(ScaleForDpi(5) * m_zoom));
-    const int width = static_cast<int>(ScaleForDpi(208) * m_zoom);
-    m_contentHeight = rows * gap + pad * 2;
-
-    const SCROLLINFO scroll{ sizeof(SCROLLINFO), SIF_RANGE | SIF_PAGE | SIF_POS,
-        0, m_contentHeight - 1, static_cast<UINT>(area.Height()), m_scroll, 0 };
-    ::SetScrollInfo(Handle(), SB_VERT, &scroll, TRUE);
-
+    if (area.IsEmpty()) return;
+    const double gap = ScaleForDpi(m_photoMode ? 66 : 32);
+    const double width = ScaleForDpi(232);
     const auto offset = [&](const Node& node)
     {
         const auto it = m_positions.find(node.path);
         return node.more || node.dummy || it == m_positions.end() ? CPoint(0, 0) : it->second;
     };
-    const auto x = [&](const Node& node) { return pad + node.column * width + static_cast<int>(offset(node).x * m_zoom) - m_panX; };
-    const auto y = [&](const Node& node) { return pad + gap / 2 + node.y * gap + static_cast<int>(offset(node).y * m_zoom) - m_scroll; };
+    const auto worldX = [&](const Node& node) { return node.column * width + offset(node).x; };
+    const auto worldY = [&](const Node& node) { return node.y * gap + offset(node).y; };
+    const auto [leftNode, rightNode] = std::ranges::minmax_element(m_nodes, {}, worldX);
+    const auto [topNode, bottomNode] = std::ranges::minmax_element(m_nodes, {}, worldY);
+    const double left = worldX(*leftNode) - 16, right = worldX(*rightNode) + width;
+    const double top = worldY(*topNode) - gap / 2, bottom = worldY(*bottomNode) + gap / 2;
+    const int margin = ScaleForDpi(16);
+    m_fitZoom = std::min({1.0, std::max(1, area.Width() - 2 * margin) / (right - left),
+        std::max(1, area.Height() - 2 * margin) / (bottom - top)});
+    m_fitX = left * m_fitZoom - margin;
+    m_fitY = (top + bottom) * m_fitZoom / 2 - area.Height() / 2.0;
+    if (m_fit || m_zoom < m_fitZoom)
+    {
+        m_zoom = m_fitZoom;
+        m_panX = static_cast<int>(std::floor(m_fitX));
+        m_panY = static_cast<int>(std::floor(m_fitY));
+    }
+    const auto x = [&](const Node& node) { return static_cast<int>(std::lround(worldX(node) * m_zoom)) - m_panX; };
+    const auto y = [&](const Node& node) { return static_cast<int>(std::lround(worldY(node) * m_zoom)) - m_panY; };
+    const int rowHeight = std::max(1, static_cast<int>(gap * m_zoom));
+    const int cardWidth = std::max(1, static_cast<int>(width * m_zoom));
+    const int dot = std::clamp(static_cast<int>(ScaleForDpi(4) * m_zoom), 1, 6);
     const CPen line(PS_SOLID, 1, DarkMode::IsHighContrastActive() ? foreground : DarkMode::Color(DarkMode::ColorRole::Shadow));
     {
         const GdiObjectSelection select(&dc, &line);
@@ -393,28 +420,48 @@ void CFolderGraph::OnPaint()
     for (auto& node : m_nodes)
     {
         const int left = x(node), center = y(node);
-        if (center + gap / 2 < 0 || center - gap / 2 > area.bottom ||
-            left + width < 0 || left - dot > area.right) continue;
-        node.hit = CRect(left - dot, center - gap / 2, left + width - dot, center + gap / 2);
+        if (center + rowHeight / 2 < 0 || center - rowHeight / 2 > area.bottom ||
+            left + cardWidth < 0 || left - dot > area.right) continue;
+        node.hit = CRect(left - dot, center - rowHeight / 2,
+            std::max(left + 1, left + cardWidth - dot), center + (rowHeight + 1) / 2);
         const bool selected = !node.more && !node.dummy && IsSelected(node.path);
         if (selected)
         {
             CRect highlight(node.hit);
-            highlight.Deflate(0, std::max(1, gap / 10));
+            highlight.Deflate(0, std::max(1, rowHeight / 10));
             dc.FillSolidRect(highlight, DarkMode::Color(DarkMode::ColorRole::Selection));
         }
-        const CBrush marker(DarkMode::IsHighContrastActive() || node.more ? accent : node.color);
+        if (node.expandable && rowHeight >= ScaleForDpi(15))
         {
-            const GdiObjectSelection brush(&dc, &marker);
-            Ellipse(dc, left - dot, center - dot, left + dot, center + dot);
+            const int radius = std::min(rowHeight / 2 - 1, ScaleForDpi(8));
+            node.disclosure = CRect(left - radius, center - radius, left + radius + 1, center + radius + 1);
+            const CBrush fill(selected ? DarkMode::Color(DarkMode::ColorRole::Selection) : background);
+            const CPen border(PS_SOLID, 1, selected ? DarkMode::Color(DarkMode::ColorRole::SelectionText) : foreground);
+            const GdiObjectSelection brush(&dc, &fill);
+            const GdiObjectSelection pen(&dc, &border);
+            Rectangle(dc, node.disclosure.left, node.disclosure.top, node.disclosure.right, node.disclosure.bottom);
+            MoveToEx(dc, left - radius / 2, center, nullptr);
+            LineTo(dc, left + radius / 2 + 1, center);
+            if (!node.expanded)
+            {
+                MoveToEx(dc, left, center - radius / 2, nullptr);
+                LineTo(dc, left, center + radius / 2 + 1);
+            }
         }
+        else
+        {
+            const CBrush marker(DarkMode::IsHighContrastActive() || node.more ? accent : node.color);
+            const GdiObjectSelection brush(&dc, &marker);
+            Ellipse(dc, left - dot, center - dot, left + dot + 1, center + dot + 1);
+        }
+        if (rowHeight < ScaleForDpi(13) || cardWidth < ScaleForDpi(38)) continue;
         SetTextColor(dc, selected ? DarkMode::Color(DarkMode::ColorRole::SelectionText) : foreground);
-        CRect label(left + dot * 2, center - gap / 2, left + width - dot, center + gap / 2);
+        CRect label(left + std::max(dot * 2, ScaleForDpi(12)), center - rowHeight / 2, left + cardWidth - dot, center + rowHeight / 2);
         if (m_photoMode && !node.folder && !node.more)
         {
             if (const auto thumbnail = GetThumbnail(node.path))
             {
-                const int size = std::max(1, gap - ScaleForDpi(8));
+                const int size = std::max(1, rowHeight - ScaleForDpi(8));
                 Gdiplus::Graphics graphics(dc.Handle());
                 graphics.DrawImage(thumbnail.get(), label.left, center - size / 2, size, size);
                 label.left += size + dot;
@@ -424,7 +471,7 @@ void CFolderGraph::OnPaint()
         if (!node.more && !node.dummy && note != m_notes.end() && !note->second.empty())
         {
             label.bottom = center;
-            CRect textBox(label.left, center, label.right, center + gap / 2);
+            CRect textBox(label.left, center, label.right, center + rowHeight / 2);
             dc.FillSolidRect(textBox, DarkMode::Color(DarkMode::ColorRole::Window));
             DrawTextW(dc, note->second.c_str(), -1, &textBox, DT_END_ELLIPSIS | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
         }
@@ -487,7 +534,7 @@ void CFolderGraph::LoadThumbnails(std::stop_token stop, HWND window)
 const CFolderGraph::Node* CFolderGraph::Hit(CPoint point) const
 {
     for (const auto& node : m_nodes | std::views::reverse)
-        if (node.hit.Contains(point)) return &node;
+        if (node.disclosure.Contains(point) || node.hit.Contains(point)) return &node;
     return nullptr;
 }
 
@@ -500,13 +547,15 @@ void CFolderGraph::OnLButtonDown(UINT keys, CPoint pt)
     if (!node)
     {
         m_dragPath.clear();
-        m_dragOrigin = CPoint(m_panX, m_scroll);
+        m_dragOrigin = CPoint(m_panX, m_panY);
         m_boxSelecting = !(keys & MK_CONTROL);
         m_subtractBox = (keys & MK_SHIFT) != 0;
         ::SetCapture(Handle());
         return;
     }
-    if (node->more)
+    if (node->disclosure.Contains(pt))
+        ToggleBranch(*node);
+    else if (node->more)
         m_pageOffsets[node->path] = node->offset;
     else if (!node->path.empty() && !node->dummy)
     {
@@ -520,9 +569,12 @@ void CFolderGraph::OnLButtonDown(UINT keys, CPoint pt)
 void CFolderGraph::OnLButtonDblClk(UINT, CPoint pt)
 {
     const auto node = Hit(pt);
-    if (!node || !node->folder || node->dummy) return;
-    const auto found = m_expanded.find(node->path);
-    m_expanded[node->path] = !(found == m_expanded.end() ? node->column < m_layers : found->second);
+    if (node && node->expandable && !node->disclosure.Contains(pt)) ToggleBranch(*node);
+}
+
+void CFolderGraph::ToggleBranch(const Node& node)
+{
+    m_expanded[node.path] = !node.expanded;
     Invalidate(false);
 }
 
@@ -569,13 +621,14 @@ void CFolderGraph::OnMouseMove(UINT keys, CPoint pt)
     if (!m_moved && std::abs(pt.x - m_dragStart.x) < GetSystemMetrics(SM_CXDRAG) &&
         std::abs(pt.y - m_dragStart.y) < GetSystemMetrics(SM_CYDRAG)) return;
     m_moved = true;
+    if (!m_boxSelecting) m_fit = false;
     if (m_boxSelecting)
         m_selectionBox = CRect(std::min(pt.x, m_dragStart.x), std::min(pt.y, m_dragStart.y),
             std::max(pt.x, m_dragStart.x), std::max(pt.y, m_dragStart.y));
     else if (m_dragPath.empty())
     {
         m_panX = m_dragOrigin.x + m_dragStart.x - pt.x;
-        m_scroll = m_dragOrigin.y + m_dragStart.y - pt.y;
+        m_panY = m_dragOrigin.y + m_dragStart.y - pt.y;
     }
     else
         m_positions[m_dragPath] = CPoint(m_dragOrigin.x + static_cast<int>((pt.x - m_dragStart.x) / m_zoom),
@@ -608,12 +661,6 @@ void CFolderGraph::SaveNote()
     Invalidate(false);
 }
 
-void CFolderGraph::ScrollTo(int position)
-{
-    m_scroll = std::clamp(position, 0, std::max(0, m_contentHeight - GetClientRect().Height()));
-    Invalidate(false);
-}
-
 bool CFolderGraph::OnMouseWheel(UINT keys, short delta, CPoint screen)
 {
     const auto point = ToClient(screen);
@@ -628,31 +675,11 @@ bool CFolderGraph::OnMouseWheel(UINT keys, short delta, CPoint screen)
             return true;
         }
     }
-    if (keys & MK_SHIFT)
-    {
-        ScrollTo(m_scroll - delta * ScaleForDpi(3) / 4);
-        return true;
-    }
-    const auto next = std::clamp(m_zoom * std::pow(1.2, delta / 120.0), 0.65, 5.0);
+    const auto next = std::clamp(m_zoom * std::pow(1.2, delta / 120.0), m_fitZoom, 5.0);
+    m_fit = next <= m_fitZoom;
     m_panX = static_cast<int>(std::lround((m_panX + point.x) * next / m_zoom - point.x));
-    m_scroll = static_cast<int>(std::lround((m_scroll + point.y) * next / m_zoom - point.y));
+    m_panY = static_cast<int>(std::lround((m_panY + point.y) * next / m_zoom - point.y));
     m_zoom = next;
     Invalidate(false);
     return true;
-}
-
-void CFolderGraph::OnVScroll(UINT code, UINT, WindowRef)
-{
-    SCROLLINFO scroll{ sizeof(SCROLLINFO), SIF_TRACKPOS };
-    switch (code)
-    {
-        case SB_LINEUP: ScrollTo(m_scroll - ScaleForDpi(32)); break;
-        case SB_LINEDOWN: ScrollTo(m_scroll + ScaleForDpi(32)); break;
-        case SB_PAGEUP: ScrollTo(m_scroll - GetClientRect().Height()); break;
-        case SB_PAGEDOWN: ScrollTo(m_scroll + GetClientRect().Height()); break;
-        case SB_THUMBTRACK:
-        case SB_THUMBPOSITION:
-            if (::GetScrollInfo(Handle(), SB_VERT, &scroll)) ScrollTo(scroll.nTrackPos);
-            break;
-    }
 }

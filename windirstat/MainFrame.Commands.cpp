@@ -30,7 +30,7 @@ constexpr std::array Workspaces{
 constexpr UINT ScanButton = NavFirst + 10;
 constexpr UINT ExportButton = ScanButton + 1;
 constexpr UINT ExtraButton = ExportButton + 1;
-constexpr UINT RunCopy = 33020, ImportInventory = 33021;
+constexpr UINT RunCopy = 33020, ImportInventory = 33021, FitGraph = 33022;
 constexpr UINT LayoutButton = 33015, FolderOptions = 33016, ExpandLayer = 33017, CollapseLayer = 33018;
 
 class NumberOptionDialog final : public CDialog
@@ -158,10 +158,11 @@ bool CMainFrame::CreateWorkspace()
         m_copyButton.Create(L"Start copy", style & ~WS_VISIBLE, CRect(), this, RunCopy) &&
         m_layoutButton.Create(L"View layout", style, CRect(), this, LayoutButton) &&
         m_folderOptions.Create(L"Folder options", style, CRect(), this, FolderOptions) &&
-        m_expandLayer.Create(L"Expand layer", style, CRect(), this, ExpandLayer) &&
-        m_collapseLayer.Create(L"Collapse layer", style, CRect(), this, CollapseLayer) &&
+        m_expandLayer.Create(L"More depth", style, CRect(), this, ExpandLayer) &&
+        m_collapseLayer.Create(L"Less depth", style, CRect(), this, CollapseLayer) &&
+        m_fitGraph.Create(L"Fit graph", style, CRect(), this, FitGraph) &&
         m_advancedButton.Create(L"Advanced  ▾", style, CRect(), this, ID_WORKSPACE_ADVANCED) &&
-        m_folderGraph.Create(nullptr, L"Folder map", WS_CHILD | WS_VSCROLL | WS_CLIPSIBLINGS,
+        m_folderGraph.Create(nullptr, L"Folder map", WS_CHILD | WS_CLIPSIBLINGS,
             CRect(), this, 33019);
 }
 
@@ -219,10 +220,12 @@ void CMainFrame::LayoutClient(const CRect& client)
     m_folderOptions.ShowWindow(folderGraph || ShowsExplorer() ? SW_SHOWNA : SW_HIDE);
     m_expandLayer.ShowWindow(folderGraph ? SW_SHOWNA : SW_HIDE);
     m_collapseLayer.ShowWindow(folderGraph ? SW_SHOWNA : SW_HIDE);
+    m_fitGraph.ShowWindow(folderGraph ? SW_SHOWNA : SW_HIDE);
     const int folderY = top + ScaleForDpi(100);
     m_folderOptions.SetWindowPos(nullptr, x, folderY, ScaleForDpi(112), actionHeight, position);
     m_expandLayer.SetWindowPos(nullptr, x + ScaleForDpi(118), folderY, ScaleForDpi(105), actionHeight, position);
     m_collapseLayer.SetWindowPos(nullptr, x + ScaleForDpi(229), folderY, ScaleForDpi(106), actionHeight, position);
+    m_fitGraph.SetWindowPos(nullptr, x + ScaleForDpi(341), folderY, ScaleForDpi(82), actionHeight, position);
     m_watcherFilter.ShowWindow(watcher ? SW_SHOWNA : SW_HIDE);
     if (watcher)
         m_watcherFilter.SetWindowPos(nullptr, x, actionsY, std::max(0, right - x), actionHeight, position);
@@ -333,7 +336,8 @@ void CMainFrame::ShowFolderOptions()
     menu.Append(selected.empty() ? MF_STRING | MF_GRAYED : MF_STRING, 3, L"Hide selected folder branches");
     menu.Append(MF_STRING, 4, L"Restore hidden branches");
     if (ShowsExplorer()) menu.Append(MF_STRING, 5, m_explorerDetails ? L"Show folder map" : L"Show detailed file list");
-    menu.Append(MF_STRING, 6, L"Reset zoom and pan");
+    menu.Append(MF_STRING, 6, L"Fit graph");
+    menu.Append(MF_STRING, 10, L"Expand all branches");
     if (m_workspacePage == Audit)
     {
         menu.Append(oneFolder, 7, L"Add or remove extra layer for selection");
@@ -350,6 +354,7 @@ void CMainFrame::ShowFolderOptions()
     switch (action)
     {
         case 6: m_folderGraph.ResetViewport(); break;
+        case 10: m_folderGraph.ExpandAll(); break;
         case 7: m_folderGraph.ToggleExtraLayer(); break;
         case 8: m_flattenDepth = -1; break;
         case 9:
@@ -675,6 +680,7 @@ void CMainFrame::OnWorkspaceCommand(UINT id)
     {
         case LayoutButton: ShowAnalyzerLayout(); return;
         case FolderOptions: ShowFolderOptions(); return;
+        case FitGraph: m_folderGraph.ResetViewport(); return;
         case ExpandLayer: m_folderGraph.ChangeLayer(true); return;
         case CollapseLayer: m_folderGraph.ChangeLayer(false); return;
         case ImportInventory:
@@ -762,6 +768,7 @@ void CMainFrame::RefreshWorkspace()
     m_copyButton.EnableWindow(!m_transferSource.empty() && !m_transferTarget.empty());
     const bool canBrowse = m_workspacePage == Audit ? IsAuditReady() : settled;
     m_expandLayer.EnableWindow(canBrowse);
+    m_fitGraph.EnableWindow(canBrowse);
     m_collapseLayer.EnableWindow(canBrowse);
     m_folderOptions.EnableWindow(canBrowse);
     const auto* graphRoot = model && model->HasRootItem() ? model->GetRootItem() : nullptr;
@@ -847,8 +854,8 @@ void CMainFrame::OnWorkspacePaint()
         const auto guide = m_workspacePage == Audit ?
             (IsAuditReady() ? L"Wheel on a folder changes that layer’s rate. Ctrl+wheel zooms." :
                 L"Scan a folder or open a saved inventory in Disk Analyzer.") :
-            L"Click to toggle. Drag a box to select. Shift-drag to deselect.";
-        DrawWorkspaceText(hdc, CRect(x + ScaleForDpi(344),
+            L"+ / − opens or closes a branch. Ctrl-drag to pan.";
+        DrawWorkspaceText(hdc, CRect(x + ScaleForDpi(433),
             top + ScaleForDpi(100), right, top + ScaleForDpi(132)), guide, text);
         if (m_workspacePage == Audit && !IsAuditReady())
             DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(148), right, top + ScaleForDpi(180)), guide, text);
