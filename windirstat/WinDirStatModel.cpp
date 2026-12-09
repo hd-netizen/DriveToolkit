@@ -37,6 +37,7 @@ CWinDirStatModel* CWinDirStatModel::s_singleton = nullptr;
 
 void CWinDirStatModel::ClearScanState()
 {
+    m_loadedInventory = false;
     CWaitCursor wc;
 
     // Wait for system to fully shut down
@@ -198,6 +199,7 @@ bool CWinDirStatModel::OpenLoadedScan(CItem* loadedRoot)
     Get()->SetScanPathSpec(spec);
 
     m_rootItem = loadedRoot;
+    m_loadedInventory = true;
     m_zoomItem = m_rootItem;
 
     NotifyPanes(MODEL_CHANGE_NEW_ROOT);

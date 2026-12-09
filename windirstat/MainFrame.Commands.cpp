@@ -25,7 +25,7 @@ enum Workspace : UINT { Analyzer = 1, Explorer, Transfer, Audit };
 struct WorkspaceLabel { UINT id; const wchar_t* title; };
 constexpr std::array Workspaces{
     WorkspaceLabel{ Analyzer, L"Disk Analyzer" }, WorkspaceLabel{ Explorer, L"Explorer" },
-    WorkspaceLabel{ Audit, L"Photo Audit" }, WorkspaceLabel{ Transfer, L"Transfer" }
+    WorkspaceLabel{ Audit, L"Audit" }, WorkspaceLabel{ Transfer, L"Transfer" }
 };
 constexpr UINT ScanButton = NavFirst + 10;
 constexpr UINT ExportButton = ScanButton + 1;
@@ -646,7 +646,10 @@ void CMainFrame::RunTransfer(bool verifyOnly)
             report.outputFolder.empty() ? L"No job folder created." : L"Incomplete receipt in " + report.outputFolder,
         report.details);
     if (report.alreadyCopied)
-        text += std::format(L"\n\nSkipped {} files already copied. Their destination contents still match.", report.alreadyCopied);
+        text += std::format(L"\n\nSkipped {} verified copies with the same destination layout.", report.alreadyCopied);
+    if (!report.samplePlanPath.empty()) text += L"\n\nSaved sample plan: " + report.samplePlanPath;
+    text += L"\n\nVerification covers the main file stream. Copies preserve file creation and modification times. "
+        L"Other streams, security permissions and attributes are outside this copy mode.";
     if (!report.historyComplete) text += L"\n\nCopy history could not be fully saved.";
     if (report.retryListComplete)
         text += L"\n\nRetry failed files with Import a filing list:\n" + report.retryListPath;
@@ -823,6 +826,7 @@ void CMainFrame::OnWorkspacePaint()
     const auto* model = CWinDirStatModel::Get();
     const auto* root = model ? model->GetRootItem() : nullptr;
     auto source = model && !model->GetScanTitle().empty() ? model->GetScanTitle() : L"No scan selected";
+    if (model && model->IsLoadedInventory()) source += L" · Saved inventory";
     if (CFiltering::IsFilterActive()) source += L" · Filters active";
     const int middle = x + (right - x) / 2;
     const auto row = [&](int y, const std::wstring& leftLabel, const std::wstring& leftValue,

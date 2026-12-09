@@ -280,7 +280,7 @@ void CheckTransfer(const std::wstring& fixture)
         Require(result.copied == 1 && result.failed == 0, "exactly one file copied");
         size_t copied = 0;
         for (const auto& entry : fs::recursive_directory_iterator(result.outputFolder))
-            if (entry.is_regular_file() && entry.path() != fs::path(result.receiptPath) && entry.path().filename() != L"Verified-history.tsv")
+            if (entry.is_regular_file() && entry.path() != fs::path(result.receiptPath) && entry.path().filename() != L"Verified-history.tsv" && entry.path().filename() != L"Job.tsv")
             {
                 Require(entry.path().filename() == chosen.filename(), "only selected filename published");
                 Require(ReadBytes(entry.path().wstring()) == bytes, "selected file contents preserved");
@@ -379,6 +379,44 @@ void CheckTransfer(const std::wstring& fixture)
         }
         catch (const std::system_error&) { rejected = true; }
         Require(rejected, "another root is rejected");
+    });
+    Test("history respects output layout and files can be requested at two paths", [&]
+    {
+        const auto destination = target / L"layout-history";
+        fs::create_directory(destination);
+        const auto list = base / L"layout.tsv";
+        DriveToolkit::WriteRelativeFilingList(source.wstring(), list.wstring(),
+            {{chosen.wstring(), L"first.txt"}, {chosen.wstring(), L"other\\second.txt"}}, [] { return false; });
+        const auto copy = [&](const auto& input)
+        {
+            return DriveToolkit::CopySelection(input.wstring(), destination.wstring(), true,
+                [] { return false; }, {}, {source.wstring()});
+        };
+        Require(copy(list).copied == 2, "one source can be copied to two requested layouts");
+        Require(copy(list).alreadyCopied == 2, "both matching layouts are recognized");
+        const auto renamed = base / L"layout-renamed.tsv";
+        DriveToolkit::WriteRelativeFilingList(source.wstring(), renamed.wstring(),
+            {{chosen.wstring(), L"third.txt"}}, [] { return false; });
+        const auto changed = copy(renamed);
+        Require(changed.copied == 1 && changed.alreadyCopied == 0, "different layout needs its own verified copy");
+        const auto conflict = base / L"layout-conflict.tsv";
+        DriveToolkit::WriteRelativeFilingList(source.wstring(), conflict.wstring(),
+            {{chosen.wstring(), L"clash.txt"}, {omitted.wstring(), L"CLASH.TXT"}}, [] { return false; });
+        const auto conflicted = copy(conflict);
+        Require(conflicted.copied == 1 && conflicted.failed == 1, "case-insensitive destination collision reported");
+    });
+    Test("sample plan survives cancellation and can be imported", [&]
+    {
+        const auto destination = target / L"sample-plan";
+        fs::create_directory(destination);
+        bool stop = false;
+        const auto interrupted = DriveToolkit::CopySelection(source.wstring(), destination.wstring(), false,
+            [&] { return stop; }, [&](bool, auto, auto) { stop = true; }, {{}, 100});
+        const auto manifest = fs::path(interrupted.outputFolder) / L"Sample-plan.tsv";
+        Require(interrupted.cancelled && interrupted.copied == 0 && fs::exists(manifest), "plan exists before copying bytes");
+        const auto replay = DriveToolkit::CopySelection(manifest.wstring(), destination.wstring(), true,
+            [] { return false; }, {}, {source.wstring()});
+        Require(replay.copied == 3 && replay.failed == 0, "replay copies the fixed sample without resampling");
     });
     Test("accept filesystem share paths and reject device paths and traversal", [&]
     {

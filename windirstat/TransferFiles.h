@@ -14,6 +14,8 @@ inline constexpr std::string_view FilingListHeader = "DriveToolkit Filing List v
 
 inline constexpr std::string_view RelativeFilingListHeader = "DriveToolkit Filing List v2";
 
+inline constexpr std::string_view IdentityFilingListHeader = "DriveToolkit Filing List v3";
+
 inline constexpr std::string_view FilingListFooter = "DriveToolkit Filing List End";
 
 using TransferProgress = std::function<void(bool verifying, std::uint64_t done, std::uint64_t size)>;
@@ -30,6 +32,7 @@ struct TransferResult
     bool receiptComplete = false;
     std::wstring receiptPath;
     std::wstring retryListPath;
+    std::wstring samplePlanPath;
     bool retryListComplete = false;
     bool cancelled = false;
 };

@@ -88,6 +88,7 @@ public:
     bool ResetScan();
     bool StartScan(const std::wstring& pathSpec);
     bool OpenLoadedScan(CItem* loadedRoot);
+    bool IsLoadedInventory() const noexcept { return m_loadedInventory; }
     void SetScanPathSpec(const std::wstring& pathSpec);
     const std::wstring& GetScanPathSpec() const { return m_scanPathSpec; }
     const std::wstring& GetScanTitle() const { return m_scanTitle; }
@@ -155,6 +156,7 @@ private:
 
     std::wstring m_scanPathSpec;
     std::wstring m_scanTitle;
+    bool m_loadedInventory = false;
 
     CItem* m_rootItem = nullptr; // The very root item
     CItem* m_zoomItem = nullptr;   // Current "zoom root"

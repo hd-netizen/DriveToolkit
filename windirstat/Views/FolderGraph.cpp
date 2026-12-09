@@ -86,7 +86,8 @@ void CFolderGraph::SetPhotoMode(bool photos)
 {
     if (m_photoMode == photos) return;
     m_photoMode = photos;
-    Reset();
+    m_contents.clear();
+    ResetViewport();
 }
 
 void CFolderGraph::TogglePreview()
