@@ -525,8 +525,16 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
 {
     TransferResult result;
     Transfer transfer(result, cancelled, progress);
+    const auto openFolder = [](const std::wstring& path, std::string_view role)
+    {
+        try { return PinDirectories(LongPath(path)); }
+        catch (const std::system_error& failure)
+        {
+            throw std::system_error(failure.code(), std::format("Opening {} folder {}", role, EncodeFilingPath(path)));
+        }
+    };
+    const auto destinationPins = openFolder(destinationPath, "destination");
     const auto destination = LongPath(destinationPath);
-    const auto destinationPins = PinDirectories(destination);
     const auto source = LongPath(sourcePath);
     std::vector<Handle> sourcePins;
     std::ifstream list;
@@ -536,17 +544,26 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
     std::wstring scope;
     if (!options.sourceScope.empty())
     {
-        scopePins = PinDirectories(LongPath(options.sourceScope));
-        scope = Canonical(scopePins.back());
+        scopePins = openFolder(options.sourceScope, "source");
+        try { scope = Canonical(scopePins.back()); }
+        catch (const std::system_error& failure)
+        {
+            throw std::system_error(failure.code(), "Resolving the source folder's volume");
+        }
     }
     bool relativeList = false;
     if (fromFilingList)
     {
-        sourcePins = PinDirectories(source.parent_path());
+        sourcePins = openFolder(source.parent_path().native(), "filing list parent");
         listPin = Handle(CloseHandle, CreateFileW(source.c_str(), GENERIC_READ, FILE_SHARE_READ,
             nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
         BY_HANDLE_FILE_INFORMATION info{};
-        if (!listPin.IsValid() || !GetFileInformationByHandle(listPin, &info)) Error();
+        if (!listPin.IsValid() || !GetFileInformationByHandle(listPin, &info))
+        {
+            const auto code = GetLastError();
+            throw std::system_error(static_cast<int>(code), std::system_category(),
+                "Opening filing list " + EncodeFilingPath(sourcePath));
+        }
         if ((info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0 ||
             GetFileType(listPin) != FILE_TYPE_DISK) Error(ERROR_ACCESS_DENIED);
         list.open(source, std::ios::binary);
@@ -577,7 +594,7 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
     }
     else
     {
-        sourcePins = PinDirectories(source);
+        sourcePins = openFolder(sourcePath, "source");
         const auto original = Canonical(sourcePins.back());
         const auto target = Canonical(destinationPins.back());
         if (target.size() >= original.size() && _wcsnicmp(target.c_str(), original.c_str(), original.size()) == 0)

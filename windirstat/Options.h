@@ -370,6 +370,8 @@ public:
     inline static Setting<std::wstring> LastFilingList{ L"Transfer", L"LastFilingList", L"" };
     inline static Setting<std::wstring> LastFilingRoot{ L"Transfer", L"LastFilingRoot", L"" };
     inline static Setting<std::wstring> LastTransferDestination{ L"Transfer", L"LastDestination", L"" };
+    inline static Setting<std::wstring> LastTransferHistory{ L"Transfer", L"LastVerifiedHistory", L"" };
+    inline static Setting<std::wstring> LastTransferSummary{ L"Transfer", L"LastCopySummary", L"" };
     inline static Setting<std::wstring> SearchTerm{ OptionsSearch, L"SearchTerm" };
     inline static Setting<std::wstring> SearchHistory{ OptionsSearch, L"SearchHistory" };
     inline static Setting<std::wstring> SearchOwner{ OptionsSearch, L"SearchOwner" };

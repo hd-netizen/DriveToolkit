@@ -42,7 +42,6 @@ jobs:
         run: |
           New-Item -ItemType Directory -Path package
           Copy-Item "build/WinDirStat_x64.exe" package/DriveToolkit-portable.exe
-          Copy-Item README.md, LICENSE.md, CONTRIBUTORS.md, CHANGELOG.md, UPSTREAM.md package/
       - name: Smoke test portable scan and export
         shell: pwsh
         run: ./tests/Test-DriveToolkitInventory.ps1 -Executable ./package/DriveToolkit-portable.exe
@@ -59,7 +58,17 @@ jobs:
         shell: pwsh
         run: |
           $name = "DriveToolkit-portable-x64.zip"
-          Compress-Archive -Path package/* -DestinationPath $name
+          New-Item -ItemType Directory -Path portable-release
+          Copy-Item package/DriveToolkit-portable.exe portable-release/
+          '[Transfer]' | Set-Content -LiteralPath portable-release/DriveToolkit-portable.ini -Encoding ascii
+          'DriveToolkit transfer diagnostics' | Set-Content -LiteralPath portable-release/DriveToolkit-portable.log -Encoding ascii
+          @(
+            (Get-Content -LiteralPath README.md -Raw)
+            (Get-Content -LiteralPath UPSTREAM.md -Raw)
+            (Get-Content -LiteralPath CONTRIBUTORS.md -Raw)
+            (Get-Content -LiteralPath LICENSE.md -Raw)
+          ) -join "`r`n`r`n" | Set-Content -LiteralPath portable-release/README.md -Encoding utf8
+          Compress-Archive -Path portable-release/* -DestinationPath $name
           $hash = (Get-FileHash -LiteralPath $name -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $name" | Set-Content -LiteralPath "$name.sha256" -Encoding ascii
       - uses: actions/upload-artifact@v6

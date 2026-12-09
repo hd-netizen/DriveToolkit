@@ -432,13 +432,7 @@ void CMainFrame::ExportFilingList()
 bool CMainFrame::IsAuditReady() const
 {
     const auto* model = CWinDirStatModel::Get();
-    if (!model || !model->IsScanSettled() || !model->HasRootItem()) return false;
-    const auto* root = model->GetRootItem();
-    if (root->IsTypeOrFlag(IT_DIRECTORY, IT_DRIVE)) return root->IsTypeOrFlag(ITF_LOCAL);
-    return std::ranges::any_of(root->GetChildren(), [](const CItem* item)
-    {
-        return item->IsTypeOrFlag(IT_DIRECTORY, IT_DRIVE) && item->IsTypeOrFlag(ITF_LOCAL);
-    });
+    return model && model->IsScanSettled();
 }
 
 void CMainFrame::ChooseTransferMethod()
@@ -562,6 +556,25 @@ void CMainFrame::ExportPhotoFilingList()
     }
 }
 
+namespace
+{
+bool AppendTransferLog(const std::wstring& message)
+{
+    SYSTEMTIME utc{};
+    GetSystemTime(&utc);
+    const auto entry = DriveToolkit::EncodeFilingPath(std::format(
+        L"{:04}-{:02}-{:02} {:02}:{:02}:{:02} UTC\r\n{}\r\n\r\n",
+        utc.wYear, utc.wMonth, utc.wDay, utc.wHour, utc.wMinute, utc.wSecond, message));
+    const auto path = GetAppFileName(L"log");
+    const SmartPointer log(CloseHandle, CreateFileW(path.c_str(), FILE_APPEND_DATA,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
+    if (log == INVALID_HANDLE_VALUE) return false;
+    DWORD written = 0;
+    return WriteFile(log, entry.data(), static_cast<DWORD>(entry.size()), &written, nullptr) &&
+        written == entry.size();
+}
+}
+
 void CMainFrame::RunTransfer(bool verifyOnly)
 {
     const auto& folder = m_transferSource;
@@ -588,10 +601,27 @@ void CMainFrame::RunTransfer(bool verifyOnly)
         catch (const std::exception& failure) { error = Localization::ConvertToWideString(failure.what()); }
     }).ShowModal();
 
+    const auto summary = error.empty() ? std::format(
+        L"Copied {}    Failed {}    Already verified {}    Unverified {}{}\r\n{}",
+        report.copied, report.failed, report.alreadyCopied, report.unverified,
+        report.cancelled ? L"    Cancelled" : L"", report.details) : error;
+    const bool logged = AppendTransferLog(std::format(L"{}\r\nSource: {}\r\nDestination: {}\r\n{}\r\n{}",
+        verifyOnly ? L"Destination check" : L"Transfer", folder, destination, method, summary));
+    if (!verifyOnly && !report.outputFolder.empty())
+    {
+        COptions::LastTransferHistory = (std::filesystem::path(report.outputFolder) / L"Verified-history.tsv").wstring();
+        COptions::LastTransferSummary = std::format(L"Copied {}, failed {}, already verified {}{}",
+            report.copied, report.failed, report.alreadyCopied, report.cancelled ? L", cancelled" : L"");
+        COptions::LastTransferHistory.WritePersistedProperty();
+        COptions::LastTransferSummary.WritePersistedProperty();
+    }
+
     if (!error.empty())
     {
         ShowMessageBox(Handle(), L"Check the source, filing list and destination. For a folder copy, "
-            L"choose a destination outside the source folder.\n\n" + error, L"Copy failed", MB_OK | MB_ICONERROR);
+            L"choose a destination outside the source folder.\n\n" + error +
+            (logged ? L"\n\nLog: " + GetAppFileName(L"log") : L"\n\nCould not write the portable log."),
+            verifyOnly ? L"Destination check failed" : L"Copy failed", MB_OK | MB_ICONERROR);
         return;
     }
     if (verifyOnly)
@@ -614,6 +644,7 @@ void CMainFrame::RunTransfer(bool verifyOnly)
         text += L"\n\nRetry failed files with Import a filing list:\n" + report.retryListPath;
     else if (!report.retryListPath.empty())
         text += L"\n\nThe retry list could not be completed.";
+    if (!logged) text += L"\n\nCould not write the portable log.";
     ShowMessageBox(Handle(), text, L"Copy results", MB_OK | (report.failed ? MB_ICONWARNING : MB_ICONINFORMATION));
 }
 

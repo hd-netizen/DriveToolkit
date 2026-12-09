@@ -1,10 +1,10 @@
-# DriveToolkit 2.3
+# DriveToolkit 2.3.1
 
 DriveToolkit is a portable Windows disk inventory and data-discovery application based on WinDirStat. It uses the native scanner, treemap, directory tree, file statistics and search.
 
 ## Download and run
 
-Open [GitHub Releases](https://github.com/hd-netizen/DriveToolkit/releases) and download **DriveToolkit-portable-x64.zip** under **Assets**. Extract the ZIP and run `DriveToolkit-portable.exe` from a writable folder or USB drive. The app stores its settings beside the executable.
+Open [GitHub Releases](https://github.com/hd-netizen/DriveToolkit/releases) and download **DriveToolkit-portable-x64.zip** under **Assets**. Extract the ZIP and run `DriveToolkit-portable.exe` from a writable folder or USB drive. The ZIP contains the executable, an INI settings file, a transfer log, and this README. The INI records the latest copy summary and points to its detailed verification history in the destination job folder. The log records transfers and destination checks, including errors that occur before a job folder is created.
 
 See [TESTING.md](TESTING.md) for validation coverage. Use an external destination on a different local volume for raw recovery.
 
