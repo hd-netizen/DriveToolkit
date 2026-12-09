@@ -200,6 +200,14 @@ void CMainFrame::LayoutClient(const CRect& client)
         actionsY, ScaleForDpi(106), actionHeight, position);
 
     const bool transfer = m_workspacePage == Transfer;
+    if (transfer)
+    {
+        const int column = std::max(1, (right - x + ScaleForDpi(8)) / 3);
+        const int width = std::max(1, column - ScaleForDpi(8));
+        m_scanButton.SetWindowPos(nullptr, x, actionsY, width, actionHeight, position);
+        m_exportButton.SetWindowPos(nullptr, x + column, actionsY, width, actionHeight, position);
+        m_extraButton.SetWindowPos(nullptr, x + column * 2, actionsY, width, actionHeight, position);
+    }
     const bool folderGraph = ShowsFolderGraph();
     const bool watcher = ShowsExplorer() && m_explorerDetails && m_fileTabbedView->IsActive(FileTab::Watcher);
     m_scanButton.ShowWindow(watcher || m_workspacePage == Audit ? SW_HIDE : SW_SHOWNA);
@@ -780,12 +788,18 @@ void CMainFrame::OnWorkspacePaint()
 
     if (m_workspacePage == Transfer)
     {
-        row(104, L"A  Source", m_transferSource.empty() ? L"Choose a folder" : m_transferSource,
-            L"C  Destination", m_transferTarget.empty() ? L"Choose a folder" : m_transferTarget);
-        const auto method = !m_filingList.empty() ? m_filingList :
-            m_randomPercent ? std::format(L"Random sampling · about {}%", m_randomPercent) : L"Copy all";
-        DrawWorkspaceText(hdc, CRect(x + ScaleForDpi(160), top + ScaleForDpi(181), right, top + ScaleForDpi(213)),
-            method, text);
+        const int column = std::max(1, (right - x + gap) / 3);
+        const auto card = [&](int index, const std::wstring& label, const std::wstring& value)
+        {
+            const int left = x + index * column;
+            DrawCard(hdc, CRect(left, top + ScaleForDpi(94), left + column - gap, top + ScaleForDpi(158)),
+                label, value, gap);
+        };
+        card(0, L"Copy from", m_transferSource.empty() ? L"Choose a folder" : m_transferSource);
+        card(1, !m_filingList.empty() ? L"Filing list" : L"Selection",
+            !m_filingList.empty() ? std::filesystem::path(m_filingList).filename().wstring() :
+            m_randomPercent ? std::format(L"Random sample · {}%", m_randomPercent) : L"All files");
+        card(2, L"Copy to", m_transferTarget.empty() ? L"Choose a destination" : m_transferTarget);
         return;
     }
     if (ShowsFolderGraph())
