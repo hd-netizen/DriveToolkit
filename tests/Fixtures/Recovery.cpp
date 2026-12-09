@@ -348,6 +348,38 @@ void CheckTransfer(const std::wstring& fixture)
         Require(ReadBytes((fs::path(result.outputFolder) / L"flattened.txt").wstring()) == bytes, "flattened output verified");
         Require(ReadBytes(outside.wstring()) == bytes, "out-of-scope source remains intact");
     });
+    Test("relative filing list validates root and checks persisted copies", [&]
+    {
+        const auto destination = target / L"history";
+        fs::create_directory(destination);
+        const auto list = base / L"relative.tsv";
+        DriveToolkit::WriteRelativeFilingList(source.wstring(), list.wstring(),
+            {{chosen.wstring(), {}}, {(source / L"empty").wstring(), {}, true}}, [] { return false; });
+        const auto copy = [&]
+        {
+            return DriveToolkit::CopySelection(list.wstring(), destination.wstring(), true,
+                [] { return false; }, {}, {source.wstring()});
+        };
+        const auto first = copy();
+        Require(first.copied == 1 && first.failed == 0 && first.historyComplete, "relative list copy");
+        Require(fs::is_directory(fs::path(first.outputFolder) / L"empty"), "explicit empty directory copied");
+        const auto checked = DriveToolkit::CopySelection(list.wstring(), destination.wstring(), true,
+            [] { return false; }, {}, {source.wstring(), 0, nullptr, true});
+        Require(checked.alreadyCopied == 1 && checked.outputFolder.empty(), "check verifies history without creating a job");
+        const auto second = copy();
+        Require(second.alreadyCopied == 1 && second.copied == 0, "repeat copy skips on verified history");
+        const auto previous = fs::path(first.outputFolder) / L"sub" / chosen.filename();
+        { std::ofstream file(previous, std::ios::binary | std::ios::trunc); file << "changed"; }
+        Require(copy().copied == 1, "changed destination is copied into a new job");
+        bool rejected = false;
+        try
+        {
+            DriveToolkit::CopySelection(list.wstring(), destination.wstring(), true,
+                [] { return false; }, {}, {(source / L"sub").wstring()});
+        }
+        catch (const std::system_error&) { rejected = true; }
+        Require(rejected, "another root is rejected");
+    });
     Test("reject recursive destination and incomplete filing list", [&]
     {
         bool rejected = false;

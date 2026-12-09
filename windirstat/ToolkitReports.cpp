@@ -415,10 +415,7 @@ ReportResult ExportPhotoAudit(const CItem& root, const std::wstring& destination
     ReportParts population(dir, "Population_Register.csv", 250000, std::string(AuditColumns));
     ReportParts samples(dir, "Selected_Sample.csv", 250000, std::string(AuditColumns));
     ReportParts strata(dir, "Stratum_Statistics.csv", 250000, "folder_path,jpeg_count,selected_count");
-    std::ofstream filing;
-    filing.exceptions(std::ios::badbit | std::ios::failbit);
-    filing.open(dir / L"Filing_List.txt", std::ios::binary | std::ios::noreplace);
-    filing << FilingListHeader << '\n';
+    std::vector<PlannedCopy> filing;
     std::uint64_t eligible = 0;
     if (!WalkPhotoFolders(root, progress, [&](const CItem& folder, const auto& children)
     {
@@ -448,15 +445,22 @@ ReportResult ExportPhotoAudit(const CItem& root, const std::wstring& destination
             {
                 samples.Write(row);
                 const auto path = item->GetPath();
-                if (IsFilingListPath(path)) filing << EncodeFilingPath(path) << '\n';
+                if (IsFilingListPath(path)) filing.push_back({path, {}});
                 ++next;
             }
         }
     }))
         return ReportResult::Cancelled;
 
-    filing << FilingListFooter << '\n';
-    filing.close();
+    if (IsFilingListPath(root.GetPath()))
+    {
+        SYSTEMTIME utc{};
+        GetSystemTime(&utc);
+        const auto name = std::format(L"Filing_List_{:04}{:02}{:02}_{:02}{:02}{:02}_{:03}Z.tsv",
+            utc.wYear, utc.wMonth, utc.wDay, utc.wHour, utc.wMinute, utc.wSecond, utc.wMilliseconds);
+        WriteRelativeFilingList(root.GetPath(), (dir / name).wstring(), filing, [progress] { return Cancelled(progress); });
+        if (Cancelled(progress)) return ReportResult::Cancelled;
+    }
     std::array reports{ &population, &samples, &strata };
     for (auto* report : reports) report->Finish();
     PublishManifest(dir, L"Sampling_Methodology.json", std::format(

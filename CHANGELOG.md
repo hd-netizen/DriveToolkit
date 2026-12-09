@@ -1,3 +1,10 @@
+## DriveToolkit 2.2.0
+
+- Publish tested portable x64 builds on GitHub Releases.
+- Export root-scoped relative filing lists from Explorer and Photo Audit.
+- Add additive, range, and rectangle selection to the folder map.
+- Prefill Transfer and verify previously copied files using persistent destination history.
+
 ## DriveToolkit 2.1.0
 
 - Default to Flame graph and add cursor-centered zoom to Analyzer and Explorer.

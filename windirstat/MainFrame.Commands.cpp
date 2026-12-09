@@ -229,6 +229,9 @@ void CMainFrame::SelectWorkspace(UINT page)
         m_filingList = COptions::LastFilingList.Obj();
         m_transferSource = COptions::LastFilingRoot.Obj();
         m_transferTarget = COptions::LastTransferDestination.Obj();
+        if (m_filingList.empty() && ShowsFolderGraph())
+            if (const auto* folder = m_folderGraph.Scope(); folder && DriveToolkit::IsFilingListPath(folder->GetPath()))
+                m_transferSource = folder->GetPath();
         if (!m_filingList.empty()) m_randomPercent = 0;
     }
     m_workspacePage = page;
@@ -426,10 +429,13 @@ void CMainFrame::ChooseTransferMethod()
     menu.Append(MF_STRING, 20, L"Random sampling · about 20%");
     menu.Append(MF_STRING, 50, L"Random sampling · about 50%");
     menu.Append(MF_STRING, 101, L"Random sampling · choose percentage…");
+    menu.Append(m_filingList.empty() || m_transferSource.empty() || m_transferTarget.empty() ?
+        MF_STRING | MF_GRAYED : MF_STRING, 102, L"Check filing list against destination");
     const auto bounds = m_exportButton.GetWindowRect();
     const auto method = menu.ShowPopup(TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN,
         POINT{bounds.left, bounds.bottom}, this);
     if (!method) return;
+    if (method == 102) { RunTransfer(true); return; }
     if (method == 2)
     {
         const auto list = CDialog::PickFile(CDialog::FilePickerMode::Open, L"DriveToolkit filing lists (*.tsv;*.txt)|*.tsv;*.txt||", this);
@@ -535,7 +541,7 @@ void CMainFrame::ExportPhotoFilingList()
     }
 }
 
-void CMainFrame::RunTransfer()
+void CMainFrame::RunTransfer(bool verifyOnly)
 {
     const auto& folder = m_transferSource;
     const auto& destination = m_transferTarget;
@@ -546,7 +552,7 @@ void CMainFrame::RunTransfer()
         m_randomPercent ? std::format(L"Random sampling, about {}%", m_randomPercent) : L"Copy all";
     const auto confirm = std::format(L"Source folder: {}\nMethod: {}\nDestination: {}\n\n"
         L"Copy into a new folder here and verify files with SHA-256?", folder, method, destination);
-    if (ShowMessageBox(Handle(), confirm, L"Confirm copy", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
+    if (!verifyOnly && ShowMessageBox(Handle(), confirm, L"Confirm copy", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
     DriveToolkit::TransferResult report;
     std::wstring error;
     CProgressDlg(0, CProgressDlg::Flags::None, this, [&](auto* progress)
@@ -556,7 +562,7 @@ void CMainFrame::RunTransfer()
                 [progress] { return progress->IsCancelled(); },
                 [progress](bool verifying, std::uint64_t done, std::uint64_t size)
                 { progress->SetFileProgress(verifying, done, size); },
-                {fromFilingList ? folder : std::wstring{}, m_randomPercent});
+                {fromFilingList ? folder : std::wstring{}, m_randomPercent, nullptr, verifyOnly});
         }
         catch (const std::exception& failure) { error = Localization::ConvertToWideString(failure.what()); }
     }).ShowModal();
@@ -565,6 +571,14 @@ void CMainFrame::RunTransfer()
     {
         ShowMessageBox(Handle(), L"Check the source, filing list and destination. For a folder copy, "
             L"choose a destination outside the source folder.\n\n" + error, L"Copy failed", MB_OK | MB_ICONERROR);
+        return;
+    }
+    if (verifyOnly)
+    {
+        ShowMessageBox(Handle(), std::format(L"{} files verified at the destination. {} have no matching copy in history. "
+            L"{} could not be checked.{}{}", report.alreadyCopied, report.unverified, report.failed,
+            report.cancelled ? L" Check cancelled." : L"", report.details),
+            L"Destination check", MB_OK | MB_ICONINFORMATION);
         return;
     }
     auto text = std::format(L"{} files copied and SHA-256 verified. {} failed.{}\n\n{}{}",
@@ -576,7 +590,7 @@ void CMainFrame::RunTransfer()
         text += std::format(L"\n\nSkipped {} files already copied. Their destination contents still match.", report.alreadyCopied);
     if (!report.historyComplete) text += L"\n\nCopy history could not be fully saved.";
     if (report.retryListComplete)
-        text += L"\n\nRetry failed files using Copy from list:\n" + report.retryListPath;
+        text += L"\n\nRetry failed files with Import a filing list:\n" + report.retryListPath;
     else if (!report.retryListPath.empty())
         text += L"\n\nThe retry list could not be completed.";
     ShowMessageBox(Handle(), text, L"Copy results", MB_OK | (report.failed ? MB_ICONWARNING : MB_ICONINFORMATION));
@@ -778,7 +792,7 @@ void CMainFrame::OnWorkspacePaint()
         const auto guide = m_workspacePage == Audit ?
             (IsAuditReady() ? L"Wheel on a folder changes that layer’s rate. Ctrl+wheel zooms." :
                 L"Choose a local folder to view its images.") :
-            L"Wheel to zoom. Double-click folders. Right-click to add a note.";
+            L"Click to toggle. Drag a box to select. Shift-drag to deselect.";
         DrawWorkspaceText(hdc, CRect(x + ScaleForDpi(344),
             top + ScaleForDpi(100), right, top + ScaleForDpi(132)), guide, text);
         if (m_workspacePage == Audit && !IsAuditReady())
