@@ -191,18 +191,21 @@ void CMainFrame::LayoutClient(const CRect& client)
     }
 
     const int actionsY = top + ScaleForDpi(56);
-    const int primaryWidth = ScaleForDpi(130), actionHeight = ScaleForDpi(32);
+    const int right = client.right - gutter;
+    const int actionGap = ScaleForDpi(8), actionHeight = ScaleForDpi(32);
+    const int available = std::max(1, right - x);
+    const bool analyzer = m_workspacePage == Analyzer;
+    const int primaryWidth = std::min(ScaleForDpi(130), std::max(1, (available - 3 * actionGap) / (analyzer ? 4 : 2)));
     m_scanButton.SetWindowPos(nullptr, x, actionsY, primaryWidth, actionHeight, position);
-    m_exportButton.SetWindowPos(nullptr, m_workspacePage == Audit ? x : x + primaryWidth + ScaleForDpi(8), actionsY,
-        ScaleForDpi(130), actionHeight, position);
-    const int right = client.Width() - gutter;
-    m_importButton.SetWindowPos(nullptr, x + ScaleForDpi(276), actionsY, ScaleForDpi(116), actionHeight, position);
+    m_exportButton.SetWindowPos(nullptr, m_workspacePage == Audit ? x : x + primaryWidth + actionGap, actionsY,
+        primaryWidth, actionHeight, position);
+    m_importButton.SetWindowPos(nullptr, x + (primaryWidth + actionGap) * 2, actionsY, primaryWidth, actionHeight, position);
     m_extraButton.SetWindowPos(nullptr, x + ScaleForDpi(m_workspacePage == Audit ? 138 : 276), actionsY, ScaleForDpi(142), actionHeight, position);
     m_copyButton.SetWindowPos(nullptr, x, top + ScaleForDpi(181), ScaleForDpi(145), actionHeight, position);
     m_advancedButton.SetWindowPos(nullptr, std::max(x, right - ScaleForDpi(106)),
         top + ScaleForDpi(16), ScaleForDpi(106), actionHeight, position);
-    m_layoutButton.SetWindowPos(nullptr, std::max(x + ScaleForDpi(276), right - ScaleForDpi(106)),
-        actionsY, ScaleForDpi(106), actionHeight, position);
+    m_layoutButton.SetWindowPos(nullptr, right - (analyzer ? primaryWidth : ScaleForDpi(106)),
+        actionsY, analyzer ? primaryWidth : ScaleForDpi(106), actionHeight, position);
 
     const bool transfer = m_workspacePage == Transfer;
     if (transfer)
@@ -226,10 +229,12 @@ void CMainFrame::LayoutClient(const CRect& client)
     m_collapseLayer.ShowWindow(folderGraph ? SW_SHOWNA : SW_HIDE);
     m_fitGraph.ShowWindow(folderGraph ? SW_SHOWNA : SW_HIDE);
     const int folderY = top + ScaleForDpi(100);
-    m_folderOptions.SetWindowPos(nullptr, x, folderY, ScaleForDpi(112), actionHeight, position);
-    m_expandLayer.SetWindowPos(nullptr, x + ScaleForDpi(118), folderY, ScaleForDpi(105), actionHeight, position);
-    m_collapseLayer.SetWindowPos(nullptr, x + ScaleForDpi(229), folderY, ScaleForDpi(106), actionHeight, position);
-    m_fitGraph.SetWindowPos(nullptr, x + ScaleForDpi(341), folderY, ScaleForDpi(82), actionHeight, position);
+    const int graphButtonWidth = std::min(ScaleForDpi(104), std::max(1, (available - 3 * actionGap) / 4));
+    const int graphStride = graphButtonWidth + actionGap;
+    m_folderOptions.SetWindowPos(nullptr, x, folderY, graphButtonWidth, actionHeight, position);
+    m_expandLayer.SetWindowPos(nullptr, x + graphStride, folderY, graphButtonWidth, actionHeight, position);
+    m_collapseLayer.SetWindowPos(nullptr, x + graphStride * 2, folderY, graphButtonWidth, actionHeight, position);
+    m_fitGraph.SetWindowPos(nullptr, x + graphStride * 3, folderY, graphButtonWidth, actionHeight, position);
     m_watcherFilter.ShowWindow(watcher ? SW_SHOWNA : SW_HIDE);
     if (watcher)
         m_watcherFilter.SetWindowPos(nullptr, x, actionsY, std::max(0, right - x), actionHeight, position);
@@ -276,6 +281,7 @@ void CMainFrame::ShowAdvancedMenu()
     auto resource = CMenu::LoadResource(IDR_WORKSPACE_ADVANCED);
     const auto menu = resource.GetSubMenu(0);
     if (menu == nullptr) return;
+    constexpr UINT exportReview = 33401, importReview = 33402;
     Localization::UpdateMenu(menu);
     const auto update = [this](this const auto& walk, MenuRef node) -> void
     {
@@ -284,9 +290,18 @@ void CMainFrame::ShowAdvancedMenu()
             if (const auto submenu = node.GetSubMenu(i); submenu != nullptr) walk(submenu);
     };
     update(menu);
+    const UINT enabled = CWinDirStatModel::Get()->IsScanSettled() ? MF_STRING : MF_STRING | MF_GRAYED;
+    menu.Append(MF_SEPARATOR, 0, nullptr);
+    menu.Append(enabled, exportReview, L"PC Retirement · Export AI Review Package…");
+    menu.Append(enabled, importReview, L"PC Retirement · Import recovery selection…");
     const auto anchor = m_advancedButton.GetWindowRect();
     const auto command = menu.ShowPopup(TPM_RETURNCMD | TPM_RIGHTALIGN | TPM_TOPALIGN | TPM_LEFTBUTTON,
         POINT{ anchor.right, anchor.bottom }, this);
+    if (command == exportReview || command == importReview)
+    {
+        RunRetirementAssistant(command == importReview);
+        return;
+    }
     if (command == ID_FILE_SELECT || command == ID_LOAD_RESULTS || command == ID_REFRESH_ALL)
         SelectWorkspace(Analyzer);
     else if (command == ID_SEARCH) { SelectWorkspace(Explorer); m_explorerDetails = true; UpdateLayout(); }
@@ -436,6 +451,93 @@ void CMainFrame::ExportFilingList()
             L"\n\nSome entries were excluded. Review the scan before relying on this list." : L""),
             L"Filing list saved", MB_OK | MB_ICONINFORMATION);
     }
+}
+
+void CMainFrame::RunRetirementAssistant(bool importSelection)
+{
+    const auto* model = CWinDirStatModel::Get();
+    if (!model->IsScanSettled()) return;
+    const auto* root = m_folderGraph.Scope();
+    if (!root || !root->IsTypeOrFlag(IT_DRIVE, IT_DIRECTORY) || !DriveToolkit::IsFilingListPath(root->GetPath()))
+    {
+        ShowMessageBox(Handle(), L"Open a saved inventory or scan a filesystem folder. For several scanned drives, "
+            L"focus one folder in Explorer first.", L"PC Retirement", MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+    const auto scope = root->GetPath();
+    std::wstring error;
+    if (!importSelection)
+    {
+        const auto prompt = std::format(L"Inventory folder\n{}\n\nExport a review package with file and folder paths. "
+            L"The package contains suggestions based on inventory metadata. Review it before sharing.", scope);
+        if (ShowMessageBox(Handle(), prompt, L"Export AI Review Package", MB_OKCANCEL | MB_ICONINFORMATION) != IDOK)
+            return;
+        const auto destination = CDialog::PickFolder(this);
+        if (!destination) return;
+        const auto reportName = std::filesystem::path(NewFilingPath(*destination)).stem().wstring().substr(12);
+        const auto path = (std::filesystem::path(*destination) / (L"AI-Review-" + reportName)).wstring();
+        auto status = DriveToolkit::ReportResult::Cancelled;
+        CProgressDlg(root->GetItemsCount() + 1, CProgressDlg::Flags::None, this, [&](auto* progress)
+        {
+            try { status = DriveToolkit::ExportInventory(*root, path, {.aiReview = true}, progress); }
+            catch (const std::exception& failure) { error = Localization::ConvertToWideString(failure.what()); }
+        }).ShowModal();
+        if (!error.empty())
+            ShowMessageBox(Handle(), error, L"AI Review Package failed", MB_OK | MB_ICONERROR);
+        else if (status == DriveToolkit::ReportResult::Cancelled)
+            ShowMessageBox(Handle(), L"Export cancelled. Use the package only after it has a completed export manifest.",
+                L"AI Review Package", MB_OK | MB_ICONINFORMATION);
+        else
+            ShowMessageBox(Handle(), path + L"\n\nStart with AI_Summary.md and the recovery selection template." +
+                (status == DriveToolkit::ReportResult::Partial ? L"\nReview Scan_Errors.txt for gaps." : L""),
+                L"AI Review Package saved", MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+
+    const auto selection = CDialog::PickFile(CDialog::FilePickerMode::Open,
+        L"Recovery selections (*.tsv;*.txt)|*.tsv;*.txt||", this);
+    if (!selection) return;
+    DriveToolkit::RecoveryPreview preview;
+    CProgressDlg scan(0, CProgressDlg::Flags::None, this, [&](auto* progress)
+    {
+        try { preview = DriveToolkit::PreviewRecoverySelection(*root, *selection, progress); }
+        catch (const std::exception& failure) { error = Localization::ConvertToWideString(failure.what()); }
+    });
+    scan.ShowModal();
+    if (scan.WasCancelled()) return;
+    if (!error.empty())
+    {
+        ShowMessageBox(Handle(), error, L"Recovery selection rejected", MB_OK | MB_ICONERROR);
+        return;
+    }
+    const auto review = std::format(L"Inventory folder\n{}\n\nMatched {} files ({} logical bytes)\n"
+        L"Unmatched {}\nDuplicate rows {}{}{}", scope, preview.matched.size(), preview.bytes,
+        preview.unmatched, preview.duplicates, preview.unmatchedExamples.empty() ? L"" : L"\n\nUnmatched examples",
+        preview.unmatchedExamples);
+    if (preview.matched.empty())
+    {
+        ShowMessageBox(Handle(), review, L"Recovery selection preview", MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+    if (ShowMessageBox(Handle(), review + L"\n\nSave the matched files as a filing list and open Transfer?",
+        L"Recovery selection preview", MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) != IDYES) return;
+    const auto destination = CDialog::PickFolder(this);
+    if (!destination) return;
+    const auto path = NewFilingPath(*destination);
+    CProgressDlg save(0, CProgressDlg::Flags::None, this, [&](auto* progress)
+    {
+        try { DriveToolkit::WriteRelativeFilingList(scope, path, preview.matched, [progress] { return progress->IsCancelled(); }); }
+        catch (const std::exception& failure) { error = Localization::ConvertToWideString(failure.what()); }
+    });
+    save.ShowModal();
+    if (save.WasCancelled()) return;
+    if (!error.empty())
+    {
+        ShowMessageBox(Handle(), error, L"Filing list failed", MB_OK | MB_ICONERROR);
+        return;
+    }
+    RememberFilingList(scope, path);
+    SelectWorkspace(Transfer);
 }
 
 bool CMainFrame::IsAuditReady() const

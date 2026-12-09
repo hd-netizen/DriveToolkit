@@ -1,4 +1,4 @@
-# DriveToolkit 2.3.4
+# DriveToolkit 2.5
 
 DriveToolkit is a portable Windows disk inventory and data-discovery application based on WinDirStat. It uses the native scanner, treemap, directory tree, file statistics and search.
 
@@ -10,7 +10,7 @@ See [TESTING.md](TESTING.md) for validation coverage. Use an external destinatio
 
 ## Workspace
 
-The sidebar opens **Disk Analyzer**, **Explorer**, **Transfer**, and **Photo Audit**. Press **Alt+A** for Advanced or **Alt+1** through **Alt+4** to switch workspaces. Use **Advanced → Scan and snapshots** to open a saved scan or configure a multi-drive scan.
+The sidebar opens **Disk Analyzer**, **Explorer**, **Transfer**, and **Audit**. Press **Alt+A** for Advanced or **Alt+1** through **Alt+4** to switch workspaces. Use **Advanced → Scan and snapshots** to open a saved scan or configure a multi-drive scan.
 
 - **Disk Analyzer** opens the Flame graph by default on a fresh setup. Scroll to zoom around the pointer and use Shift+wheel to scroll vertically. **View layout** also offers the file treemap, category map, sunburst, and pane arrangement.
 - **Explorer** ranks folders by total size, then files by size. Click the + or − beside a folder or double-click its label to open or close that branch. Use More depth or Less depth to change the whole map and Fit graph to show it in the window. Folder options can expand all branches within the graph’s 10,000-node and 64-layer limits. Select **…** to reveal 47 more entries at a time. Scroll to zoom, drag empty space to pan, drag a node to move it, and right-click a node to add a session note. Node colors identify PDF, PowerPoint, Word, Excel, images, and other files. A folder uses the most common type among its immediate files.
@@ -20,21 +20,33 @@ The sidebar opens **Disk Analyzer**, **Explorer**, **Transfer**, and **Photo Aud
 
 Transfer accepts Windows filesystem paths on local disks, removable drives, mounted sync folders, mapped network drives, and direct network shares. Shell-only items such as phone MTP folders and ZIP contents need to be copied or extracted to a filesystem folder first. Cloud files marked online-only need to be downloaded before transfer.
 
-Explorer and Photo Audit export timestamped UTF-8 TSV lists. The header records the source folder name and creation timestamp. Entries store relative paths, with an optional relative output path for flattened photo samples. Transfer validates the chosen root and rejects unsafe paths and incomplete lists. Earlier absolute-path lists can still be imported.
+Explorer and Photo Audit export timestamped UTF-8 TSV lists. Current filing lists record the source folder name, creation time, volume serial and directory file index. Entries store relative paths, with an optional relative output path for flattened photo samples. Transfer validates the chosen root and rejects unsafe paths and incomplete lists. Earlier absolute-path lists can still be imported.
 
 **Transfer** opens with the most recently exported list, its source folder, and the last destination. Use **A** to change the source, **B** to import a different list or change the copy method, and **C** to change the destination. Start the copy when the choices are correct.
 
-Each job records SHA-256 verification in its receipt and keeps a history file at the destination. When you import a list again, DriveToolkit skips an entry if an earlier verified copy still matches the current source and the recorded hash. Use **B → Check filing list against destination** to check history without copying files. Keep the job folders and their history files to preserve these checks across restarts. A missing or changed previous copy is eligible to be copied into a new job.
+Each job records SHA-256 verification in its receipt and keeps a history file at the destination. When you import a list again, DriveToolkit skips an entry if an earlier verified copy uses the requested layout and still matches the current source and the recorded hash. Use **B → Check filing list against destination** to check history without copying files. Keep the job folders and their history files to preserve these checks across restarts. A missing or changed previous copy is eligible to be copied into a new job.
 
 ## Save and reopen an inventory
 
 Use **Save inventory** and **Open inventory** in Disk Analyzer. The default TXT snapshot includes a completion marker so DriveToolkit can reject an interrupted save. Existing CSV and JSON scan snapshots are supported. Opening a snapshot checks up to 512 existing local file records for size and timestamp differences or missing files. Choose **Refresh from disk** if you need the current view, including new files. Use **Advanced → Scan and snapshots → Export Inventory Package** to create the detailed reports below.
 
-## Photo Audit
+## Photo Audit in the Audit workspace
 
 Explorer and Photo Audit open the current Disk Analyzer scan or saved inventory. Use Folder options to focus a subfolder. The photo folder map displays directories and image files with thumbnails when available. Scroll over a folder to adjust the sampling rate for that layer in 5-point steps. Ctrl+wheel zooms in Photo Audit. **Folder options** can add or remove an extra layer at a selected folder to give its contents a separate sampling depth.
 
 Use **Preview sample** to hide unselected images. **Export photo list** records the same sample, including selected images in branches outside the visible page. In **Folder options**, choose the original folder structure or choose how many folder layers to keep when copying. Zero puts all selected images in one folder. When flattening produces duplicate filenames, DriveToolkit adds a numeric suffix. Open Transfer to copy the exported sample. The JPEG audit registers remain available under **Folder options**.
+
+## PC Retirement
+
+1. Scan the old drive or open its saved inventory. For a scan with several roots, focus one filesystem folder in Explorer.
+2. Open **Advanced → PC Retirement · Export AI Review Package**. Start with `AI_Summary.md`. The complete inventory and heuristic suggestions contain real paths, so review them before sharing.
+3. Copy `Recovery_Selection.template.tsv` and insert exact relative file paths from the package. Under **Advanced → PC Retirement · Import recovery selection**, review match counts and examples, then save the matched filing list and open Transfer. Pick the destination and confirm the copy there.
+
+Use UTF-8 TSV. Preserve the first line, the `root` line and the last line of the template. Insert each selected file on a row starting with `F`, followed by a tab and the exact, unquoted `relative_path` from the package. Use Windows backslashes. Keep the original until an independent backup check confirms the data you need.
+
+To generate the package from a script, run `DriveToolkit-portable.exe /aireviewto "D:\NewReview" "C:\Source"`. The output directory must be new. Exit code 2 means the export records incomplete scan coverage.
+
+Random sampling creates `Sample-plan.tsv` before copying. Import that file to rerun the same sample. Copies preserve only the primary stream and file creation and modification times. The job receipt and verified history describe the files produced.
 
 ## Export schema
 

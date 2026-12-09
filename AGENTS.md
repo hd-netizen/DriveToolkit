@@ -1,6 +1,6 @@
 # DriveToolkit development
 
-- Follow REQUIREMENTS.md, ARCHITECTURE.md and TESTING.md.
+- Use REQUIREMENTS.md for product requirements, ARCHITECTURE.md for current formats and boundaries, ROADMAP.md for delivery status and TESTING.md for validation gates.
 - Keep the WinDirStat history, GPL notices and credits. Track downstream modifications in UPSTREAM.md.
 - Reuse the native scanner, shared CItem inventory and desktop framework. Run scan work, hashing and report I/O off the UI thread.
 - Keep default workflows offline and non-destructive. Transfer code must preserve originals, reject unsafe paths, prevent silent overwrites and report failures.

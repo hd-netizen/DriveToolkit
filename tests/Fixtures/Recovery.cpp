@@ -418,6 +418,30 @@ void CheckTransfer(const std::wstring& fixture)
             [] { return false; }, {}, {source.wstring()});
         Require(replay.copied == 3 && replay.failed == 0, "replay copies the fixed sample without resampling");
     });
+    Test("external recovery selection accepts relative files and rejects traversal", [&]
+    {
+        const auto input = base / L"external-selection.tsv";
+        const auto write = [&](const fs::path& name, const std::wstring& relative)
+        {
+            std::ofstream stream(name, std::ios::binary | std::ios::noreplace);
+            stream << DriveToolkit::RecoverySelectionHeader << '\n' << "root\t"
+                << DriveToolkit::EncodeFilingPath(source.wstring()) << "\nF\t"
+                << DriveToolkit::EncodeFilingPath(relative) << '\n' << DriveToolkit::RecoverySelectionFooter << '\n';
+        };
+        const auto expected = (fs::path(L"sub") / chosen.filename()).wstring();
+        write(input, expected);
+        std::vector<std::wstring> rows;
+        DriveToolkit::VisitRecoverySelection(input.wstring(), source.wstring(),
+            [&](auto path) { rows.push_back(std::move(path)); }, [] { return false; });
+        Require(rows.size() == 1 && rows.front() == expected, "external Unicode path parsed exactly");
+        const auto bad = base / L"external-traversal.tsv";
+        write(bad, LR"(..\outside.txt)");
+        bool refused = false;
+        try { DriveToolkit::VisitRecoverySelection(bad.wstring(), source.wstring(),
+            [](const auto&) { throw std::logic_error("unsafe entry reached the importer"); }, [] { return false; }); }
+        catch (const std::system_error&) { refused = true; }
+        Require(refused, "external path cannot escape the selected root");
+    });
     Test("accept filesystem share paths and reject device paths and traversal", [&]
     {
         Require(DriveToolkit::IsFilingListPath(LR"(\\server\share)"), "UNC share root accepted");

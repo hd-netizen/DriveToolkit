@@ -1032,7 +1032,8 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
         {
             try
             {
-                const auto result = DriveToolkit::ExportInventory(*GetRootItem(), path);
+                const auto result = DriveToolkit::ExportInventory(*GetRootItem(), path,
+                    {.aiReview = CDirStatApp::Get()->IsAiReviewExport()});
                 ExitProcess(result == DriveToolkit::ReportResult::Complete ? 0 : 2);
             }
             catch (const std::exception&)

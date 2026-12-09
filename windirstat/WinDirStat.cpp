@@ -180,6 +180,7 @@ class CWinDirStatCommandLineInfo final
     bool m_malformedFlag = false;
     bool m_invalidPath = false;
     static constexpr std::wstring_view inventoryFlag = L"inventoryto";
+    static constexpr std::wstring_view aiReviewFlag = L"aireviewto";
     static constexpr std::wstring_view saveToFlag = L"saveto";
     static constexpr std::wstring_view saveDupesToFlag = L"savedupesto";
     static constexpr std::wstring_view savePermsToFlag = L"savepermsto";
@@ -234,9 +235,10 @@ private:
             {
                 m_malformedFlag = true;
             }
-            else if (m_pendingFlag == inventoryFlag)
+            else if (m_pendingFlag == inventoryFlag || m_pendingFlag == aiReviewFlag)
             {
                 CDirStatApp::Get()->m_inventoryPath = param;
+                CDirStatApp::Get()->m_aiReviewExport = m_pendingFlag == aiReviewFlag;
             }
             else if (m_pendingFlag == saveToFlag)
             {
@@ -317,7 +319,7 @@ private:
             return;
         }
         param = MakeLower(param);
-        static constexpr std::array operationFlags{ inventoryFlag, saveToFlag, saveDupesToFlag, savePermsToFlag, loadFromFlag };
+        static constexpr std::array operationFlags{ inventoryFlag, aiReviewFlag, saveToFlag, saveDupesToFlag, savePermsToFlag, loadFromFlag };
         if (std::ranges::contains(operationFlags, param))
         {
             if (!m_operationFlag.empty()) m_malformedFlag = true;

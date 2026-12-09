@@ -31,6 +31,18 @@ try {
     $exitCode = Invoke-Toolkit ('/inventoryto "{0}" "{1}"' -f $destination, $source)
     if ($exitCode -ne 0) { throw "Scan exited with code $exitCode" }
 
+    $review = Join-Path $fixture 'ai-review'
+    $reviewExit = Invoke-Toolkit ('/aireviewto "{0}" "{1}"' -f $review, $source)
+    if ($reviewExit -ne 0) { throw "AI review export exited with code $reviewExit" }
+    @('AI_Summary.md', 'Top_Level_Folders.csv', 'Folder_Inventory.csv', 'Important_Files.csv',
+      'Unclassified_Files.csv', 'All_Files.csv', 'Scan_Errors.txt', 'Recovery_Selection.template.tsv', 'Export_Manifest.json') |
+      ForEach-Object {
+          if (!(Test-Path -LiteralPath (Join-Path $review $_))) { throw "Missing AI review file $_" }
+      }
+    $reviewManifest = Get-Content -LiteralPath (Join-Path $review 'Export_Manifest.json') -Raw | ConvertFrom-Json
+    if ($reviewManifest.schema -ne 'drivetoolkit-ai-review/1' -or !$reviewManifest.export_complete) {
+        throw 'AI review export metadata is invalid'
+    }
     $snapshot = Join-Path $fixture 'inventory.txt'
     $exitCode = Invoke-Toolkit ('/saveto "{0}" "{1}"' -f $snapshot, $source)
     if ($exitCode -ne 0 -or (Get-Content -LiteralPath $snapshot -Tail 1) -cne '# DriveToolkit snapshot complete') {

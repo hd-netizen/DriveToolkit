@@ -1,11 +1,23 @@
 # Testing and release gates
 
-The **DriveToolkit portable builds** workflow compiles native x64 packages and exercises the portable scan and export on synthetic fixtures, including CSV special characters and Unicode filenames. CI artifacts are for validation. It also checks that an existing report file and output directory survive a second export, and that the legacy uninstall argument is rejected. The source guard can be run with `python tests/Test-SafetySurface.py`. Before distributing a release, complete the manual gates below.
+## Automated Windows checks
 
-For a local build with Visual Studio 2026, Desktop development with C++, and the Windows SDK, run `msbuild windirstat.sln /m /t:windirstat /p:Configuration=Release /p:Platform=x64`. Copy the resulting executable to a writable directory as DriveToolkit-portable.exe and run `tests/Test-DriveToolkitInventory.ps1 -Executable <path>` in PowerShell.
+The portable workflow builds native x64 and tests local filesystem copies, UNC transfers when the runner can provide SMB, traversal rejection, recursive destinations, case-insensitive output conflicts, layout-aware history, changed backups, cancellation during read-back, saved sample replay and recovery selection validation. The inventory and workspace smoke checks exercise synthetic Unicode data, empty and reopened inventories, AI Review export, and navigation. Workspace screenshots and any capture-unavailable notice are published as artifacts.
 
-Run the portable report and audit checks with `g++ -std=c++23 -Wall -Wextra -pedantic tests/ToolkitReportTests.cpp -o toolkit-report-tests && ./toolkit-report-tests`.
+Use Visual Studio 2026 with Desktop development with C++ and the Windows SDK.
 
-Before release, validate startup on clean offline Windows 10 and 11 without extra runtimes. Check normal and elevated scans, multiple roots, NTFS/FAT32/exFAT, Unicode, long paths, files over 4 GB, access-denied directories, junctions, symlinks, hard links and partial scans. Verify reopened snapshots, split exports, redaction, failed writes, cancelled reports, DPI and keyboard navigation. Verify cleanup shortcuts and context verbs are inaccessible.
+```powershell
+msbuild windirstat.sln /m /t:windirstat /p:Configuration=Release /p:Platform=x64
+./tests/Test-Recovery.ps1 -BuildOnly -Platform x64
+./intermediate/recovery-tests/x64/RecoveryTests.exe --output-safety <new-disposable-folder>
+./tests/Test-DriveToolkitInventory.ps1 -Executable <portable-executable>
+./tests/Test-WorkspaceLayout.ps1 -Executable <portable-executable> -PreviewDirectory <directory>
+```
 
-Exercise repeatable audit seeds, empty and singleton folders, 1% and 100%, eligible counts and population completeness. Future extraction must report missing selected files without substitution. Windows CI also checks SHA-256 against a known digest, cancellation during read-back, multiple buffer lengths, and retrying a missing file after it becomes available. Further transfer tests must include disconnected drives, insufficient capacity, FAT32 size limits, conflicts, interruptions, failed verification and retries.
+Run the production source guard with `python tests/Test-SafetySurface.py`. The portable report helper tests can be run with `g++ -std=c++23 -Wall -Wextra -pedantic tests/ToolkitReportTests.cpp -o toolkit-report-tests`.
+
+## Remaining manual gates
+
+Keep publishing passing builds as prereleases. Before declaring a stable release, validate on clean Windows 10 and 11 systems and physical USB and SD media. Test disconnect and reconnection, NTFS, FAT32, exFAT, OneDrive hydrated and online-only files, restricted SMB shares, long paths, Unicode, access-denied directories, junctions, symlinks and hard links. Exercise keyboard navigation and verify controls at 100%, 125%, 150% and 200% DPI, in light and dark, and in small and large windows. The runner's screenshot check does not substitute for those visual checks.
+
+Use synthetic data to measure scan, load, export, graph, search, memory, transfer and history throughput before major optimization. Run at 100,000 and 1,000,000 records, then 5,000,000 where the environment permits. Record fixture size, hardware and enabled options with results. Physical media throughput, large interactive inventories and an end-to-end backup reconciliation test remain open.

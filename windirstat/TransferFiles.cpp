@@ -707,6 +707,43 @@ void WriteRelativeFilingList(const std::wstring& root, const std::wstring& outpu
     list.close();
 }
 
+void VisitRecoverySelection(const std::wstring& filename, const std::wstring& root,
+    const std::function<void(std::wstring)>& visit, const std::function<bool()>& cancelled)
+{
+    const auto path = LongPath(filename);
+    const auto pins = PinDirectories(path.parent_path());
+    const Handle handle(CloseHandle, CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+        OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OPEN_NO_RECALL, nullptr));
+    if (!handle.IsValid()) Error();
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!GetFileInformationByHandle(handle, &info)) Error();
+    if ((info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ||
+        GetFileType(handle) != FILE_TYPE_DISK) Error(ERROR_INVALID_DATA);
+    std::ifstream input(path, std::ios::binary);
+    if (!input) Error(ERROR_OPEN_FAILED);
+    std::string line;
+    if (!ReadListLine(input, line)) Error(ERROR_INVALID_DATA);
+    if (line.starts_with("\xef\xbb\xbf")) line.erase(0, 3);
+    if (line != RecoverySelectionHeader || !ReadListLine(input, line) || !line.starts_with("root\t"))
+        Error(ERROR_INVALID_DATA, "The recovery selection header or root is missing");
+    const auto listedRoot = DecodeLine(std::string_view(line).substr(5));
+    if (PlainPath(listedRoot) != PlainPath(root))
+        Error(ERROR_BAD_PATHNAME, "The recovery selection does not match the open inventory folder");
+    while (!cancelled() && ReadListLine(input, line))
+    {
+        if (line == RecoverySelectionFooter)
+        {
+            if (ReadListLine(input, line)) Error(ERROR_INVALID_DATA);
+            return;
+        }
+        if (!line.starts_with("F\t")) Error(ERROR_INVALID_DATA, "Recovery rows must start with F and a tab");
+        auto relative = DecodeLine(std::string_view(line).substr(2));
+        if (!IsRelativeEntry(relative)) Error(ERROR_INVALID_NAME, "A recovery path is invalid or leaves the selected root");
+        visit(std::move(relative));
+    }
+    if (!cancelled()) Error(ERROR_INVALID_DATA, "The recovery selection is missing its completion line");
+}
+
 TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring& destinationPath,
     bool fromFilingList, const std::function<bool()>& cancelled, const TransferProgress& progress, const TransferOptions& options)
 {

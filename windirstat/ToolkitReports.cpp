@@ -168,6 +168,33 @@ const char* Category(std::wstring_view ext)
     return "other";
 }
 
+std::string ReviewReasons(const CItem& item, std::string_view category, std::wstring_view relative,
+    std::uint64_t now)
+{
+    std::string reasons;
+    const auto append = [&](std::string_view reason)
+    {
+        if (!reasons.empty()) reasons += " | ";
+        reasons += reason;
+    };
+    const auto name = MakeLower(item.GetName());
+    const auto context = MakeLower(std::wstring(relative));
+    if (category != "other") append(std::string("extension category: ") + std::string(category));
+    if (name.contains(L"invoice") || name.contains(L"contract") || name.contains(L"tax"))
+        append("record-like filename");
+    if (name.contains(L"backup") || name.contains(L"archive") || context.contains(L"\\backup\\"))
+        append("backup or archive indicator");
+    if (context.starts_with(L"users\\") || context.contains(L"\\users\\") ||
+        context.starts_with(L"documents\\") || context.contains(L"\\documents\\") ||
+        context.starts_with(L"desktop\\") || context.contains(L"\\desktop\\"))
+        append("user or document folder");
+    const auto modified = std::bit_cast<std::uint64_t>(item.GetLastChange());
+    constexpr auto threeYears = 3ull * 365 * 24 * 60 * 60 * 10'000'000;
+    if (!reasons.empty() && modified && modified <= now && now - modified <= threeYears)
+        append("modified in the past three years");
+    return reasons;
+}
+
 std::string Attributes(const CItem& item)
 {
     return item.GetAttributes() == INVALID_FILE_ATTRIBUTES ? "" :
@@ -237,17 +264,29 @@ bool WalkPhotoFolders(const CItem& root, CProgressDlg* progress, const auto& vis
 ReportResult ExportInventory(const CItem& root, const std::wstring& destination,
     const InventoryOptions& options, CProgressDlg* progress)
 {
+    if (options.aiReview && (options.redactPaths || !IsFilingListPath(root.GetPath())))
+        throw std::invalid_argument("An AI Review Package needs one filesystem folder and its real paths.");
     if (options.rowsPerPart == 0) throw std::invalid_argument("Rows per part must be positive.");
     const auto dir = CreateOutputDirectory(destination);
     const auto limit = options.rowsPerPart;
     constexpr auto fileColumns = "record_id,parent_id,drive_id,full_path,relative_path,parent_directory,name,extension,kind,logical_bytes,allocated_bytes,created_utc,modified_utc,attributes_hex,category,scan_status,hard_link_alias";
     ReportParts all(dir, "All_Files.csv", limit, fileColumns);
-    ReportParts folders(dir, "Directory_Summary.csv", limit,
+    ReportParts folders(dir, options.aiReview ? "Folder_Inventory.csv" : "Directory_Summary.csv", limit,
         "record_id,parent_id,drive_id,full_path,relative_path,parent_directory,name,kind,logical_bytes,accounted_allocated_bytes,created_utc,latest_scan_timestamp_utc,attributes_hex,scan_status,descendant_files,descendant_folders");
     ReportParts tree(dir, "Directory_Tree.txt", limit);
     ReportParts types(dir, "File_Types.csv", limit, "extension,category,files,logical_bytes");
     ReportParts largest(dir, "Largest_Files.csv", limit, "record_id,full_path,logical_bytes");
-    ReportParts recovery(dir, "Recovery_Candidates.csv", limit, std::string(fileColumns) + ",recovery_priority,recovery_reason");
+    ReportParts recovery(dir, options.aiReview ? "Important_Files.csv" : "Recovery_Candidates.csv", limit,
+        std::string(fileColumns) + ",recovery_priority,recovery_reason");
+    std::optional<ReportParts> topFolders, unclassified;
+    if (options.aiReview)
+    {
+        topFolders.emplace(dir, "Top_Level_Folders.csv", limit, "relative_path,logical_bytes,files,folders,scan_status");
+        unclassified.emplace(dir, "Unclassified_Files.csv", limit, fileColumns);
+    }
+    FILETIME reviewTime{};
+    GetSystemTimeAsFileTime(&reviewTime);
+    const auto reviewStart = std::bit_cast<std::uint64_t>(reviewTime);
     ReportParts errors(dir, "Scan_Errors.txt", limit);
 
     struct ExtensionStats { std::uint64_t files = 0; std::uint64_t bytes = 0; };
@@ -265,6 +304,7 @@ ReportResult ExportInventory(const CItem& root, const std::wstring& destination,
         if (!IsInventoryEntry(item)) return true;
         if (progress != nullptr) progress->Increment();
         const auto* excluded = Exclusion(item);
+        if (options.aiReview && item.SupportsFilesystemApis() && item.IsTypeOrFlag(ITRP_CLOUD)) excluded = nullptr;
         const auto result = item.GetScanResult();
         const auto rawPath = !redact && item.SupportsFilesystemApis() && !item.IsTypeOrFlag(ITF_WSL) ?
             item.GetPath() : std::wstring{};
@@ -286,14 +326,19 @@ ReportResult ExportInventory(const CItem& root, const std::wstring& destination,
         const auto parentPath = path.empty() || item.IsScanRoot() || item.GetParent() == nullptr ?
             "" : Utf8(item.GetParent()->GetPath());
         const auto name = path.empty() ? "" : Utf8(item.GetName());
+        const auto relative = options.aiReview && !rawPath.empty() ?
+            std::filesystem::path(rawPath).lexically_relative(root.GetPath()).wstring() : std::wstring{};
         const auto leading = std::format("{},{},{},{},{},{},{}",
             CsvField(id), CsvField(parentId), CsvField(path.empty() ? "" : Volume(item, rawPath)),
-            CsvField(path), CsvField(path.empty() ? "" : RelativePath(item, rawPath)), CsvField(parentPath), CsvField(name));
+            CsvField(path), CsvField(path.empty() ? "" : options.aiReview ? Utf8(relative) : RelativePath(item, rawPath)), CsvField(parentPath), CsvField(name));
         const auto bytes = item.GetSizeLogical();
         const auto modified = Timestamp(item.GetLastChange());
         const auto attributes = Attributes(item);
         if (IsDirectory(item))
         {
+            if (topFolders && depth == 1)
+                topFolders->Write(std::format("{},{},{},{},{}", CsvField(Utf8(relative)),
+                    bytes, item.GetFilesCount(), item.GetFoldersCount(), status));
             folders.Write(std::format("{},{},{},{},,{},{},{},{},{}", leading,
                 item.IsTypeOrFlag(IT_DRIVE) ? "drive" : "directory", bytes,
                 item.HasSizePhysical() ? std::to_string(item.GetSizePhysical()) : "", modified, attributes,
@@ -317,7 +362,13 @@ ReportResult ExportInventory(const CItem& root, const std::wstring& destination,
                 logicalBytes += bytes;
                 biggest.push({ bytes, id, path });
                 if (biggest.size() > 1000) biggest.pop();
-                if (category != "other")
+                if (options.aiReview)
+                {
+                    const auto reasons = ReviewReasons(item, category, relative, reviewStart);
+                    if (!reasons.empty()) recovery.Write(row + ",review," + CsvField(reasons));
+                    else unclassified->Write(row);
+                }
+                else if (category != "other")
                     recovery.Write(row + ",review,extension-based classification");
             }
         }
@@ -340,7 +391,9 @@ ReportResult ExportInventory(const CItem& root, const std::wstring& destination,
     for (const auto& file : top | std::views::reverse)
         largest.Write(std::format("{},{},{}", CsvField(file.id), CsvField(file.path), file.size));
 
-    std::array reports{ &all, &folders, &tree, &types, &largest, &recovery, &errors };
+    std::vector reports{ &all, &folders, &tree, &types, &largest, &recovery, &errors };
+    if (topFolders) reports.push_back(&*topFolders);
+    if (unclassified) reports.push_back(&*unclassified);
     for (auto* report : reports) report->Finish();
     const bool filtered = CFiltering::IsFilterActive();
     const bool incomplete = scanErrors != 0 || exclusions != 0 || filtered || root.IsTypeOrFlag(ITF_SCANERROR);
@@ -354,12 +407,63 @@ ReportResult ExportInventory(const CItem& root, const std::wstring& destination,
         logicalBytes, scanErrors, exclusions, filtered ? "yes" : "no", recovery.Rows()));
     if (Cancelled(progress)) return ReportResult::Cancelled;
 
+    if (options.aiReview)
+    {
+        WriteText(dir / L"AI_Summary.md", std::format(
+            "# DriveToolkit AI Review Package\n\n"
+            "Inventory root: {}\n"
+            "Exported UTC: {}\n"
+            "Coverage: {}\n"
+            "File records: {}\n"
+            "Suggested files: {}\n"
+            "Unclassified files: {}\n\n"
+            "Suggestions use filenames, extensions, folder context and modification times. "
+            "They are heuristics and file contents were not inspected.\n\n"
+            "Review Top_Level_Folders.csv, Folder_Inventory.csv, Important_Files.csv and Unclassified_Files.csv. "
+            "All_Files.csv and its numbered parts are the full recorded file inventory. "
+            "Scan_Errors.txt lists limits and failures.\n\n"
+            "To make a recovery selection, copy Recovery_Selection.template.tsv. Keep its header, root and completion line. "
+            "Insert one row per requested file before the completion line. Each row is F, a tab, and an exact relative_path "
+            "from the inventory, with Windows backslashes and no quotes. Use UTF-8.\n\n"
+            "Review file paths for private information before sharing this package. "
+            "Retain the original storage until the backup has been independently checked.\n",
+            JsonString(Utf8(root.GetPath())), Now(), incomplete ? "limited or incomplete" : "enumerated inventory",
+            all.Rows(), recovery.Rows(), unclassified->Rows()));
+        WriteText(dir / L"Recovery_Selection.template.tsv", std::format("{}\nroot\t{}\n{}\n",
+            RecoverySelectionHeader, Utf8(root.GetPath()), RecoverySelectionFooter));
+    }
+    if (Cancelled(progress)) return ReportResult::Cancelled;
+
     PublishManifest(dir, L"Export_Manifest.json", std::format(
-        "{{\n  \"schema\": \"drivetoolkit-inventory/1\",\n  \"generated_utc\": {},\n  \"export_complete\": true,"
+        "{{\n  \"schema\": {},\n  \"generated_utc\": {},\n  \"export_complete\": true,"
         "\n  \"scope_limited\": {},\n  \"active_scan_filters_at_export\": {},\n  \"paths_redacted\": {},"
         "\n  \"encoding\": \"UTF-8\",\n  \"rows_per_part\": {},\n  \"summary\": \"Summary.txt\",\n  \"reports\": {}\n}}\n",
+        JsonString(options.aiReview ? "drivetoolkit-ai-review/1" : "drivetoolkit-inventory/1"),
         JsonString(Now()), incomplete, filtered, redact, limit, ReportsJson(reports)));
     return incomplete ? ReportResult::Partial : ReportResult::Complete;
+}
+
+RecoveryPreview PreviewRecoverySelection(const CItem& root, const std::wstring& filename, CProgressDlg* progress)
+{
+    RecoveryPreview result;
+    const auto scope = std::filesystem::path(root.GetPath());
+    CItem::ChildNameIndex index;
+    std::unordered_set<const CItem*> seen;
+    VisitRecoverySelection(filename, scope.native(), [&](std::wstring relative)
+    {
+        const auto path = (scope / relative).native();
+        const auto* item = root.FindItemByPath(path, false, IT_FILE, &index);
+        if (!item || !item->IsTypeOrFlag(IT_FILE) || item->GetPath() != path ||
+            (Exclusion(*item) && !item->IsTypeOrFlag(ITRP_CLOUD)))
+        {
+            if (++result.unmatched <= 8) result.unmatchedExamples += L"\n" + relative;
+            return;
+        }
+        if (!seen.insert(item).second) { ++result.duplicates; return; }
+        result.bytes += item->GetSizeLogical();
+        result.matched.push_back({path, {}});
+    }, [progress] { return Cancelled(progress); });
+    return result;
 }
 
 ReportResult ExportFilingList(std::vector<CItem*> roots, const std::wstring& scope, const std::wstring& filePath, CProgressDlg* progress)

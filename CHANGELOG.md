@@ -1,3 +1,14 @@
+## DriveToolkit 2.5.0 prerelease
+
+- Add PC Retirement commands under Advanced for AI Review Package export and recovery selection import.
+- Preview matching, unmatched and duplicate rows against the open inventory before handing a filing list to Transfer.
+
+## DriveToolkit 2.4.0
+
+- Add component-aware transfer boundaries, stronger filing-list identity, and layout-aware verified history.
+- Save a reproducible plan before sampling copies. Record job identities and disclose metadata preservation limits.
+- Label saved inventory data, retain folder-map selection across workspaces, and rename Photo Audit to Audit.
+
 ## DriveToolkit 2.2.0
 
 - Publish tested portable x64 builds on GitHub Releases.

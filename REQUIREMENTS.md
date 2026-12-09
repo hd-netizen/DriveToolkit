@@ -1,6 +1,6 @@
 # DriveToolkit requirements
 
-DriveToolkit is a portable native Windows disk inventory, recovery and audit toolkit. Target Windows 10 and 11 on x64 and x86 where practical. Default workflows work offline without installation, compulsory elevation, registration or telemetry.
+DriveToolkit is a portable native Windows disk inventory, recovery and audit toolkit. Target Windows 10 and 11 on x64. Revisit x86 if needed and practical. Default workflows work offline without installation, compulsory elevation, registration or telemetry.
 
 | Module | Requirements |
 | --- | --- |
@@ -11,8 +11,8 @@ DriveToolkit is a portable native Windows disk inventory, recovery and audit too
 | Transfer | Preview capacity and destination constraints. Preserve hierarchy and metadata, verify copies, handle conflicts, pause, resume, retry and report errors. Preserve source files. |
 | Audit | Preview and sample inventory, folders, searches or file lists. Support simple, fixed, percentage, stratified, systematic, date and filtered sampling. Record population, method, seed, parameters, selection and extraction results. |
 | Duplicate Finder | Staged size and hash checks, full SHA-256 verification, groups, exports and verified copy. Exclude hard-link aliases from reclaimable-space estimates. |
-| Discovery | Configurable metadata heuristics and priority suggestions linked to the copy queue. |
+| Discovery and PC Retirement | Reviewable metadata heuristics, a complete recorded inventory package, safe external selection import and backup reconciliation. Retain original storage until independently verified. |
 | Snapshots | Offline comparisons for additions, removals, modifications, growth and backups. Label heuristic matches and use hashes where available. |
 | Settings | Portable configuration and persistent layout preferences. |
 
-Support large drives with asynchronous scanning, background operations, streaming output, bounded resource usage and clear failure reporting. Validate using TESTING.md before publishing releases.
+Support large drives with asynchronous scanning, background operations, streaming output, bounded resource usage and clear failure reporting. Apply the prerelease and stable release gates in TESTING.md. ROADMAP.md tracks delivery against these requirements.

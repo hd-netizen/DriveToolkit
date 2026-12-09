@@ -1,11 +1,31 @@
 # DriveToolkit architecture
 
-The native shell uses WinDirStat’s CMainFrame, directory tree, file tabs, treemap and saved layout. CWinDirStatModel owns the shared CItem inventory. The scan engine selects a Finder implementation. CsvLoader keeps the upstream reopenable CSV/JSON snapshot format.
+## Inventory and selection
 
-ToolkitReports.cpp consumes the settled tree on a progress worker and emits the report package. Its iterative traversal keeps one frame per depth and uses scanner metadata. Export holds one summary entry per distinct extension and a bounded heap for the 1,000 largest files. Photo sampling sorts the direct JPEGs in one folder at a time. ReportSupport.h contains the platform-independent CSV, part writer and sampling logic.
+WinDirStat's native window, Finder implementations and CItem tree provide the scan inventory. CWinDirStatModel owns the tree and labels opened snapshots in the workspace. Changing workspaces does not start a scan. Explorer's folder map keeps selection across workspace switches within one inventory. The detailed file list still has its own selection.
 
-The workspace sidebar exposes the everyday inventory, recovery and photo audit flows. The Advanced popup groups the remaining scan, diagnostics, visualization and settings commands. Built-in mutating cleanup commands are disconnected from menus, hotkeys and command routes. Reuse the existing appearance and DPI infrastructure when adding the next module.
+Inventory reports and filing-list exports consume the settled tree on a worker. The report walker retains one frame per depth. Split CSV writers buffer rows, while the largest-file report uses a bounded heap. Exact relative paths within a stated root identify files in the AI Review Package. These identifiers can change when a file moves.
 
-For transfer, use immutable selected-file records with source path, size, modified time, relative destination and job state. A filesystem boundary verifies containment, media identity and output integrity. Persist conflict, failure and verification state in the queue. Audit and discovery should both feed this queue.
+## Interchange
 
-The folder map operates on the settled inventory and uses a bounded branched view with three children per parent per page. Filing lists contain explicit absolute local file paths and a completion marker. The transfer writer opens originals read-only, verifies output sizes and publishes a new filename after a successful copy. Folder copies walk the live filesystem without following reparse points; filing list copies read only the specified files.
+| Format | Use and validation |
+| --- | --- |
+| Inventory report v1 | Detailed split CSV reports and JSON export manifest. |
+| Scan snapshot TXT, CSV or JSON | Reopen the recorded inventory. TXT requires a completion marker. A sample of existing entries can be checked against live paths. |
+| Filing list v3 | UTF-8 TSV with folder name, creation time, volume serial and directory file index. Relative F and D rows can specify an output layout. Footer required. Transfer also reads v1 absolute paths and v2 relative lists. |
+| Recovery selection v1 | UTF-8 TSV with one declared inventory root, exact relative file rows and a footer. Advance to Transfer after matching against the open inventory and confirming the preview. |
+| AI Review Package v1 | Metadata-based suggestions and the complete recorded inventory. Export manifest is the completion marker. |
+| Transfer job v1 | Directory name is the job ID. Job.tsv records available filesystem identities and preservation scope. The receipt reports outcomes. The history records the verified primary stream hash and the output layout. |
+| Sample plan | Filing list v3 plus an algorithm, seed and percentage record. The completed plan is published before copy begins. |
+
+## Transfer boundary
+
+Transfer pins directory handles and opens source files read-only. Component-aware containment and directory identity checks help detect paths outside an approved root and recursive copies. Drive-letter and UNC paths use the same validation. Junctions and symlinks are excluded from this copy workflow. Cloud files that require a recall must be downloaded separately.
+
+A new file is written under a unique partial name, flushed, read back and compared by SHA-256 before it is renamed without replacement. Cancellation can leave a partial file in the job directory. A verified copy is recorded only after publication. Reuse of prior copies requires the requested output layout and matching source and output digests. The copy mode preserves the primary data stream and file creation and modification times. Alternate streams, ACLs, ownership, extended attributes and other file or directory metadata are outside its guarantee.
+
+The current job files use exclusive creation, completion markers and append-only verified history per job. This preserves portability and allows audit and recovery output to enter the same pipeline. Persistent resume, per-file transactional state, multi-drive assignments and history indexing belong to the next transfer milestone. Evaluate a versioned append journal with atomic checkpoints before adopting SQLite. If recovery or indexed queries require a database, prefer a single portable store with crash-recovery tests.
+
+## Safety surface
+
+Upstream mutating cleanup routes and menu entries remain disconnected. Source checks prevent their reintroduction through common cleanup IDs and filesystem mutation APIs. Recovery writes copies to a separate output location. Neither a successful report nor a completed copy is a disposal decision.

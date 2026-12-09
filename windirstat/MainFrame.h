@@ -254,6 +254,7 @@ public:
     bool ShowsExplorer() const;
     void SelectWorkspace(UINT page);
     void ShowAdvancedMenu();
+    void RunRetirementAssistant(bool importSelection);
     void ShowExplorerTab(FileTab tab);
     void OnUpdateWorkspaceTreemap(CCmdUI* action) const;
     void LayoutClient(const CRect& client) override;

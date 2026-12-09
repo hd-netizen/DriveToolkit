@@ -18,6 +18,12 @@ inline constexpr std::string_view IdentityFilingListHeader = "DriveToolkit Filin
 
 inline constexpr std::string_view FilingListFooter = "DriveToolkit Filing List End";
 
+inline constexpr std::string_view RecoverySelectionHeader = "DriveToolkit Recovery Selection v1";
+inline constexpr std::string_view RecoverySelectionFooter = "DriveToolkit Recovery Selection End";
+
+void VisitRecoverySelection(const std::wstring& filename, const std::wstring& root,
+    const std::function<void(std::wstring)>& visit, const std::function<bool()>& cancelled);
+
 using TransferProgress = std::function<void(bool verifying, std::uint64_t done, std::uint64_t size)>;
 
 struct TransferResult

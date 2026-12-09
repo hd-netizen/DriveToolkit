@@ -1,12 +1,13 @@
 # DriveToolkit roadmap
 
-DriveToolkit 2.0 is the x64 verified-transfer iteration. The earlier planning milestones below describe feature scope. Multi-drive jobs, persistent resume and the manual compatibility gates remain open.
+2.3.4 established portable Windows x64 publishing, Analyzer and snapshot reuse, the Explorer graph, Photo Audit and copy-only Transfer. The v2.4 changes prioritize transfer safety and make the report, selection and job boundaries explicit. The first v2.5 workflow builds on these changes and reuses the current scanner and report engine.
 
-| Version | Work |
+| Version | Scope and status |
 | --- | --- |
-| 0.1 Disk Inventory | Baseline and branding, native analyzer, local inventory package, portable builds. Validate on Windows 10 before release. The Photo Cleaner JPEG sampler is an early audit feature. |
-| 0.2 Recovery and Transfer | Verified copy jobs and safe path resolution. Validate capacity, conflicts, reparse containment, media identity and interruption recovery. Connect recovery lists to the copy queue. |
-| 0.3 Audit | Generic populations and filters, additional sampling strategies, replay and copy-only extraction through the transfer queue. |
-| 0.4 Discovery | Configurable recovery priorities, duplicate verification and expanded file search. |
-| 0.5 Snapshots | Snapshot comparison and backup completeness. |
-| 1.0 Integrated toolkit | Unified navigation, performance benchmarks and complete Windows compatibility validation. |
+| 2.4 | Transfer checks, layout-aware history, reproducible saved sample plans, saved inventory labeling and documentation consolidation. |
+| 2.5 | Initial PC Retirement commands under Advanced, AI Review Package, recovery selection preview and Transfer handoff. Next add configurable rules, per-entry live comparison and formal backup reconciliation. |
+| 2.6 | Persistent transfer plans and per-file status, preflight totals, speed, pause, restart and removable drive resume, and multiple destinations. |
+| 2.7 | General Audit with all file types, fixed count, stratified and systematic sampling, date and custom strata, and population and extraction records. Retain Photo Audit. |
+| 2.8 | Tree, table and gallery views over shared Explorer selection. Add richer filters, complete selection summaries, keyboard and DPI refinement. |
+| 2.9 | Snapshot comparison, backup reconciliation and richer discovery. |
+| 3.0 | Stable integrated toolkit after the required manual Windows and removable storage gates in TESTING.md. |

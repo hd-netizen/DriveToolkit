@@ -10,12 +10,13 @@ forbidden = re.compile(
     r"|->(?:DeleteItems|MoveItems|RunUserDefinedCleanup)\s*\("
     r"|\b(?:std::filesystem|fs)::remove(?:_all)?\s*\(|\b__NR_unlinkat\b|\brm\s+-[rf]"
 )
+cleanup_command = re.compile(r"\b(?:ID_CLEANUP_|ID_USERDEFINEDCLEANUP)[A-Z0-9_]+\b")
 failures = []
 for path in root.rglob("*"):
     if path.suffix not in {".cpp", ".h", ".rc"}:
         continue
     for line_number, line in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), 1):
-        if match := forbidden.search(line):
+        if match := forbidden.search(line) or (path.name != "resource.h" and cleanup_command.search(line)):
             failures.append(f"{path.relative_to(root)}:{line_number}: {match.group()}")
 
 if failures:

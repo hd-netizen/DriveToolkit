@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include "TransferFiles.h"
 
 class CItem;
 class CProgressDlg;
@@ -16,6 +17,7 @@ struct InventoryOptions
 {
     unsigned rowsPerPart = 250000;
     bool redactPaths = false;
+    bool aiReview = false;
 };
 
 struct PhotoAuditOptions
@@ -30,6 +32,15 @@ struct PhotoAuditCounts
     std::uint64_t selected = 0;
     std::uint64_t singletonFolders = 0;
 };
+
+struct RecoveryPreview
+{
+    std::vector<PlannedCopy> matched;
+    std::uint64_t bytes = 0, unmatched = 0, duplicates = 0;
+    std::wstring unmatchedExamples;
+};
+
+RecoveryPreview PreviewRecoverySelection(const CItem& root, const std::wstring& filename, CProgressDlg* progress);
 
 enum class ReportResult { Complete, Partial, Cancelled };
 

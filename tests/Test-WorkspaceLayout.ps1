@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory)][string]$Executable,
-    [string]$PreviewDirectory
+    [string]$PreviewDirectory,
+    [switch]$Dark
 )
 
 $ErrorActionPreference = 'Stop'
@@ -11,7 +12,7 @@ $process = $null
 try {
     $app = Join-Path $fixture 'DriveToolkit-portable.exe'
     Copy-Item -LiteralPath $Executable -Destination $app
-    "[Options]`r`nShowElevationPrompt=0`r`nAutoElevate=0" |
+    "[Options]`r`nShowElevationPrompt=0`r`nAutoElevate=0`r`nDarkMode=$([int][bool]$Dark)" |
         Set-Content -LiteralPath (Join-Path $fixture 'DriveToolkit-portable.ini') -Encoding ascii
     $samples = @{ 'Video.mp4' = 920; 'Photo.jpg' = 480; 'Backup.zip' = 420
         'Document.txt' = 250; 'App.msi' = 180; 'Other.bin' = 110 }
@@ -41,6 +42,7 @@ public static class WorkspaceUi {
     }
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr window, IntPtr insertAfter,
         int x, int y, int cx, int cy, uint flags);
+    [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr window);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect rect);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr window, IntPtr dc, uint flags);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessageTimeout(
@@ -90,7 +92,12 @@ public static class WorkspaceUi {
             New-Item -ItemType Directory -Path $PreviewDirectory -Force | Out-Null
             $bitmap.Save([IO.Path]::GetFullPath((Join-Path $PreviewDirectory $name)), [Drawing.Imaging.ImageFormat]::Png)
         }
-        catch { Write-Warning "Workspace preview unavailable. $_" }
+        catch {
+            $message = "Workspace preview unavailable for ${name}. $_"
+            Write-Warning $message
+            New-Item -ItemType Directory -Path $PreviewDirectory -Force | Out-Null
+            Add-Content -LiteralPath (Join-Path $PreviewDirectory 'capture-unavailable.txt') -Value $message
+        }
         finally {
             if ($graphics) { $graphics.Dispose() }
             if ($bitmap) { $bitmap.Dispose() }
@@ -133,7 +140,21 @@ public static class WorkspaceUi {
     # Dispatch the standard button-click notification through the native frame.
     if (![WorkspaceUi]::IsWindowVisible($openInventory)) { throw 'Open inventory is missing.' }
     if (![WorkspaceUi]::IsWindowVisible($layout)) { throw 'View layout is missing.' }
+    if ($PreviewDirectory) {
+        New-Item -ItemType Directory -Path $PreviewDirectory -Force | Out-Null
+        "DPI=$([WorkspaceUi]::GetDpiForWindow($window)) Dark=$Dark" |
+            Set-Content -LiteralPath (Join-Path $PreviewDirectory 'display.txt')
+    }
     Save-WorkspacePreview 'disk-analyzer.png'
+    [void][WorkspaceUi]::SetWindowPos($window, [IntPtr]::Zero, 20, 20, 680, 530, 0x0014)
+    $openRect = [WorkspaceUi+Rect]::new()
+    $layoutRect = [WorkspaceUi+Rect]::new()
+    Wait-For {
+        [WorkspaceUi]::GetWindowRect($openInventory, [ref]$openRect) -and
+        [WorkspaceUi]::GetWindowRect($layout, [ref]$layoutRect) -and $openRect.Right -le $layoutRect.Left
+    }
+    Save-WorkspacePreview 'disk-analyzer-compact.png'
+    [void][WorkspaceUi]::SetWindowPos($window, [IntPtr]::Zero, 20, 20, 940, 725, 0x0014)
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33014, $advanced)
     Wait-For { [WorkspaceUi]::FindWindowEx([IntPtr]::Zero, [IntPtr]::Zero, '#32768', $null) -ne [IntPtr]::Zero }
     [void][WorkspaceUi]::PostMessage($window, 0x001F, [IntPtr]::Zero, [IntPtr]::Zero)
@@ -146,6 +167,7 @@ public static class WorkspaceUi {
     Save-WorkspacePreview 'transfer.png'
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33004, $audit)
     Wait-For { ![WorkspaceUi]::IsWindowVisible($scan) -and (Get-ControlText $export) -eq 'Export photo list' -and [WorkspaceUi]::IsWindowVisible($folderMap) }
+    Save-WorkspacePreview 'audit.png'
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33002, [IntPtr]::Zero)
     Wait-For { (Get-ControlText $scan) -eq 'Find files' -and [WorkspaceUi]::IsWindowVisible($folderMap) }
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33017, $layer)
