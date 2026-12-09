@@ -300,7 +300,7 @@ void CheckTransfer(const std::wstring& fixture)
         const std::string receipt{std::istreambuf_iterator<char>(report), {}};
         Require(receipt.find("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad") != receipt.npos,
             "published digest matches SHA-256 of abc");
-        Require(receipt.ends_with("completed,,,,,\n"), "receipt has completion record");
+        Require(receipt.ends_with("completed,,,,,,\n"), "receipt has completion record");
         bool stop = false;
         const auto interrupted = DriveToolkit::CopySelection(single.wstring(), target.wstring(), false,
             [&] { return stop; }, [&](bool verifying, auto, auto) { stop = verifying; });

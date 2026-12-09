@@ -41,6 +41,7 @@ private:
         CRect hit, disclosure;
         bool expanded = false, expandable = false;
         COLORREF color = 0;
+        std::uint64_t size = 0;
         bool dummy = false;
         int sampleLayer = 0;
     };

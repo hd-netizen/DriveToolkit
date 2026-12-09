@@ -20,15 +20,49 @@ namespace fs = std::filesystem;
 using Handle = SmartPointer<HANDLE, decltype(&CloseHandle)>;
 constexpr std::wstring_view LongPrefix = L"\\\\?\\";
 
-[[noreturn]] void Error(const DWORD error = GetLastError())
+std::string FailureReason(DWORD code)
 {
-    throw std::system_error(static_cast<int>(error), std::system_category());
+    switch (code)
+    {
+    case ERROR_FILE_NOT_FOUND: return "The file is missing or was renamed";
+    case ERROR_PATH_NOT_FOUND: return "The folder is missing or its drive is disconnected";
+    case ERROR_BAD_PATHNAME: return "The source folder does not match the filing list";
+    case ERROR_INVALID_DATA: return "The filing list is corrupt, incomplete, or contains an invalid row";
+    case ERROR_INVALID_NAME: return "The path is invalid or uses an unsupported format";
+    case ERROR_ACCESS_DENIED: return "Access was denied";
+    case ERROR_CANT_ACCESS_FILE: return "The path uses an unsupported link or reparse point";
+    case ERROR_SHARING_VIOLATION:
+    case ERROR_LOCK_VIOLATION: return "Another process has locked the file";
+    case ERROR_DISK_FULL:
+    case ERROR_HANDLE_DISK_FULL: return "The destination is out of space";
+    case ERROR_FILE_TOO_LARGE: return "The file exceeds the destination filesystem's size limit";
+    case ERROR_FILE_OFFLINE: return "The cloud file must be downloaded first";
+    case ERROR_FILE_EXISTS:
+    case ERROR_ALREADY_EXISTS: return "A file or folder already exists at the output path";
+    case ERROR_WRITE_PROTECT: return "The destination is write protected";
+    case ERROR_BAD_NETPATH:
+    case ERROR_NETNAME_DELETED:
+    case ERROR_BAD_NET_NAME: return "The network share is unavailable";
+    case ERROR_NOT_READY:
+    case ERROR_DEVICE_NOT_CONNECTED: return "The storage device is disconnected or not ready";
+    case ERROR_CRC: return "The copied bytes failed verification";
+    case ERROR_OPEN_FAILED: return "The file could not be opened";
+    default: return std::format("Windows error {}", code);
+    }
 }
 
-std::wstring_view DosPath(std::wstring_view path)
+[[noreturn]] void Error(const DWORD error = GetLastError(), const char* reason = "")
 {
+    throw std::system_error(static_cast<int>(error), std::system_category(), *reason ? reason : FailureReason(error));
+}
+
+constexpr std::wstring_view LongUncPrefix = L"\\\\?\\UNC\\";
+
+std::wstring PlainPath(std::wstring_view path)
+{
+    if (path.starts_with(LongUncPrefix)) return L"\\\\" + std::wstring(path.substr(LongUncPrefix.size()));
     if (path.starts_with(LongPrefix)) path.remove_prefix(LongPrefix.size());
-    return path;
+    return std::wstring(path);
 }
 
 bool IsSafeComponent(std::wstring_view name)
@@ -53,24 +87,41 @@ Handle OpenDirectory(const fs::path& path)
     if (!handle.IsValid()) Error();
     BY_HANDLE_FILE_INFORMATION info{};
     if (!GetFileInformationByHandle(handle, &info)) Error();
-    if ((info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0 ||
-        ((info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 && !IsCloudPlaceholder(handle)))
-        Error(ERROR_ACCESS_DENIED);
+    if (!(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) Error(ERROR_DIRECTORY);
+    if ((info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && !IsCloudPlaceholder(handle))
+        Error(ERROR_CANT_ACCESS_FILE);
     return handle;
+}
+
+size_t RootLength(std::wstring_view path)
+{
+    if (path.size() >= 3 && path[1] == L':' && path[2] == L'\\' &&
+        ((path[0] >= L'A' && path[0] <= L'Z') || (path[0] >= L'a' && path[0] <= L'z')))
+        return 3;
+    if (!path.starts_with(L"\\\\")) return 0;
+    const auto serverEnd = path.find(L'\\', 2);
+    if (serverEnd == path.npos || !IsSafeComponent(path.substr(2, serverEnd - 2))) return 0;
+    const auto shareEnd = path.find(L'\\', serverEnd + 1);
+    const auto share = path.substr(serverEnd + 1, shareEnd == path.npos ? path.npos : shareEnd - serverEnd - 1);
+    if (!IsSafeComponent(share)) return 0;
+    return shareEnd == path.npos ? path.size() : shareEnd + 1;
 }
 
 fs::path LongPath(std::wstring_view path)
 {
     if (!IsFilingListPath(path)) Error(ERROR_INVALID_NAME);
-    return fs::path(std::wstring(LongPrefix) + std::wstring(DosPath(path)));
+    const auto plain = PlainPath(path);
+    if (plain.starts_with(L"\\\\")) return fs::path(std::wstring(LongUncPrefix) + plain.substr(2));
+    return fs::path(std::wstring(LongPrefix) + plain);
 }
 
 std::vector<Handle> PinDirectories(const fs::path& path)
 {
-    // Split the original drive path explicitly so extended and ordinary DOS paths behave alike.
-    auto rest = DosPath(path.native());
-    fs::path current(std::wstring(LongPrefix) + std::wstring(rest.substr(0, 3)));
-    rest.remove_prefix(3);
+    const auto plain = PlainPath(path.native());
+    const auto root = RootLength(plain);
+    if (!root) Error(ERROR_INVALID_NAME);
+    auto current = LongPath(std::wstring_view(plain).substr(0, root));
+    auto rest = std::wstring_view(plain).substr(root);
     std::vector<Handle> pins;
     pins.push_back(OpenDirectory(current));
     while (!rest.empty())
@@ -89,7 +140,7 @@ std::vector<Handle> OpenTransferFolder(const std::wstring& path, std::string_vie
     try { return PinDirectories(LongPath(path)); }
     catch (const std::system_error& failure)
     {
-        throw std::system_error(failure.code(), std::format("Opening {} folder {}", role, EncodeFilingPath(path)));
+        throw std::system_error(failure.code(), std::format("Opening {} folder {}. {}", role, EncodeFilingPath(path), FailureReason(failure.code().value())));
     }
 }
 
@@ -97,8 +148,10 @@ std::wstring Canonical(HANDLE handle)
 {
     DWORD flags = FILE_NAME_NORMALIZED | VOLUME_NAME_GUID;
     DWORD length = GetFinalPathNameByHandleW(handle, nullptr, 0, flags);
-    const bool useNetworkPath = !length && GetLastError() == ERROR_PATH_NOT_FOUND;
-    if (useNetworkPath)
+    const DWORD volumeError = length ? ERROR_SUCCESS : GetLastError();
+    const bool useFallback = volumeError == ERROR_PATH_NOT_FOUND || volumeError == ERROR_NOT_SUPPORTED ||
+        volumeError == ERROR_INVALID_FUNCTION;
+    if (useFallback)
     {
         // Mapped shares have a normalized UNC name but no local volume GUID.
         flags = FILE_NAME_NORMALIZED | VOLUME_NAME_DOS;
@@ -110,7 +163,18 @@ std::wstring Canonical(HANDLE handle)
     if (!actual) Error();
     if (actual >= length) Error(ERROR_INSUFFICIENT_BUFFER);
     result.resize(actual);
-    if (useNetworkPath && !result.starts_with(L"\\\\?\\UNC\\")) Error(ERROR_PATH_NOT_FOUND);
+    if (useFallback && !result.starts_with(LongUncPrefix))
+    {
+        // Some local filesystems have an NT device name without a volume GUID.
+        flags = FILE_NAME_NORMALIZED | VOLUME_NAME_NT;
+        const DWORD required = GetFinalPathNameByHandleW(handle, nullptr, 0, flags);
+        if (!required) Error();
+        result.resize(required);
+        const auto written = GetFinalPathNameByHandleW(handle, result.data(), required, flags);
+        if (!written) Error();
+        if (written >= required) Error(ERROR_INSUFFICIENT_BUFFER);
+        result.resize(written);
+    }
     if (!result.ends_with(L'\\')) result += L'\\';
     return result;
 }
@@ -121,7 +185,7 @@ std::string RootMetadata(const fs::path& root, HANDLE directory)
     if (!GetFileInformationByHandle(directory, &info)) Error();
     auto name = root.filename();
     if (name.empty()) name = root.parent_path().filename();
-    if (name.empty()) name = DosPath(root.native()).substr(0, 2);
+    if (name.empty()) name = fs::path(PlainPath(root.native())).root_name();
     return std::format("root\t{}\t{}", EncodeFilingPath(name.native()), std::bit_cast<std::uint64_t>(info.ftCreationTime));
 }
 
@@ -294,7 +358,7 @@ public:
                     GetFileType(oldCopy) != FILE_TYPE_DISK || HashFile(oldCopy) != digest) continue;
                 ++result.alreadyCopied;
                 receipt << "already_verified," << ReceiptField(source.native()) << ',' << ReceiptField(path.native()) <<
-                    ",," << digest << ",\n";
+                    ",," << digest << ",,\n";
                 return true;
             }
             catch (const std::system_error&) { continue; }
@@ -321,7 +385,7 @@ public:
             Error(ERROR_ACCESS_DENIED);
         if (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)
         {
-            if (!IsCloudPlaceholder(input)) Error(ERROR_ACCESS_DENIED);
+            if (!IsCloudPlaceholder(input)) Error(ERROR_CANT_ACCESS_FILE);
             constexpr DWORD unavailable = FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
             if (info.dwFileAttributes & unavailable) Error(ERROR_FILE_OFFLINE);
         }
@@ -379,7 +443,7 @@ public:
         ++result.copied;
         receipt << "verified," << ReceiptField(source.native()) << ',' << ReceiptField(finalName.native()) << ',' << size << ',';
         const auto text = DigestText(digest);
-        receipt << text << ",\n";
+        receipt << text << ",,\n";
         const auto relative = finalName.lexically_relative(result.outputFolder);
         history << EncodeFilingPath(source.native()) << '\t' << EncodeFilingPath(relative.native()) << '\t' << text << '\n';
         history.flush();
@@ -395,10 +459,10 @@ public:
             if (retryRoot.empty()) retryList << FilingListHeader << '\n';
             else retryList << RelativeFilingListHeader << '\n' << retryMetadata << '\n';
         }
-        if (retryRoot.empty()) retryList << EncodeFilingPath(DosPath(path)) << '\n';
+        if (retryRoot.empty()) retryList << EncodeFilingPath(PlainPath(path)) << '\n';
         else
         {
-            const auto relative = fs::path(DosPath(path)).lexically_relative(retryRoot).native();
+            const auto relative = fs::path(PlainPath(path)).lexically_relative(retryRoot).native();
             if (!IsRelativeEntry(relative)) return;
             retryList << "F\t" << EncodeFilingPath(relative);
             if (!layout.empty() && layout != relative) retryList << '\t' << EncodeFilingPath(layout);
@@ -414,18 +478,18 @@ public:
         if (!scope.empty())
         {
             const auto canonical = Canonical(sourcePins.back());
-            if (!canonical.starts_with(scope)) Error(ERROR_ACCESS_DENIED);
+            if (!canonical.starts_with(scope)) Error(ERROR_BAD_PATHNAME);
         }
         if (verifyOnly)
         {
             if (!directory) CopyFile(source, {}, {}, true);
             return;
         }
-        const auto plain = DosPath(source.native());
+        const auto plain = PlainPath(source.native());
         if (!layout.empty() && !IsFilingListPath(std::wstring(L"C:\\") + std::wstring(layout))) Error(ERROR_INVALID_NAME);
-        const fs::path relative = layout.empty()
-            ? fs::path(std::wstring(1, static_cast<wchar_t>(towupper(plain.front())))) / plain.substr(3)
-            : fs::path(layout);
+        const auto fallback = plain.starts_with(L"\\\\") ? fs::path(plain.substr(2)) :
+            fs::path(std::wstring(1, static_cast<wchar_t>(towupper(plain.front())))) / plain.substr(3);
+        const auto relative = layout.empty() ? fallback : fs::path(layout);
         auto parent = destination;
         std::vector<Handle> outputPins;
         for (const auto& component : relative.parent_path())
@@ -437,10 +501,12 @@ public:
         else CopyFile(source, parent, relative.filename());
     }
 
-    void CopyFolder(const fs::path& source, const fs::path& destination, unsigned randomPercent)
+    void CopyFolder(const fs::path& source, const fs::path& destination, unsigned randomPercent, HANDLE job)
     {
         std::mt19937 random(randomPercent ? std::random_device{}() : 0);
         std::uniform_int_distribution<unsigned> chance(1, 100);
+        BY_HANDLE_FILE_INFORMATION jobInfo{};
+        if (!GetFileInformationByHandle(job, &jobInfo)) Error();
         struct Frame { fs::directory_iterator it; fs::path destination; Handle input; Handle output; };
         std::vector<Frame> pending;
         pending.push_back({ fs::directory_iterator(source), destination, OpenDirectory(source), MakeDirectory(destination) });
@@ -464,6 +530,12 @@ public:
                 if (attributes & FILE_ATTRIBUTE_DIRECTORY)
                 {
                     auto input = OpenDirectory(path);
+                    BY_HANDLE_FILE_INFORMATION info{};
+                    if (!GetFileInformationByHandle(input, &info)) Error();
+                    if ((jobInfo.nFileIndexHigh || jobInfo.nFileIndexLow) &&
+                        jobInfo.dwVolumeSerialNumber == info.dwVolumeSerialNumber &&
+                        jobInfo.nFileIndexHigh == info.nFileIndexHigh && jobInfo.nFileIndexLow == info.nFileIndexLow)
+                        Error(ERROR_INVALID_PARAMETER, "The copy job folder appeared inside the source");
                     auto child = frame.destination / path.filename();
                     auto output = MakeDirectory(child);
                     pending.push_back({ fs::directory_iterator(path), std::move(child), std::move(input), std::move(output) });
@@ -482,8 +554,10 @@ public:
     void Failure(std::wstring_view path, int error)
     {
         ++result.failed;
-        receipt << "failed," << ReceiptField(path) << ",,,," << error << '\n';
-        if (result.failed <= 6) result.details += std::format(L"\n{} (Windows error {})", path, error);
+        const auto reason = FailureReason(static_cast<DWORD>(error));
+        const std::wstring description(reason.begin(), reason.end());
+        receipt << "failed," << ReceiptField(path) << ",,,," << error << ',' << ReceiptField(description) << '\n';
+        if (result.failed <= 6) result.details += std::format(L"\n{} — {} (Windows error {})", path, description, error);
     }
 
     TransferResult& result;
@@ -502,10 +576,10 @@ public:
 
 bool IsFilingListPath(std::wstring_view path)
 {
-    path = DosPath(path);
-    if (path.size() < 3 || path.size() >= 32760 || path[1] != L':' || path[2] != L'\\' ||
-        !((path[0] >= L'A' && path[0] <= L'Z') || (path[0] >= L'a' && path[0] <= L'z'))) return false;
-    path.remove_prefix(3);
+    const auto plain = PlainPath(path);
+    const auto root = RootLength(plain);
+    if (!root || plain.size() >= 32760) return false;
+    path = std::wstring_view(plain).substr(root);
     while (!path.empty())
     {
         const auto end = path.find(L'\\');
@@ -546,7 +620,7 @@ void WriteRelativeFilingList(const std::wstring& root, const std::wstring& outpu
     for (const auto& entry : entries)
     {
         if (cancelled()) return;
-        const auto relative = fs::path(DosPath(entry.source)).lexically_relative(DosPath(source.native())).native();
+        const auto relative = fs::path(PlainPath(entry.source)).lexically_relative(PlainPath(source.native())).native();
         if (!IsRelativeEntry(relative) || (!entry.relativePath.empty() && !IsRelativeEntry(entry.relativePath)))
             Error(ERROR_INVALID_NAME);
         list << (entry.directory ? "D\t" : "F\t") << EncodeFilingPath(relative);
@@ -593,20 +667,27 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
             throw std::system_error(static_cast<int>(code), std::system_category(),
                 "Opening filing list " + EncodeFilingPath(sourcePath));
         }
-        if ((info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0 ||
-            GetFileType(listPin) != FILE_TYPE_DISK) Error(ERROR_ACCESS_DENIED);
+        if ((info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || GetFileType(listPin) != FILE_TYPE_DISK)
+            Error(ERROR_INVALID_DATA, "The filing list must be a regular file");
+        if (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)
+        {
+            if (!IsCloudPlaceholder(listPin)) Error(ERROR_CANT_ACCESS_FILE);
+            constexpr DWORD unavailable = FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
+            if (info.dwFileAttributes & unavailable) Error(ERROR_FILE_OFFLINE);
+        }
         list.open(source, std::ios::binary);
         if (!list) Error(ERROR_OPEN_FAILED);
         if (!ReadListLine(list, line)) Error(ERROR_INVALID_DATA);
         if (line.starts_with("\xef\xbb\xbf")) line.erase(0, 3);
         relativeList = line == RelativeFilingListHeader;
         if (!relativeList && line != FilingListHeader) Error(ERROR_INVALID_DATA);
-        if (relativeList && (scopePins.empty() || !ReadListLine(list, line) ||
-            line != RootMetadata(LongPath(options.sourceScope), scopePins.back())))
-            Error(ERROR_BAD_PATHNAME);
         if (relativeList)
         {
-            transfer.retryRoot = DosPath(LongPath(options.sourceScope).native());
+            if (!ReadListLine(list, line) || !line.starts_with("root\t"))
+                Error(ERROR_INVALID_DATA, "The filing list has missing or invalid source-folder metadata");
+            if (scopePins.empty() || line != RootMetadata(LongPath(options.sourceScope), scopePins.back()))
+                Error(ERROR_BAD_PATHNAME);
+            transfer.retryRoot = PlainPath(LongPath(options.sourceScope).native());
             transfer.retryMetadata = line;
         }
         const auto entries = list.tellg();
@@ -626,8 +707,19 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
         sourcePins = OpenTransferFolder(sourcePath, "source");
         const auto original = Canonical(sourcePins.back());
         const auto target = Canonical(destinationPins.back());
+        BY_HANDLE_FILE_INFORMATION sourceInfo{};
+        if (!GetFileInformationByHandle(sourcePins.back(), &sourceInfo)) Error();
+        for (const auto& ancestor : destinationPins)
+        {
+            BY_HANDLE_FILE_INFORMATION info{};
+            if (!GetFileInformationByHandle(ancestor, &info)) Error();
+            if ((sourceInfo.nFileIndexHigh || sourceInfo.nFileIndexLow) &&
+                sourceInfo.dwVolumeSerialNumber == info.dwVolumeSerialNumber &&
+                sourceInfo.nFileIndexHigh == info.nFileIndexHigh && sourceInfo.nFileIndexLow == info.nFileIndexLow)
+                Error(ERROR_INVALID_PARAMETER, "The destination is inside the source folder");
+        }
         if (target.size() >= original.size() && _wcsnicmp(target.c_str(), original.c_str(), original.size()) == 0)
-            Error(ERROR_INVALID_PARAMETER);
+            Error(ERROR_INVALID_PARAMETER, "The destination is inside the source folder");
     }
 
     if (fromFilingList) transfer.LoadHistory(destination);
@@ -637,7 +729,7 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
     std::optional<Handle> jobPin;
     if (!options.verifyOnly)
     {
-        if (!CreateDirectoryW(job.c_str(), nullptr)) Error();
+        if (!CreateDirectoryW(job.c_str(), nullptr)) Error(GetLastError(), "Creating the job folder at the destination");
         result.outputFolder = job.native();
         jobPin.emplace(OpenDirectory(job));
         result.receiptPath = (job / (L"Transfer-receipt-" + UniqueName() + L".csv")).native();
@@ -645,7 +737,7 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
         if (!transfer.receipt) Error(ERROR_OPEN_FAILED);
         transfer.history.open(job / L"Verified-history.tsv", std::ios::binary | std::ios::noreplace);
         if (!transfer.history) Error(ERROR_OPEN_FAILED);
-        transfer.receipt << "status,source,destination,bytes,sha256,windows_error\n";
+        transfer.receipt << "status,source,destination,bytes,sha256,windows_error,reason\n";
     }
 
     if (fromFilingList)
@@ -677,7 +769,7 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
                 }
                 else path = DecodeLine(line);
                 if (!IsFilingListPath(path) || path.ends_with(L'\\')) Error(ERROR_INVALID_NAME);
-                if (seen.emplace(DosPath(path)).second)
+                if (seen.emplace(PlainPath(path)).second)
                 {
                     try { transfer.CopyListedFile(path, job, scope, layout, directory, options.verifyOnly); }
                     catch (const std::system_error&) { if (!directory && !options.verifyOnly) transfer.QueueRetry(path, layout); throw; }
@@ -705,16 +797,16 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
     }
     else
     {
-        const auto plain = DosPath(source.native());
+        const auto plain = PlainPath(source.native());
         fs::path name = fs::path(plain).filename();
         if (name.empty() && plain.size() > 3) name = fs::path(plain.substr(0, plain.size() - 1)).filename();
         if (name.empty()) name = std::wstring(1, plain.front());
-        try { transfer.CopyFolder(source, job / name, options.randomPercent); }
+        try { transfer.CopyFolder(source, job / name, options.randomPercent, *jobPin); }
         catch (const std::system_error& failure) { transfer.Failure(source.native(), failure.code().value()); }
     }
     result.cancelled = cancelled();
     if (options.verifyOnly) return result;
-    transfer.receipt << (result.cancelled ? "cancelled" : result.failed ? "completed_with_errors" : "completed") << ",,,,,\n";
+    transfer.receipt << (result.cancelled ? "cancelled" : result.failed ? "completed_with_errors" : "completed") << ",,,,,,\n";
     if (!result.retryListPath.empty())
     {
         transfer.retryList << FilingListFooter << '\n';

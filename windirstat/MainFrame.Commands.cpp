@@ -25,7 +25,7 @@ enum Workspace : UINT { Analyzer = 1, Explorer, Transfer, Audit };
 struct WorkspaceLabel { UINT id; const wchar_t* title; };
 constexpr std::array Workspaces{
     WorkspaceLabel{ Analyzer, L"Disk Analyzer" }, WorkspaceLabel{ Explorer, L"Explorer" },
-    WorkspaceLabel{ Transfer, L"Transfer" }, WorkspaceLabel{ Audit, L"Photo Audit" }
+    WorkspaceLabel{ Audit, L"Photo Audit" }, WorkspaceLabel{ Transfer, L"Transfer" }
 };
 constexpr UINT ScanButton = NavFirst + 10;
 constexpr UINT ExportButton = ScanButton + 1;
@@ -183,8 +183,12 @@ void CMainFrame::LayoutClient(const CRect& client)
     constexpr UINT position = SWP_NOZORDER | SWP_NOACTIVATE;
 
     for (size_t i = 0; i < m_navigation.size(); ++i)
-        m_navigation[i].SetWindowPos(nullptr, gutter / 2, top + ScaleForDpi(38) + static_cast<int>(i) * buttonHeight,
-            std::max(0, rail - gutter), buttonHeight, position);
+    {
+        const int stackedY = top + ScaleForDpi(38) + static_cast<int>(i) * buttonHeight;
+        const int y = Workspaces[i].id == Transfer ?
+            std::max(stackedY, client.bottom - gutter - buttonHeight) : stackedY;
+        m_navigation[i].SetWindowPos(nullptr, gutter / 2, y, std::max(0, rail - gutter), buttonHeight, position);
+    }
 
     const int actionsY = top + ScaleForDpi(56);
     const int primaryWidth = ScaleForDpi(130), actionHeight = ScaleForDpi(32);
@@ -623,8 +627,7 @@ void CMainFrame::RunTransfer(bool verifyOnly)
 
     if (!error.empty())
     {
-        ShowMessageBox(Handle(), L"Check the source, filing list and destination. For a folder copy, "
-            L"choose a destination outside the source folder.\n\n" + error +
+        ShowMessageBox(Handle(), error +
             (logged ? L"\n\nLog: " + GetAppFileName(L"log") : L"\n\nCould not write the portable log."),
             verifyOnly ? L"Destination check failed" : L"Copy failed", MB_OK | MB_ICONERROR);
         return;

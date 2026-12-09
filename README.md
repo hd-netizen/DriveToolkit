@@ -1,4 +1,4 @@
-# DriveToolkit 2.3.3
+# DriveToolkit 2.3.4
 
 DriveToolkit is a portable Windows disk inventory and data-discovery application based on WinDirStat. It uses the native scanner, treemap, directory tree, file statistics and search.
 
@@ -17,6 +17,8 @@ The sidebar opens **Disk Analyzer**, **Explorer**, **Transfer**, and **Photo Aud
 - Click a node to toggle it. Shift-click selects the visible range. Drag a box from empty space to add nodes, or Shift-drag to remove them. Ctrl-drag from empty space pans. Selecting a folder includes its descendants. Deselecting it clears selections below it. Use **Export filing list** when the selection is ready.
 
 ## Filing lists and Transfer
+
+Transfer accepts Windows filesystem paths on local disks, removable drives, mounted sync folders, mapped network drives, and direct network shares. Shell-only items such as phone MTP folders and ZIP contents need to be copied or extracted to a filesystem folder first. Cloud files marked online-only need to be downloaded before transfer.
 
 Explorer and Photo Audit export timestamped UTF-8 TSV lists. The header records the source folder name and creation timestamp. Entries store relative paths, with an optional relative output path for flattened photo samples. Transfer validates the chosen root and rejects unsafe paths and incomplete lists. Earlier absolute-path lists can still be imported.
 
