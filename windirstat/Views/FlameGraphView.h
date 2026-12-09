@@ -63,6 +63,8 @@ protected:
     bool m_updatingScrollBar = false;
     bool m_forceScrollBarVisible = false;
     int m_rowHeight = CFlameGraph::ROW_HEIGHT;
+    double m_pictureZoom = 1.0;
+    int m_scrollX = 0;
     int m_scrollPos = 0;
     int m_scrollWheelDeltaRemainder = 0;
     int m_fullHeight = 0;

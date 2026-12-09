@@ -8,6 +8,14 @@ class CFolderGraph final : public MessageTarget<CFolderGraph, CWnd>
 {
 public:
     void Reset();
+    void ResetViewport();
+    void SetPhotoMode(bool photos);
+    void TogglePreview();
+    void ToggleExtraLayer();
+    const auto& Rates() const { return m_rates; }
+    const auto& ExtraLayers() const { return m_extraLayers; }
+    static std::vector<const CItem*> SampleImages(const CItem& folder, unsigned percentage);
+    static bool IsPicture(const CItem& item);
     void ChangeLayer(bool expand);
     void FocusSelection();
     void ClearFocus();
@@ -26,18 +34,40 @@ private:
         bool folder, more = false;
         size_t offset = 0;
         CRect hit;
+        COLORREF color = 0;
+        bool dummy = false;
+        int sampleLayer = 0;
     };
     std::wstring m_scope;
     std::unordered_set<std::wstring> m_selection, m_hidden;
     std::unordered_map<std::wstring, size_t> m_pageOffsets;
     std::vector<Node> m_nodes;
+    std::unordered_map<std::wstring, bool> m_expanded;
+    std::unordered_map<std::wstring, CPoint> m_positions;
+    std::unordered_map<std::wstring, std::wstring> m_notes;
+    std::unordered_map<const CItem*, std::vector<const CItem*>> m_ranked;
+    std::unordered_set<std::wstring> m_extraLayers;
+    std::unordered_map<int, unsigned> m_rates;
+    std::wstring m_dragPath, m_notePath;
+    CEdit m_noteEdit;
+    CPoint m_dragStart, m_dragOrigin;
+    double m_zoom = 1.0;
+    int m_panX = 0;
+    bool m_photoMode = false, m_preview = false;
     int m_layers = 1;
     int m_scroll = 0, m_contentHeight = 0;
 
-    int AddBranch(const CItem& item, int parent, int column, int& row);
+    int AddBranch(const CItem& item, int parent, int column, int& row, int sampleLayer = 0);
     void OnPaint();
     bool OnEraseBkgnd(CDC*) { return true; }
     void OnLButtonDown(UINT keys, CPoint pt);
+    void OnLButtonDblClk(UINT keys, CPoint pt);
+    void OnLButtonUp(UINT keys, CPoint pt);
+    void OnMouseMove(UINT keys, CPoint pt);
+    void OnCaptureChanged(WindowRef window);
+    void OnRButtonUp(UINT keys, CPoint pt);
+    void SaveNote();
+    const Node* Hit(CPoint point) const;
     bool OnMouseWheel(UINT keys, short delta, CPoint point);
     void OnVScroll(UINT code, UINT pos, WindowRef control);
     void ScrollTo(int position);

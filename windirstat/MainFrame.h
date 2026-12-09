@@ -229,7 +229,7 @@ public:
 
     CWdsSplitterWnd m_subSplitter{ COptions::SubSplitterPos.Ptr() }; // Nested splitter holding two of the panes
     std::array<CWorkspaceButton, 4> m_navigation;
-    CWorkspaceButton m_scanButton, m_exportButton, m_recoverButton, m_advancedButton, m_layoutButton,
+    CWorkspaceButton m_scanButton, m_exportButton, m_extraButton, m_copyButton, m_importButton, m_advancedButton, m_layoutButton,
         m_folderOptions, m_expandLayer, m_collapseLayer;
     CFolderGraph m_folderGraph;
     bool m_explorerDetails = false;
@@ -238,7 +238,12 @@ public:
     void ShowFolderOptions();
     void ShowAnalyzerLayout();
     void ExportFilingList();
-    void RunTransfer(bool fromFilingList);
+    void RunTransfer(bool photo = false);
+    void ChooseTransferMethod();
+    std::wstring m_transferSource, m_transferTarget, m_filingList, m_auditSource;
+    unsigned m_randomPercent = 0;
+    int m_flattenDepth = -1;
+    bool IsAuditReady() const;
     bool m_workspaceScanSettled = false;
     bool m_workspaceHasRoot = false;
     unsigned m_workspacePage = 1;
@@ -395,7 +400,7 @@ inline std::span<const RouteEntry> CMainFrame::Routes()
 {
     static constexpr std::array entries
     {
-        Route::Control<&OnWorkspaceCommand>(BN_CLICKED, 33000, 33018),
+        Route::Control<&OnWorkspaceCommand>(BN_CLICKED, 33000, 33024),
         Route::Command<&OnWorkspaceCommand>(33001, 33004),
         Route::Command<&OnWorkspaceCommand>(ID_WORKSPACE_TREEMAP, ID_WORKSPACE_ADVANCED),
         Route::Update<&OnUpdateWorkspaceTreemap>(ID_WORKSPACE_TREEMAP),
@@ -459,8 +464,6 @@ inline std::span<const RouteEntry> CMainFrame::Routes()
         Route::Update<&OnUpdateWatcherAutoScroll>(ID_WATCHER_AUTOSCROLL),
         Route::Command<&OnWatcherClear>(ID_WATCHER_CLEAR),
         Route::Update<&OnUpdateWatcherClear>(ID_WATCHER_CLEAR),
-        Route::Command<&OnToolsRecovery>(ID_TOOLS_RECOVERY),
-        Route::Update<&OnUpdateToolsRecovery>(ID_TOOLS_RECOVERY),
         Route::Command<&OnToolsTab>(ID_TOOLS_PERMISSIONS),
         Route::Update<&OnUpdateToolsTab>(ID_TOOLS_PERMISSIONS),
         Route::Command<&OnToolsTab>(ID_TOOLS_STORAGE_ANALYTICS),

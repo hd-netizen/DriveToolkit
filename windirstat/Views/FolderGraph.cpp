@@ -6,6 +6,24 @@
 
 namespace
 {
+enum FileKind { Pdf, PowerPoint, Word, Excel, Pictures, Other, Folder, KindCount };
+constexpr std::array<COLORREF, KindCount> Colors{
+    RGB(200, 67, 67), RGB(209, 109, 64), RGB(60, 121, 211), RGB(36, 148, 91),
+    RGB(148, 95, 199), RGB(123, 137, 154), RGB(188, 142, 65)
+};
+
+FileKind Kind(const CItem& item)
+{
+    const auto ext = item.GetExtension();
+    if (ext == L".pdf") return Pdf;
+    if (ext == L".ppt" || ext == L".pptx" || ext == L".pptm") return PowerPoint;
+    if (ext == L".doc" || ext == L".docx" || ext == L".docm") return Word;
+    if (ext == L".xls" || ext == L".xlsx" || ext == L".xlsm") return Excel;
+    constexpr std::array<std::wstring_view, 16> images{L".jpg", L".jpeg", L".png", L".gif", L".bmp", L".tif", L".tiff",
+        L".webp", L".heic", L".heif", L".avif", L".svg", L".dng", L".raw", L".cr2", L".nef"};
+    return std::ranges::contains(images, ext) ? Pictures : Other;
+}
+
 bool IsFolder(const CItem& item)
 {
     return item.IsTypeOrFlag(IT_DIRECTORY, IT_DRIVE, IT_MYCOMPUTER);
@@ -18,6 +36,12 @@ std::span<const RouteEntry> CFolderGraph::Routes()
         Route::Window<&OnPaint>(WM_PAINT),
         Route::Window<&OnEraseBkgnd>(WM_ERASEBKGND),
         Route::Window<&OnLButtonDown>(WM_LBUTTONDOWN),
+        Route::Window<&OnLButtonDblClk>(WM_LBUTTONDBLCLK),
+        Route::Window<&OnLButtonUp>(WM_LBUTTONUP),
+        Route::Window<&OnMouseMove>(WM_MOUSEMOVE),
+        Route::Window<&OnCaptureChanged>(WM_CAPTURECHANGED),
+        Route::Window<&OnRButtonUp>(WM_RBUTTONUP),
+        Route::Control<&SaveNote>(EN_KILLFOCUS, 33101),
         Route::Window<&OnMouseWheel>(WM_MOUSEWHEEL),
         Route::Window<&OnVScroll>(WM_VSCROLL),
     };
@@ -30,9 +54,70 @@ void CFolderGraph::Reset()
     m_selection.clear();
     m_hidden.clear();
     m_pageOffsets.clear();
+    m_expanded.clear();
+    m_positions.clear();
+    m_notes.clear();
+    m_ranked.clear();
+    m_extraLayers.clear();
+    m_rates.clear();
+    m_preview = false;
+    ResetViewport();
     m_layers = 1;
     m_scroll = 0;
     if (Handle()) Invalidate(false);
+}
+
+void CFolderGraph::ResetViewport()
+{
+    m_zoom = 1.0;
+    m_panX = m_scroll = 0;
+    if (Handle()) Invalidate(false);
+}
+
+void CFolderGraph::SetPhotoMode(bool photos)
+{
+    if (m_photoMode == photos) return;
+    m_photoMode = photos;
+    Reset();
+}
+
+void CFolderGraph::TogglePreview()
+{
+    m_preview = !m_preview;
+    Invalidate(false);
+}
+
+void CFolderGraph::ToggleExtraLayer()
+{
+    const auto selection = Selection();
+    if (selection.size() != 1 || !IsFolder(*selection.front())) return;
+    const auto path = selection.front()->GetPath();
+    if (!m_extraLayers.erase(path)) m_extraLayers.insert(path);
+    m_expanded[path] = true;
+    Invalidate(false);
+}
+
+bool CFolderGraph::IsPicture(const CItem& item)
+{
+    return item.IsTypeOrFlag(IT_FILE) && Kind(item) == Pictures;
+}
+
+std::vector<const CItem*> CFolderGraph::SampleImages(const CItem& folder, unsigned percentage)
+{
+    std::vector<const CItem*> files;
+    for (const auto* item : folder.GetChildren())
+        if (IsPicture(*item) && !(item->GetAttributes() & FILE_ATTRIBUTE_REPARSE_POINT)) files.push_back(item);
+    if (percentage < 100)
+    {
+        const auto count = (files.size() * percentage + 50) / 100;
+        const auto key = [](const CItem* file) { return std::hash<std::wstring_view>{}(file->GetNameView()); };
+        std::ranges::partial_sort(files, files.begin() + count, [&](const auto* left, const auto* right)
+        {
+            return std::pair(key(left), left->GetNameView()) < std::pair(key(right), right->GetNameView());
+        });
+        files.resize(count);
+    }
+    return files;
 }
 
 CItem* CFolderGraph::Scope() const
@@ -98,39 +183,73 @@ void CFolderGraph::RestoreHidden()
     Invalidate(false);
 }
 
-int CFolderGraph::AddBranch(const CItem& item, int parent, int column, int& row)
+int CFolderGraph::AddBranch(const CItem& item, int parent, int column, int& row, int sampleLayer)
 {
     const auto path = item.IsTypeOrFlag(IT_MYCOMPUTER) ? std::wstring{} : item.GetPath();
     const auto id = static_cast<int>(m_nodes.size());
     const bool folder = IsFolder(item);
-    m_nodes.push_back({ path, item.IsTypeOrFlag(IT_MYCOMPUTER) ? L"Scanned locations" : item.GetName(),
-        parent, column, 0, folder });
-    if (!folder || column >= m_layers)
+    auto [entry, inserted] = m_ranked.try_emplace(&item);
+    auto& ranked = entry->second;
+    std::array<unsigned, KindCount> kinds{};
+    if (folder && inserted)
+    {
+        for (const auto* child : item.GetChildren())
+            if (IsFolder(*child) || (child->IsTypeOrFlag(IT_FILE) && (!m_photoMode || IsPicture(*child))))
+                ranked.push_back(child);
+        std::ranges::sort(ranked, [](const CItem* left, const CItem* right)
+        {
+            if (IsFolder(*left) != IsFolder(*right)) return IsFolder(*left);
+            if (left->GetSizeLogical() != right->GetSizeLogical()) return left->GetSizeLogical() > right->GetSizeLogical();
+            return left->GetNameView() < right->GetNameView();
+        });
+    }
+    if (folder)
+        for (const auto* child : ranked)
+            if (child->IsTypeOrFlag(IT_FILE)) ++kinds[Kind(*child)];
+    const auto dominant = std::ranges::max_element(kinds);
+    const auto color = folder ? Colors[*dominant ? dominant - kinds.begin() : Folder] : Colors[Kind(item)];
+    m_nodes.push_back({ path, path.empty() ? L"Scanned locations" : item.GetName(), parent, column, 0, folder });
+    m_nodes[id].color = color;
+    m_nodes[id].sampleLayer = sampleLayer;
+    const auto expansion = m_expanded.find(path);
+    if (!folder || column >= 64 || (expansion == m_expanded.end() ? column >= m_layers : !expansion->second))
     {
         m_nodes[id].y = row++;
         return id;
     }
 
-    const size_t start = m_pageOffsets.contains(path) ? m_pageOffsets.at(path) : 0;
-    size_t examined = 0;
-    int shown = 0;
+    const size_t limit = m_pageOffsets.contains(path) ? m_pageOffsets.at(path) : 3;
     const int firstRow = row;
-    for (const auto* child : item.GetChildren())
+    size_t shown = 0;
+    int branch = id;
+    const bool extra = m_photoMode && m_extraLayers.contains(path);
+    if (extra)
     {
-        if (!child->IsTypeOrFlag(IT_DRIVE, IT_DIRECTORY, IT_FILE)) continue;
-        if (IsFolder(*child) && !m_hidden.empty() && m_hidden.contains(child->GetPath())) continue;
-        if (examined++ < start) continue;
-        if (shown == 3)
+        branch = static_cast<int>(m_nodes.size());
+        m_nodes.push_back({ path, L"Extra layer", id, column + 1, 0, true });
+        m_nodes.back().dummy = true;
+        m_nodes.back().color = Colors[Folder];
+        m_nodes.back().sampleLayer = ++sampleLayer;
+    }
+    if (m_photoMode && m_rates.contains(sampleLayer)) m_nodes[id].label += std::format(L"  [{}%]", m_rates.at(sampleLayer));
+    const auto sampled = m_photoMode && m_preview ? SampleImages(item, m_rates.contains(sampleLayer) ? m_rates.at(sampleLayer) : 100)
+        : std::vector<const CItem*>{};
+    const std::unordered_set<const CItem*> visibleSamples(sampled.begin(), sampled.end());
+    for (const auto* child : ranked)
+    {
+        if (!m_hidden.empty() && IsFolder(*child) && m_hidden.contains(child->GetPath())) continue;
+        if (m_photoMode && m_preview && !IsFolder(*child) && !visibleSamples.contains(child)) continue;
+        if (m_nodes.size() >= 10000) break;
+        if (shown == limit)
         {
-            m_nodes.push_back({ path, L"…  Next 3", id, column + 1, row++, false, true, start + 3 });
+            m_nodes.push_back({ path, L"…  Show next 47", branch, column + 1 + extra, row++, false, true, limit + 47 });
             break;
         }
-        AddBranch(*child, id, column + 1, row);
+        AddBranch(*child, branch, column + 1 + extra, row, sampleLayer + 1);
         ++shown;
     }
-    if (start && (m_nodes.back().parent != id || !m_nodes.back().more))
-        m_nodes.push_back({ path, L"…  First 3", id, column + 1, row++, false, true, 0 });
     m_nodes[id].y = firstRow == row ? row++ : (firstRow + row - 1) / 2;
+    m_nodes[branch].y = m_nodes[id].y;
     return id;
 }
 
@@ -156,17 +275,23 @@ void CFolderGraph::OnPaint()
 
     int rows = 0;
     AddBranch(*scope, -1, 0, rows);
-    const int gap = ScaleForDpi(32), pad = ScaleForDpi(16), dot = ScaleForDpi(5);
-    const int columns = 1 + std::ranges::max(m_nodes, {}, &Node::column).column;
-    const int width = std::max(1, (area.Width() - pad) / columns);
+    const int gap = static_cast<int>(ScaleForDpi(32) * m_zoom);
+    const int pad = static_cast<int>(ScaleForDpi(16) * m_zoom);
+    const int dot = std::max(2, static_cast<int>(ScaleForDpi(5) * m_zoom));
+    const int width = static_cast<int>(ScaleForDpi(208) * m_zoom);
     m_contentHeight = rows * gap + pad * 2;
-    m_scroll = std::clamp(m_scroll, 0, std::max(0, m_contentHeight - area.Height()));
+
     const SCROLLINFO scroll{ sizeof(SCROLLINFO), SIF_RANGE | SIF_PAGE | SIF_POS,
         0, m_contentHeight - 1, static_cast<UINT>(area.Height()), m_scroll, 0 };
     ::SetScrollInfo(Handle(), SB_VERT, &scroll, TRUE);
 
-    const auto x = [&](const Node& node) { return pad + node.column * width; };
-    const auto y = [&](const Node& node) { return pad + gap / 2 + node.y * gap - m_scroll; };
+    const auto offset = [&](const Node& node)
+    {
+        const auto it = m_positions.find(node.path);
+        return node.more || node.dummy || it == m_positions.end() ? CPoint(0, 0) : it->second;
+    };
+    const auto x = [&](const Node& node) { return pad + node.column * width + static_cast<int>(offset(node).x * m_zoom) - m_panX; };
+    const auto y = [&](const Node& node) { return pad + gap / 2 + node.y * gap + static_cast<int>(offset(node).y * m_zoom) - m_scroll; };
     const CPen line(PS_SOLID, 1, DarkMode::IsHighContrastActive() ? foreground : DarkMode::Color(DarkMode::ColorRole::Shadow));
     {
         const GdiObjectSelection select(&dc, &line);
@@ -183,10 +308,7 @@ void CFolderGraph::OnPaint()
 
     const COLORREF accent = DarkMode::IsHighContrastActive() ? GetSysColor(COLOR_HIGHLIGHT) :
         DarkMode::IsDarkModeActive() ? RGB(243, 171, 104) : RGB(177, 104, 43);
-    const CPen marker(PS_SOLID, 2, accent);
-    const CBrush markerFill(background);
-    const GdiObjectSelection selectPen(&dc, &marker);
-    const GdiObjectSelection selectFill(&dc, &markerFill);
+
     for (auto& node : m_nodes)
     {
         const int left = x(node), center = y(node);
@@ -194,18 +316,44 @@ void CFolderGraph::OnPaint()
         node.hit = CRect(left - dot, center - gap / 2, left + width - dot, center + gap / 2);
         const bool selected = !node.more && m_selection.contains(node.path);
         if (selected) dc.FillSolidRect(node.hit, DarkMode::Color(DarkMode::ColorRole::Selection));
-        Ellipse(dc, left - dot, center - dot, left + dot, center + dot);
+        const CBrush marker(DarkMode::IsHighContrastActive() || node.more ? accent : node.color);
+        {
+            const GdiObjectSelection brush(&dc, &marker);
+            Ellipse(dc, left - dot, center - dot, left + dot, center + dot);
+        }
         SetTextColor(dc, selected ? DarkMode::Color(DarkMode::ColorRole::SelectionText) : foreground);
         CRect label(left + dot * 2, center - gap / 2, left + width - dot, center + gap / 2);
+        const auto note = m_notes.find(node.path);
+        if (!node.more && !node.dummy && note != m_notes.end() && !note->second.empty())
+        {
+            label.bottom = center;
+            CRect textBox(label.left, center, label.right, center + gap / 2);
+            dc.FillSolidRect(textBox, DarkMode::Color(DarkMode::ColorRole::Window));
+            DrawTextW(dc, note->second.c_str(), -1, &textBox, DT_END_ELLIPSIS | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+        }
         DrawTextW(dc, node.label.c_str(), -1, &label, DT_END_ELLIPSIS | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
     }
+}
+
+const CFolderGraph::Node* CFolderGraph::Hit(CPoint point) const
+{
+    for (const auto& node : m_nodes | std::views::reverse)
+        if (node.hit.Contains(point)) return &node;
+    return nullptr;
 }
 
 void CFolderGraph::OnLButtonDown(UINT keys, CPoint pt)
 {
     if (!Scope()) return;
-    const auto node = std::ranges::find_if(m_nodes, [pt](const Node& entry) { return entry.hit.Contains(pt); });
-    if (node == m_nodes.end()) return;
+    const auto node = Hit(pt);
+    if (!node)
+    {
+        m_dragPath.clear();
+        m_dragOrigin = CPoint(m_panX, m_scroll);
+        m_dragStart = pt;
+        ::SetCapture(Handle());
+        return;
+    }
     if (node->more)
     {
         m_pageOffsets[node->path] = node->offset;
@@ -214,7 +362,72 @@ void CFolderGraph::OnLButtonDown(UINT keys, CPoint pt)
     {
         if (!(keys & MK_CONTROL)) m_selection.clear();
         if (!m_selection.insert(node->path).second) m_selection.erase(node->path);
+        if (!node->dummy)
+        {
+            m_dragPath = node->path;
+            m_dragOrigin = m_positions.try_emplace(node->path, CPoint(0, 0)).first->second;
+            m_dragStart = pt;
+            ::SetCapture(Handle());
+        }
     }
+    Invalidate(false);
+}
+
+void CFolderGraph::OnLButtonDblClk(UINT, CPoint pt)
+{
+    const auto node = Hit(pt);
+    if (!node || !node->folder || node->dummy) return;
+    const auto found = m_expanded.find(node->path);
+    m_expanded[node->path] = !(found == m_expanded.end() ? node->column < m_layers : found->second);
+    Invalidate(false);
+}
+
+void CFolderGraph::OnLButtonUp(UINT, CPoint)
+{
+    if (::GetCapture() == Handle()) ::ReleaseCapture();
+}
+
+void CFolderGraph::OnCaptureChanged(WindowRef)
+{
+    m_dragPath.clear();
+}
+
+void CFolderGraph::OnMouseMove(UINT keys, CPoint pt)
+{
+    if (!(keys & MK_LBUTTON) || ::GetCapture() != Handle()) return;
+    if (m_dragPath.empty())
+    {
+        m_panX = m_dragOrigin.x + m_dragStart.x - pt.x;
+        m_scroll = m_dragOrigin.y + m_dragStart.y - pt.y;
+    }
+    else
+        m_positions[m_dragPath] = CPoint(m_dragOrigin.x + static_cast<int>((pt.x - m_dragStart.x) / m_zoom),
+            m_dragOrigin.y + static_cast<int>((pt.y - m_dragStart.y) / m_zoom));
+    Invalidate(false);
+}
+
+void CFolderGraph::OnRButtonUp(UINT, CPoint pt)
+{
+    const auto node = Hit(pt);
+    if (!node || node->more || node->dummy || node->path.empty()) return;
+    const auto path = node->path;
+    const auto rect = node->hit;
+    if (m_noteEdit.Handle()) SaveNote();
+    if (!m_noteEdit.Handle() &&
+        !m_noteEdit.Create(WS_CHILD | WS_BORDER | ES_AUTOHSCROLL, rect, this, 33101)) return;
+    m_notePath = path;
+    m_noteEdit.SetText(m_notes[path]);
+    m_noteEdit.SetWindowPos(nullptr, rect.left + 12, rect.top, rect.Width() - 12, rect.Height(), SWP_NOZORDER);
+    m_noteEdit.ShowWindow(SW_SHOW);
+    m_noteEdit.SetFocus();
+}
+
+void CFolderGraph::SaveNote()
+{
+    if (m_notePath.empty()) return;
+    auto path = std::exchange(m_notePath, {});
+    m_notes[path] = m_noteEdit.GetText();
+    m_noteEdit.ShowWindow(SW_HIDE);
     Invalidate(false);
 }
 
@@ -224,9 +437,30 @@ void CFolderGraph::ScrollTo(int position)
     Invalidate(false);
 }
 
-bool CFolderGraph::OnMouseWheel(UINT, short delta, CPoint)
+bool CFolderGraph::OnMouseWheel(UINT keys, short delta, CPoint screen)
 {
-    ScrollTo(m_scroll - delta * ScaleForDpi(3) / 4);
+    const auto point = ToClient(screen);
+    if (m_photoMode && !(keys & MK_CONTROL))
+    {
+        const auto node = Hit(point);
+        if (node && node->folder)
+        {
+            auto& rate = m_rates.try_emplace(node->sampleLayer, 100).first->second;
+            rate = static_cast<unsigned>(std::clamp(static_cast<int>(rate) + (delta > 0 ? 5 : -5), 0, 100));
+            Invalidate(false);
+            return true;
+        }
+    }
+    if (keys & MK_SHIFT)
+    {
+        ScrollTo(m_scroll - delta * ScaleForDpi(3) / 4);
+        return true;
+    }
+    const auto next = std::clamp(m_zoom * std::pow(1.2, delta / 120.0), 0.4, 5.0);
+    m_panX = static_cast<int>(std::lround((m_panX + point.x) * next / m_zoom - point.x));
+    m_scroll = static_cast<int>(std::lround((m_scroll + point.y) * next / m_zoom - point.y));
+    m_zoom = next;
+    Invalidate(false);
     return true;
 }
 

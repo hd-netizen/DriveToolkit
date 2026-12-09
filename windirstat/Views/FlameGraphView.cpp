@@ -42,6 +42,7 @@ bool CFlameGraphView::PrepareDrawing(CDC* pDC, CRect& rect)
     assert(rect.TopLeft() == CPoint(0, 0));
     if (rect.IsEmpty()) return false;
 
+    m_scrollX = std::clamp(m_scrollX, 0, static_cast<int>(rect.Width() * (m_pictureZoom - 1)));
     if (const int rowHeight = ComputeRowHeight(pDC); rowHeight != m_rowHeight)
     {
         ClearHover();
@@ -123,7 +124,7 @@ void CFlameGraphView::RenderVisualization(CDC* pDC, const CRect rect, CDC* previ
 
     // Start at the zoomed folder, whose rows can end up below the view
     const ScopedDcState dcState(previewDc);
-    previewDc->SetViewportOrg(0, -m_scrollPos - GetZoomRect(m_zoomFolder).top);
+    previewDc->SetViewportOrg(-m_scrollX, -m_scrollPos - GetZoomRect(m_zoomFolder).top);
     m_flameGraph.Draw(previewDc, false, false);
 }
 
@@ -147,7 +148,7 @@ void CFlameGraphView::RenderViewport(CDC* pDC, CRect clip) const
 
         // Layout coordinates cover the full graph; the cached bitmap contains
         // only the visible client-sized viewport below the sticky header.
-        pDC->SetViewportOrg(0, -m_scrollPos);
+        pDC->SetViewportOrg(-m_scrollX, -m_scrollPos);
         m_flameGraph.Draw(pDC, false);
     }
 
@@ -156,6 +157,7 @@ void CFlameGraphView::RenderViewport(CDC* pDC, CRect clip) const
     {
         const ScopedDcState breadcrumbState(pDC);
         pDC->IntersectClipRect(breadcrumbClip);
+        pDC->SetViewportOrg(-m_scrollX, 0);
         m_flameGraph.Draw(pDC, true);
     }
 }
@@ -172,7 +174,7 @@ void CFlameGraphView::DrawHighlightExtension(CDC* pdc)
     const auto clipBox = pdc->GetClipBox();
     const CRect rcClip = clipBox ? *clipBox : GetClientRect();
 
-    m_flameGraph.VisitItemsIntersecting(rcClip, CPoint(0, -m_scrollPos),
+    m_flameGraph.VisitItemsIntersecting(rcClip, CPoint(-m_scrollX, -m_scrollPos),
         [&](const CItem* item, const CRect& itemRectangle)
     {
         if (IsExtensionHighlighted(item))
@@ -206,7 +208,7 @@ void CFlameGraphView::HighlightSelectedItem(CDC* pdc, const CItem* item, const b
         return;
     }
     const bool breadcrumb = m_flameGraph.IsBreadcrumb(item);
-    rc.Offset(0, breadcrumb ? 0 : -m_scrollPos);
+    rc.Offset(-m_scrollX, breadcrumb ? 0 : -m_scrollPos);
 
     if (single)
     {
@@ -234,6 +236,7 @@ void CFlameGraphView::HighlightSelectedItem(CDC* pdc, const CItem* item, const b
 
 CItem* CFlameGraphView::FindItemAtPoint(CPoint point)
 {
+    point.x += m_scrollX;
     if (point.y >= m_flameGraph.GetBreadcrumbHeight()) point.y += m_scrollPos;
 
     return m_flameGraph.FindItemByPoint(CWinDirStatModel::Get()->GetZoomItem(), point);
@@ -377,13 +380,13 @@ int CFlameGraphView::ComputeRowHeight(CDC* pDC) const
         rowHeight = std::max(rowHeight, static_cast<int>(metrics->tmHeight) + verticalPadding);
     }
 
-    return std::max(1, rowHeight);
+    return std::max(1, static_cast<int>(std::lround(rowHeight * m_pictureZoom)));
 }
 
 int CFlameGraphView::ComputeFlameFullHeight(const int width)
 {
     const CItem* zoomItem = CWinDirStatModel::Get()->GetZoomItem();
-    return m_flameGraph.PrepareLayout(zoomItem, std::max(0, width), m_rowHeight);
+    return m_flameGraph.PrepareLayout(zoomItem, std::max(0, static_cast<int>(std::lround(width * m_pictureZoom))), m_rowHeight);
 }
 
 void CFlameGraphView::ClearVisualizationLayout()
@@ -394,6 +397,8 @@ void CFlameGraphView::ClearVisualizationLayout()
 
 void CFlameGraphView::OnViewEmptied()
 {
+    m_pictureZoom = 1;
+    m_scrollX = 0;
     m_scrollPos = 0;
     m_forceScrollBarVisible = false;
     UpdateScrollBar(m_fullHeight, m_size.cy);
@@ -415,7 +420,7 @@ CRect CFlameGraphView::GetTransitionRect(const CItem* item) const
 {
     CRect rect;
     if (m_flameGraph.TryGetItemRectangle(item, rect) && !m_flameGraph.IsBreadcrumb(item))
-        rect.Offset(0, -m_scrollPos);
+        rect.Offset(-m_scrollX, -m_scrollPos);
     return rect;
 }
 
@@ -435,9 +440,24 @@ bool CFlameGraphView::OnMouseWheel(const UINT nFlags, const short zDelta, const 
 {
     if (!CMainFrame::Get())
         return CWinDirStatPane::OnMouseWheel(nFlags, zDelta, pt);
-    if (nFlags & MK_CONTROL)
-        return CGraphView::OnMouseWheel(nFlags, zDelta, pt);
     if (!EnsureFullHeightForInput()) return true;
+    if (!(nFlags & MK_SHIFT))
+    {
+        const double next = std::clamp(m_pictureZoom * std::pow(1.2, zDelta / 120.0), 1.0, 32.0);
+        const double ratio = next / m_pictureZoom;
+        const auto cursor = ToClient(pt);
+        m_scrollX = static_cast<int>(std::lround((m_scrollX + cursor.x) * ratio - cursor.x));
+        const int oldY = m_scrollPos;
+        m_pictureZoom = next;
+        CClientDC dc(this);
+        m_rowHeight = ComputeRowHeight(&dc);
+        m_scrollPos = std::max(0, static_cast<int>(std::lround((oldY + cursor.y) * ratio - cursor.y)));
+        ClearHover();
+        CancelZoomTransition();
+        DiscardBase(true);
+        Invalidate(false);
+        return true;
+    }
 
     const int totalDelta = m_scrollWheelDeltaRemainder + static_cast<int>(zDelta);
     const int clicks = totalDelta / WHEEL_DELTA;

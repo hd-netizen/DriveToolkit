@@ -19,13 +19,14 @@
 #include "ProgressDlg.h"
 #include "Filtering.h"
 #include "ToolkitReports.h"
+#include "TransferFiles.h"
 #include <random>
 #include <stdexcept>
 
 static std::optional<std::wstring> ChooseReportPath(const CDialog::FilePickerMode mode)
 {
     return CDialog::PickFile(mode,
-        std::format(L"{} (*.csv;*.json)|*.csv;*.json|{} (*.*)|*.*||",
+        std::format(L"{} (*.csv;*.json;*.txt)|*.csv;*.json;*.txt|{} (*.*)|*.*||",
         Localization::Lookup(IDS_FILE_FILTER), Localization::Lookup(IDS_ALL_FILES)));
 }
 void CWinDirStatModel::OnUpdateCentralHandler(CCmdUI* pCmdUI)
@@ -373,12 +374,50 @@ void CWinDirStatModel::OnLoadResults()
     if (!path) return;
 
     CItem* newroot = nullptr;
+    size_t checked = 0, changed = 0;
     CProgressDlg(0, CProgressDlg::Flags::NoCancel, GetMainWindow(), [&](CProgressDlg*)
     {
         newroot = LoadResults(*path);
+        if (!newroot) return;
+
+        // A quick, bounded check keeps opening a large saved inventory inexpensive.
+        auto entries = newroot->GetChildren() | std::views::reverse;
+        std::vector<const CItem*> pending(entries.begin(), entries.end());
+        while (!pending.empty() && checked < 512)
+        {
+            const auto* item = pending.back();
+            pending.pop_back();
+            if (item->IsTypeOrFlag(IT_DIRECTORY, IT_DRIVE))
+                pending.append_range(item->GetChildren() | std::views::reverse);
+            if (!item->IsTypeOrFlag(IT_FILE)) continue;
+            auto filename = item->GetPath();
+            if (!DriveToolkit::IsFilingListPath(filename)) continue;
+            if (!filename.starts_with(L"\\\\?\\")) filename.insert(0, L"\\\\?\\");
+            WIN32_FILE_ATTRIBUTE_DATA current{};
+            const auto savedTime = item->GetLastChange();
+            ++checked;
+            if (!GetFileAttributesExW(filename.c_str(), GetFileExInfoStandard, &current) ||
+                (current.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ||
+                ((static_cast<ULONGLONG>(current.nFileSizeHigh) << 32) | current.nFileSizeLow) != item->GetSizeLogical() ||
+                std::bit_cast<ULONGLONG>(current.ftLastWriteTime) / 10000000 != std::bit_cast<ULONGLONG>(savedTime) / 10000000)
+                ++changed;
+        }
     }).ShowModal();
 
-    if (newroot != nullptr) Get()->OpenLoadedScan(newroot);
+    if (!newroot)
+    {
+        ShowMessageBox(GetMainWindowHandle(), L"DriveToolkit could not open this inventory. Choose a saved CSV, JSON or snapshot TXT file.",
+            L"Open inventory", MB_OK | MB_ICONERROR);
+        return;
+    }
+
+    Get()->OpenLoadedScan(newroot);
+    const auto text = std::format(
+        L"Opened a saved inventory. Checked {} existing records. {} changed, missing, or inaccessible.\n\n"
+        L"New files and unchecked records can differ from the saved view. Refresh from disk now?", checked, changed);
+    if (ShowMessageBox(GetMainWindowHandle(), text, L"Saved inventory",
+        MB_YESNO | MB_DEFBUTTON2 | (changed ? MB_ICONWARNING : MB_ICONINFORMATION)) == IDYES)
+        OnRefreshAll();
 }
 
 void CWinDirStatModel::OnEditCopy()

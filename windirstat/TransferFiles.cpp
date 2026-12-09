@@ -8,6 +8,7 @@
 #pragma comment(lib, "bcrypt.lib")
 #include <filesystem>
 #include <fstream>
+#include <random>
 
 #pragma comment(lib, "ole32.lib")
 
@@ -258,15 +259,23 @@ public:
         retryList << EncodeFilingPath(DosPath(path)) << '\n';
     }
 
-    void CopyListedFile(std::wstring_view path, const fs::path& destination)
+    void CopyListedFile(std::wstring_view path, const fs::path& destination,
+        std::wstring_view scope, std::wstring_view layout = {})
     {
         const auto source = LongPath(path);
         const auto sourcePins = PinDirectories(source.parent_path());
+        if (!scope.empty())
+        {
+            const auto canonical = Canonical(sourcePins.back());
+            if (!canonical.starts_with(scope)) Error(ERROR_ACCESS_DENIED);
+        }
         const auto plain = DosPath(source.native());
-        auto parent = destination / std::wstring(1, static_cast<wchar_t>(towupper(plain.front())));
+        if (!layout.empty() && !IsFilingListPath(std::wstring(L"C:\\") + std::wstring(layout))) Error(ERROR_INVALID_NAME);
+        const fs::path relative = layout.empty()
+            ? fs::path(std::wstring(1, static_cast<wchar_t>(towupper(plain.front())))) / plain.substr(3)
+            : fs::path(layout);
+        auto parent = destination;
         std::vector<Handle> outputPins;
-        outputPins.push_back(MakeDirectory(parent));
-        const fs::path relative(plain.substr(3));
         for (const auto& component : relative.parent_path())
         {
             parent /= component;
@@ -275,8 +284,10 @@ public:
         CopyFile(source, parent, relative.filename());
     }
 
-    void CopyFolder(const fs::path& source, const fs::path& destination)
+    void CopyFolder(const fs::path& source, const fs::path& destination, unsigned randomPercent)
     {
+        std::mt19937 random(randomPercent ? std::random_device{}() : 0);
+        std::uniform_int_distribution<unsigned> chance(1, 100);
         struct Frame { fs::directory_iterator it; fs::path destination; Handle input; Handle output; };
         std::vector<Frame> pending;
         pending.push_back({ fs::directory_iterator(source), destination, OpenDirectory(source), MakeDirectory(destination) });
@@ -307,6 +318,7 @@ public:
                 }
                 else
                 {
+                    if (randomPercent && chance(random) > randomPercent) continue;
                     try { CopyFile(path, frame.destination, path.filename()); }
                     catch (const std::system_error&) { QueueRetry(path.native()); throw; }
                 }
@@ -359,7 +371,7 @@ std::string EncodeFilingPath(std::wstring_view path)
 }
 
 TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring& destinationPath,
-    bool fromFilingList, const std::function<bool()>& cancelled, const TransferProgress& progress)
+    bool fromFilingList, const std::function<bool()>& cancelled, const TransferProgress& progress, const TransferOptions& options)
 {
     TransferResult result;
     Transfer transfer(result, cancelled, progress);
@@ -370,6 +382,13 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
     std::ifstream list;
     Handle listPin(CloseHandle, INVALID_HANDLE_VALUE);
     std::string line;
+    std::vector<Handle> scopePins;
+    std::wstring scope;
+    if (!options.sourceScope.empty())
+    {
+        scopePins = PinDirectories(LongPath(options.sourceScope));
+        scope = Canonical(scopePins.back());
+    }
     if (fromFilingList)
     {
         sourcePins = PinDirectories(source.parent_path());
@@ -433,7 +452,7 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
                 if (!IsFilingListPath(path) || path.ends_with(L'\\')) Error(ERROR_INVALID_NAME);
                 if (seen.emplace(DosPath(path)).second)
                 {
-                    try { transfer.CopyListedFile(path, job); }
+                    try { transfer.CopyListedFile(path, job, scope); }
                     catch (const std::system_error&) { transfer.QueueRetry(path); throw; }
                 }
             }
@@ -444,13 +463,26 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
         }
         if (!reachedEnd && !cancelled()) transfer.Failure(source.native(), ERROR_READ_FAULT);
     }
+    else if (options.plan)
+    {
+        for (const auto& entry : *options.plan)
+        {
+            if (cancelled()) break;
+            try { transfer.CopyListedFile(entry.source, job, scope, entry.relativePath); }
+            catch (const std::system_error& failure)
+            {
+                transfer.Failure(entry.source, failure.code().value());
+                transfer.QueueRetry(entry.source);
+            }
+        }
+    }
     else
     {
         const auto plain = DosPath(source.native());
         fs::path name = fs::path(plain).filename();
         if (name.empty() && plain.size() > 3) name = fs::path(plain.substr(0, plain.size() - 1)).filename();
         if (name.empty()) name = std::wstring(1, plain.front());
-        try { transfer.CopyFolder(source, job / name); }
+        try { transfer.CopyFolder(source, job / name, options.randomPercent); }
         catch (const std::system_error& failure) { transfer.Failure(source.native(), failure.code().value()); }
     }
     result.cancelled = cancelled();

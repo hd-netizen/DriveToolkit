@@ -136,10 +136,10 @@ public static class WorkspaceUi {
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33013, [IntPtr]::Zero)
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33013, [IntPtr]::Zero)
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33003, $transfer)
-    Wait-For { [WorkspaceUi]::IsWindowVisible($recover) -and (Get-ControlText $scan) -eq 'Copy folder' -and (Get-ControlText $export) -eq 'Copy from list' }
+    Wait-For { [WorkspaceUi]::IsWindowVisible($recover) -and (Get-ControlText $recover) -eq 'C  Destination' -and (Get-ControlText $scan) -eq 'A  Source folder' -and (Get-ControlText $export) -eq 'B  Copy method' }
     Save-WorkspacePreview 'transfer.png'
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33004, $audit)
-    Wait-For { (Get-ControlText $scan) -eq 'Set up sampling' -and (Get-ControlText $export) -eq 'Export filing list' -and [WorkspaceUi]::IsWindowVisible($folderMap) }
+    Wait-For { (Get-ControlText $scan) -eq 'Choose photo folder' -and (Get-ControlText $export) -eq 'Copy photo sample' -and ![WorkspaceUi]::IsWindowVisible($folderMap) }
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33002, [IntPtr]::Zero)
     Wait-For { (Get-ControlText $scan) -eq 'Find files' -and [WorkspaceUi]::IsWindowVisible($folderMap) }
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33017, $layer)

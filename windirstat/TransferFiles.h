@@ -6,6 +6,7 @@
 #include <functional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace DriveToolkit
 {
@@ -28,8 +29,21 @@ struct TransferResult
     bool cancelled = false;
 };
 
+struct PlannedCopy
+{
+    std::wstring source;
+    std::wstring relativePath;
+};
+struct TransferOptions
+{
+    std::wstring sourceScope;
+    unsigned randomPercent = 0;
+    const std::vector<PlannedCopy>* plan = nullptr;
+};
+
 bool IsFilingListPath(std::wstring_view path);
 std::string EncodeFilingPath(std::wstring_view path);
 TransferResult CopySelection(const std::wstring& source, const std::wstring& destination,
-    bool fromFilingList, const std::function<bool()>& cancelled, const TransferProgress& progress = {});
+    bool fromFilingList, const std::function<bool()>& cancelled, const TransferProgress& progress = {},
+    const TransferOptions& options = {});
 }

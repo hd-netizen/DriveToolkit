@@ -30,7 +30,8 @@ constexpr std::array Workspaces{
 };
 constexpr UINT ScanButton = NavFirst + 10;
 constexpr UINT ExportButton = ScanButton + 1;
-constexpr UINT RecoverButton = ExportButton + 1;
+constexpr UINT ExtraButton = ExportButton + 1;
+constexpr UINT RunCopy = 33020, ImportInventory = 33021;
 constexpr UINT LayoutButton = 33015, FolderOptions = 33016, ExpandLayer = 33017, CollapseLayer = 33018;
 
 COLORREF Surface(bool sidebar)
@@ -102,14 +103,15 @@ bool CMainFrame::CreateWorkspace()
             return false;
     }
     m_scanButton.active = true;
-    m_recoverButton.active = true;
+    m_copyButton.active = true;
     if (!m_watcherFilter.Create(WS_CHILD | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL, CRect(), this, ID_WATCHER_FILTER))
         return false;
     m_watcherFilter.SendNativeMessage(EM_SETCUEBANNER, true, Localization::Lookup(IDS_WATCHER_FILTER).c_str());
     return m_scanButton.Create(L"Scan", style, CRect(), this, ScanButton) &&
         m_exportButton.Create(L"Export", style | WS_DISABLED, CRect(), this, ExportButton) &&
-        m_recoverButton.Create(L"Recover deleted files",
-            style & ~WS_VISIBLE, CRect(), this, RecoverButton) &&
+        m_extraButton.Create(L"Extra action", style & ~WS_VISIBLE, CRect(), this, ExtraButton) &&
+        m_importButton.Create(L"Open inventory", style & ~WS_VISIBLE, CRect(), this, ImportInventory) &&
+        m_copyButton.Create(L"Start copy", style & ~WS_VISIBLE, CRect(), this, RunCopy) &&
         m_layoutButton.Create(L"View layout", style, CRect(), this, LayoutButton) &&
         m_folderOptions.Create(L"Folder options", style, CRect(), this, FolderOptions) &&
         m_expandLayer.Create(L"Expand layer", style, CRect(), this, ExpandLayer) &&
@@ -145,7 +147,9 @@ void CMainFrame::LayoutClient(const CRect& client)
     m_exportButton.SetWindowPos(nullptr, x + primaryWidth + ScaleForDpi(8), actionsY,
         ScaleForDpi(130), actionHeight, position);
     const int right = client.Width() - gutter;
-    m_recoverButton.SetWindowPos(nullptr, x, top + ScaleForDpi(222), ScaleForDpi(156), actionHeight, position);
+    m_importButton.SetWindowPos(nullptr, x + ScaleForDpi(276), actionsY, ScaleForDpi(116), actionHeight, position);
+    m_extraButton.SetWindowPos(nullptr, x + ScaleForDpi(276), actionsY, ScaleForDpi(142), actionHeight, position);
+    m_copyButton.SetWindowPos(nullptr, x, top + ScaleForDpi(181), ScaleForDpi(145), actionHeight, position);
     m_advancedButton.SetWindowPos(nullptr, std::max(x, right - ScaleForDpi(106)),
         top + ScaleForDpi(16), ScaleForDpi(106), actionHeight, position);
     m_layoutButton.SetWindowPos(nullptr, std::max(x + ScaleForDpi(276), right - ScaleForDpi(106)),
@@ -156,7 +160,9 @@ void CMainFrame::LayoutClient(const CRect& client)
     const bool watcher = ShowsExplorer() && m_explorerDetails && m_fileTabbedView->IsActive(FileTab::Watcher);
     m_scanButton.ShowWindow(watcher ? SW_HIDE : SW_SHOWNA);
     m_exportButton.ShowWindow(watcher ? SW_HIDE : SW_SHOWNA);
-    m_recoverButton.ShowWindow(transfer ? SW_SHOWNA : SW_HIDE);
+    m_importButton.ShowWindow(m_workspacePage == Analyzer ? SW_SHOWNA : SW_HIDE);
+    m_extraButton.ShowWindow(transfer || m_workspacePage == Audit ? SW_SHOWNA : SW_HIDE);
+    m_copyButton.ShowWindow(transfer ? SW_SHOWNA : SW_HIDE);
     m_layoutButton.ShowWindow(m_workspacePage == Analyzer ? SW_SHOWNA : SW_HIDE);
     m_folderOptions.ShowWindow(folderGraph || ShowsExplorer() ? SW_SHOWNA : SW_HIDE);
     m_expandLayer.ShowWindow(folderGraph ? SW_SHOWNA : SW_HIDE);
@@ -176,13 +182,14 @@ void CMainFrame::LayoutClient(const CRect& client)
         SW_SHOWNA : SW_HIDE);
     m_folderGraph.SetWindowPos(nullptr, x, top + headerHeight, std::max(0, right - x),
         std::max(0, height - headerHeight - gutter), position);
-    m_folderGraph.ShowWindow(folderGraph ? SW_SHOWNA : SW_HIDE);
+    m_folderGraph.ShowWindow(folderGraph && (m_workspacePage != Audit || IsAuditReady()) ? SW_SHOWNA : SW_HIDE);
     Invalidate(false);
 }
 
 void CMainFrame::SelectWorkspace(UINT page)
 {
     m_workspacePage = page;
+    m_folderGraph.SetPhotoMode(page == Audit);
     m_explorerDetails = false;
     for (size_t i = 0; i < Workspaces.size(); ++i)
     {
@@ -214,7 +221,6 @@ void CMainFrame::ShowAdvancedMenu()
     if (command == ID_FILE_SELECT || command == ID_LOAD_RESULTS || command == ID_REFRESH_ALL)
         SelectWorkspace(Analyzer);
     else if (command == ID_SEARCH) { SelectWorkspace(Explorer); m_explorerDetails = true; UpdateLayout(); }
-    else if (command == ID_TOOLS_RECOVERY) SelectWorkspace(Transfer);
     else if (command == ID_TOOLKIT_PHOTO_AUDIT) SelectWorkspace(Audit);
     else if (command == ID_TOOLKIT_INVENTORY) SelectWorkspace(Analyzer);
     if (command != 0) SendMessage(WM_COMMAND, command, 0);
@@ -266,9 +272,27 @@ void CMainFrame::ShowFolderOptions()
     menu.Append(selected.empty() ? MF_STRING | MF_GRAYED : MF_STRING, 3, L"Hide selected folder branches");
     menu.Append(MF_STRING, 4, L"Restore hidden branches");
     if (ShowsExplorer()) menu.Append(MF_STRING, 5, m_explorerDetails ? L"Show folder map" : L"Show detailed file list");
-    const auto anchor = m_folderOptions.GetWindowRect();
-    switch (menu.ShowPopup(TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, POINT{ anchor.left, anchor.bottom }, this))
+    menu.Append(MF_STRING, 6, L"Reset zoom and pan");
+    if (m_workspacePage == Audit)
     {
+        menu.Append(oneFolder, 7, L"Add or remove extra layer for selection");
+        menu.Append(MF_STRING, 8, L"Copy with original folder structure");
+        for (UINT layers = 0; layers < 6; ++layers)
+            menu.Append(MF_STRING | (m_flattenDepth == static_cast<int>(layers) ? MF_CHECKED : 0),
+                10 + layers, std::format(L"Keep {} folder layers when copying", layers));
+        menu.Append(MF_SEPARATOR);
+        menu.Append(MF_STRING, 16, L"Export photo audit registers (JPEG sampling)");
+        menu.Append(MF_STRING, 17, L"Export filing list for selected nodes");
+    }
+    const auto anchor = m_folderOptions.GetWindowRect();
+    const auto action = menu.ShowPopup(TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, POINT{ anchor.left, anchor.bottom }, this);
+    switch (action)
+    {
+        case 6: m_folderGraph.ResetViewport(); break;
+        case 7: m_folderGraph.ToggleExtraLayer(); break;
+        case 8: m_flattenDepth = -1; break;
+        case 16: if (const auto* scope = m_folderGraph.Scope()) CWinDirStatModel::Get()->RunPhotoAudit(*scope); break;
+        case 17: ExportFilingList(); break;
         case 1: m_folderGraph.FocusSelection(); break;
         case 2: m_folderGraph.ClearFocus(); break;
         case 3: m_folderGraph.HideSelection(); break;
@@ -276,6 +300,9 @@ void CMainFrame::ShowFolderOptions()
         case 5:
             m_explorerDetails = !m_explorerDetails;
             UpdateLayout();
+            break;
+        default:
+            if (action >= 10 && action < 16) m_flattenDepth = static_cast<int>(action - 10);
             break;
     }
 }
@@ -313,25 +340,115 @@ void CMainFrame::ExportFilingList()
             L"Filing list saved", MB_OK | MB_ICONINFORMATION);
 }
 
-void CMainFrame::RunTransfer(const bool fromFilingList)
+bool CMainFrame::IsAuditReady() const
 {
-    const auto source = fromFilingList ? CDialog::PickFile(CDialog::FilePickerMode::Open,
-        L"DriveToolkit filing lists (*.txt)|*.txt||", this) : CDialog::PickFolder(this);
-    if (!source) return;
-    const auto destination = CDialog::PickFolder(this);
-    if (!destination) return;
-    const auto confirm = std::format(L"Source: {}\nDestination: {}\n\n"
-        L"Copy into a new folder here and verify each file with SHA-256?", *source, *destination);
+    const auto* model = CWinDirStatModel::Get();
+    return !m_auditSource.empty() && model->IsScanSettled() &&
+        _wcsicmp(model->GetScanPathSpec().c_str(), m_auditSource.c_str()) == 0;
+}
+
+void CMainFrame::ChooseTransferMethod()
+{
+    auto menu = CMenu::CreatePopup();
+    menu.Append(MF_STRING, 1, L"Copy all");
+    menu.Append(MF_STRING, 2, L"Import a filing list…");
+    menu.Append(MF_STRING, 10, L"Random sampling · about 10%");
+    menu.Append(MF_STRING, 20, L"Random sampling · about 20%");
+    menu.Append(MF_STRING, 50, L"Random sampling · about 50%");
+    const auto bounds = m_exportButton.GetWindowRect();
+    const auto method = menu.ShowPopup(TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN,
+        POINT{bounds.left, bounds.bottom}, this);
+    if (!method) return;
+    if (method == 2)
+    {
+        const auto list = CDialog::PickFile(CDialog::FilePickerMode::Open, L"DriveToolkit filing lists (*.txt)|*.txt||", this);
+        if (!list) return;
+        m_filingList = *list;
+        m_randomPercent = 0;
+    }
+    else
+    {
+        m_filingList.clear();
+        m_randomPercent = method >= 10 ? method : 0;
+    }
+    RefreshWorkspace();
+}
+
+void CMainFrame::RunTransfer(const bool photo)
+{
+    const auto* auditRoot = photo && IsAuditReady() ? m_folderGraph.Scope() : nullptr;
+    if (photo && !auditRoot) return;
+    const auto folder = photo ? auditRoot->GetPath() : m_transferSource;
+    const auto destination = photo ? CDialog::PickFolder(this) : std::optional(m_transferTarget);
+    if (!destination || folder.empty() || destination->empty()) return;
+    const bool fromFilingList = !photo && !m_filingList.empty();
+    const auto& source = fromFilingList ? m_filingList : folder;
+    const auto method = photo ? (m_flattenDepth < 0 ? L"Photo sample, original folder structure" :
+        std::format(L"Photo sample, keep {} folder layers", m_flattenDepth)) :
+        fromFilingList ? L"Filing list: " + m_filingList :
+        m_randomPercent ? std::format(L"Random sampling, about {}%", m_randomPercent) : L"Copy all";
+    const auto confirm = std::format(L"Source folder: {}\nMethod: {}\nDestination: {}\n\n"
+        L"Copy into a new folder here and verify each file with SHA-256?", folder, method, *destination);
     if (ShowMessageBox(Handle(), confirm, L"Confirm copy", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
     DriveToolkit::TransferResult report;
     std::wstring error;
     CProgressDlg(0, CProgressDlg::Flags::None, this, [&](auto* progress)
     {
         try {
-            report = DriveToolkit::CopySelection(*source, *destination, fromFilingList,
+            std::vector<DriveToolkit::PlannedCopy> plan;
+            if (auditRoot)
+            {
+                namespace fs = std::filesystem;
+                const auto& rates = m_folderGraph.Rates();
+                const auto& extras = m_folderGraph.ExtraLayers();
+                std::vector<std::pair<const CItem*, int>> pending{{auditRoot, 0}};
+                while (!pending.empty() && !progress->IsCancelled())
+                {
+                    const auto [current, depth] = pending.back();
+                    pending.pop_back();
+                    const auto rateLayer = depth + static_cast<int>(extras.contains(current->GetPath()));
+                    for (const auto* child : current->GetChildren())
+                        if (child->IsTypeOrFlag(IT_DIRECTORY) && !(child->GetAttributes() & FILE_ATTRIBUTE_REPARSE_POINT))
+                            pending.emplace_back(child, rateLayer + 1);
+                    const auto selected = CFolderGraph::SampleImages(*current, rates.contains(rateLayer) ? rates.at(rateLayer) : 100);
+                    for (const auto* file : selected)
+                    {
+                        const auto relative = fs::path(file->GetPath()).lexically_relative(folder);
+                        fs::path output;
+                        int kept = 0;
+                        for (const auto& part : relative.parent_path())
+                        {
+                            if (m_flattenDepth >= 0 && kept >= m_flattenDepth) break;
+                            output /= part;
+                            ++kept;
+                        }
+                        output /= relative.filename();
+                        plan.push_back({file->GetPath(), output.native()});
+                    }
+                }
+                if (progress->IsCancelled()) { report.cancelled = true; return; }
+                if (plan.empty()) { error = L"No images are selected at the current sampling rates."; return; }
+                std::ranges::sort(plan, {}, &DriveToolkit::PlannedCopy::source);
+                // Give flattened files a unique name before copying when their names collide.
+                std::set<std::wstring> used;
+                for (auto& entry : plan)
+                {
+                    const fs::path original(entry.relativePath);
+                    for (unsigned suffix = 2;; ++suffix)
+                    {
+                        auto key = entry.relativePath;
+                        _wcslwr_s(key.data(), key.size() + 1);
+                        if (used.insert(key).second) break;
+                        entry.relativePath = (original.parent_path() /
+                            std::format(L"{} ({}){}", original.stem().native(), suffix, original.extension().native())).native();
+                    }
+                }
+            }
+            report = DriveToolkit::CopySelection(source, *destination, fromFilingList,
                 [progress] { return progress->IsCancelled(); },
                 [progress](bool verifying, std::uint64_t done, std::uint64_t size)
-                { progress->SetFileProgress(verifying, done, size); });
+                { progress->SetFileProgress(verifying, done, size); },
+                {fromFilingList || photo ? folder : std::wstring{}, photo ? 0 : m_randomPercent, photo ? &plan : nullptr});
         }
         catch (const std::exception& failure) { error = Localization::ConvertToWideString(failure.what()); }
     }).ShowModal();
@@ -383,20 +500,23 @@ void CMainFrame::OnWorkspaceCommand(UINT id)
         case FolderOptions: ShowFolderOptions(); return;
         case ExpandLayer: m_folderGraph.ChangeLayer(true); return;
         case CollapseLayer: m_folderGraph.ChangeLayer(false); return;
-        case RecoverButton:
-            if (IsElevationActive()) OnToolsRecovery();
-            else if (ShowMessageBox(Handle(),
-                L"Deleted-file recovery needs administrator access to read raw disk records. "
-                L"Continue with elevation, then return to Transfer to open recovery.",
-                L"Recover deleted files", MB_YESNO | MB_ICONQUESTION) == IDYES)
-                SendMessage(WM_COMMAND, ID_RUN_ELEVATED, 0);
+        case ImportInventory:
+            SendMessage(WM_COMMAND, ID_LOAD_RESULTS, 0);
+            return;
+        case RunCopy: RunTransfer(); return;
+        case ExtraButton:
+            if (m_workspacePage == Audit) m_folderGraph.TogglePreview();
+            if (m_workspacePage == Transfer)
+                if (const auto folder = CDialog::PickFolder(this)) m_transferTarget = *folder;
+            RefreshWorkspace();
             return;
     }
 
     if (id == ExportButton)
     {
-        if (m_workspacePage == Transfer) RunTransfer(true);
-        else if (m_workspacePage == Analyzer) SendMessage(WM_COMMAND, ID_TOOLKIT_INVENTORY, 0);
+        if (m_workspacePage == Transfer) ChooseTransferMethod();
+        else if (m_workspacePage == Audit) RunTransfer(true);
+        else if (m_workspacePage == Analyzer) SendMessage(WM_COMMAND, ID_SAVE_RESULTS, 0);
         else if (model->IsScanSettled()) ExportFilingList();
         return;
     }
@@ -418,15 +538,18 @@ void CMainFrame::OnWorkspaceCommand(UINT id)
             UpdateLayout();
             SendMessage(WM_COMMAND, ID_SEARCH, 0);
             break;
-        case Transfer: RunTransfer(false); break;
-        case Audit:
-        {
-            const auto selection = m_folderGraph.Selection();
-            const auto* scope = selection.size() == 1 && selection.front()->IsTypeOrFlag(IT_DRIVE, IT_DIRECTORY) ?
-                selection.front() : m_folderGraph.Scope();
-            if (scope) CWinDirStatModel::Get()->RunPhotoAudit(*scope);
+        case Transfer:
+            if (const auto folder = CDialog::PickFolder(this)) m_transferSource = *folder;
+            RefreshWorkspace();
             break;
-        }
+        case Audit:
+            if (const auto folder = CDialog::PickFolder(this))
+            {
+                m_auditSource = *folder;
+                CWinDirStatModel::Get()->StartScan(*folder);
+                UpdateLayout();
+            }
+            break;
     }
 }
 
@@ -450,14 +573,17 @@ void CMainFrame::RefreshWorkspace()
     {
         case Analyzer: primary = running ? L"Stop scan" : L"Scan drive or folder"; break;
         case Explorer: primary = L"Find files"; break;
-        case Audit: primary = L"Set up sampling"; break;
-        case Transfer: primary = L"Copy folder"; break;
+        case Audit: primary = L"Choose photo folder"; break;
+        case Transfer: primary = L"A  Source folder"; break;
     }
     label(m_scanButton, primary);
-    label(m_exportButton, m_workspacePage == Transfer ? L"Copy from list" :
-        m_workspacePage == Analyzer ? L"Export inventory" : L"Export filing list");
-    m_scanButton.EnableWindow(m_workspacePage == Analyzer || m_workspacePage == Transfer || settled);
-    m_exportButton.EnableWindow(m_workspacePage == Transfer || settled);
+    label(m_exportButton, m_workspacePage == Transfer ? L"B  Copy method" :
+        m_workspacePage == Analyzer ? L"Save inventory" : m_workspacePage == Audit ? L"Copy photo sample" : L"Export filing list");
+    label(m_extraButton, m_workspacePage == Transfer ? L"C  Destination" : L"Toggle sample preview");
+    m_scanButton.EnableWindow(m_workspacePage != Explorer || settled);
+    m_exportButton.EnableWindow(m_workspacePage == Transfer || (m_workspacePage == Audit ? IsAuditReady() : settled));
+    m_extraButton.EnableWindow(m_workspacePage == Transfer || IsAuditReady());
+    m_copyButton.EnableWindow(!m_transferSource.empty() && !m_transferTarget.empty());
     m_expandLayer.EnableWindow(settled);
     m_collapseLayer.EnableWindow(settled);
     m_folderOptions.EnableWindow(settled);
@@ -468,6 +594,7 @@ void CMainFrame::RefreshWorkspace()
     if (graphRoot != std::exchange(m_graphRoot, graphRoot)) m_folderGraph.Reset();
     if (settled != std::exchange(m_workspaceScanSettled, settled))
     {
+        if (m_workspacePage == Audit) UpdateLayout();
         m_visualizationPane->Invalidate(false);
         m_folderGraph.Invalidate(false);
     }
@@ -520,17 +647,22 @@ void CMainFrame::OnWorkspacePaint()
 
     if (m_workspacePage == Transfer)
     {
-        row(114, L"Copy a folder", L"Includes subfolders and files", L"Copy from a filing list", L"Copies just the listed files");
-        DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(171), right, top + ScaleForDpi(196)),
-            L"Each copy is verified with SHA-256. Originals stay in place.", text);
-        DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(192), right, top + ScaleForDpi(216)),
-            L"Deleted-file recovery needs administrator access to read raw disk records.", text);
+        row(104, L"A  Source", m_transferSource.empty() ? L"Choose a folder" : m_transferSource,
+            L"C  Destination", m_transferTarget.empty() ? L"Choose a folder" : m_transferTarget);
+        const auto method = !m_filingList.empty() ? m_filingList :
+            m_randomPercent ? std::format(L"Random sampling · about {}%", m_randomPercent) : L"Copy all";
+        DrawWorkspaceText(hdc, CRect(x + ScaleForDpi(160), top + ScaleForDpi(181), right, top + ScaleForDpi(213)),
+            method, text);
         return;
     }
     if (ShowsFolderGraph())
     {
-        DrawWorkspaceText(hdc, CRect(x + ScaleForDpi(276), top + ScaleForDpi(56), right, top + ScaleForDpi(88)),
-            L"Ctrl+click to select multiple nodes", text);
+        const auto guide = m_workspacePage == Audit ?
+            (IsAuditReady() ? L"Wheel on a folder changes that layer’s rate. Ctrl+wheel zooms." :
+                L"Choose a local folder to view its images.") :
+            L"Wheel zooms. Drag nodes to arrange. Right-click to add a note.";
+        DrawWorkspaceText(hdc, CRect(x + ScaleForDpi(m_workspacePage == Audit ? 426 : 276),
+            top + ScaleForDpi(56), right, top + ScaleForDpi(88)), guide, text);
         return;
     }
 
