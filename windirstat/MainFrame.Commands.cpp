@@ -379,7 +379,7 @@ void CMainFrame::ShowAdvancedMenu()
     auto resource = CMenu::LoadResource(IDR_WORKSPACE_ADVANCED);
     const auto menu = resource.GetSubMenu(0);
     if (menu == nullptr) return;
-    constexpr UINT exportReview = 33401, importReview = 33402, chooseRules = 33403, clearRules = 33404, compare = 33405, backupStatus = 33406;
+    constexpr UINT exportReview = 33401, importReview = 33402, chooseRules = 33403, clearRules = 33404, backupStatus = 33406;
     Localization::UpdateMenu(menu);
     const auto update = [this](this const auto& walk, MenuRef node) -> void
     {
@@ -394,12 +394,11 @@ void CMainFrame::ShowAdvancedMenu()
     menu.Append(enabled, importReview, L"PC Retirement · Import recovery selection…");
     menu.Append(MF_STRING, chooseRules, L"PC Retirement · Choose classification rules…");
     if (!COptions::ReviewRulesPath.Obj().empty()) menu.Append(MF_STRING, clearRules, L"PC Retirement · Use built-in rules");
-    menu.Append(enabled, compare, L"Compare with a saved snapshot…");
+    menu.Append(enabled, ID_TOOLKIT_COMPARE_SNAPSHOT, L"Compare with a saved snapshot…");
     menu.Append(enabled, backupStatus, L"Explorer · Load backup status report…");
     const auto anchor = m_advancedButton.GetWindowRect();
     const auto command = menu.ShowPopup(TPM_RETURNCMD | TPM_RIGHTALIGN | TPM_TOPALIGN | TPM_LEFTBUTTON,
         POINT{ anchor.right, anchor.bottom }, this);
-    if (command == compare) { RunSnapshotComparison(); return; }
     if (command == backupStatus)
     {
         const auto report = CDialog::PickFile(CDialog::FilePickerMode::Open, L"Backup reports (*.csv)|*.csv||", this);
@@ -798,14 +797,15 @@ void CMainFrame::RunSnapshotComparison()
         return;
     }
     const auto baseline = CDialog::PickFile(CDialog::FilePickerMode::Open,
-        L"DriveToolkit snapshots (*.txt)|*.txt||", this);
+        L"DriveToolkit snapshots (*.txt)|*.txt||", this, nullptr, COptions::LastSnapshotBaseline.Obj());
     if (!baseline) return;
     if (_wcsicmp(std::filesystem::path(*baseline).extension().c_str(), L".txt") != 0)
     {
         ShowMessageBox(Handle(), L"Choose a DriveToolkit TXT snapshot with a completion record.", L"Compare snapshots", MB_OK);
         return;
     }
-    const auto folder = CDialog::PickFolder(this);
+    const auto priorList = std::filesystem::path(COptions::LastFilingList.Obj());
+    const auto folder = CDialog::PickFolder(this, priorList.parent_path().wstring());
     if (!folder) return;
     const auto output = TimestampedPath(*folder, L"Snapshot-Comparison-", L"");
     std::wstring error;
@@ -816,7 +816,12 @@ void CMainFrame::RunSnapshotComparison()
         catch (const std::exception& failure) { error = Localization::ConvertToWideString(failure.what()); }
     }).ShowModal();
     if (!error.empty()) ShowMessageBox(Handle(), error, L"Snapshot comparison failed", MB_OK | MB_ICONERROR);
-    else if (complete) ShowMessageBox(Handle(), output, L"Snapshot comparison saved", MB_OK | MB_ICONINFORMATION);
+    else if (complete)
+    {
+        COptions::LastSnapshotBaseline = *baseline;
+        COptions::LastSnapshotBaseline.WritePersistedProperty();
+        ShowMessageBox(Handle(), output, L"Snapshot comparison saved", MB_OK | MB_ICONINFORMATION);
+    }
 }
 
 void CMainFrame::RunGeneralAudit()

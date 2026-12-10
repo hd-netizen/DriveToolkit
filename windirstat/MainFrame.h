@@ -467,6 +467,7 @@ inline std::span<const RouteEntry> CMainFrame::Routes()
         Route::Command<&OnToolsWatcher>(ID_TOOLS_WATCHER),
         Route::Command<&OpenWorkspaceSearch>(ID_SEARCH),
         Route::Command<&RunGeneralAudit>(ID_TOOLKIT_GENERAL_AUDIT),
+        Route::Command<&RunSnapshotComparison>(ID_TOOLKIT_COMPARE_SNAPSHOT),
         Route::Command<&OnWatcherStart>(ID_WATCHER_START),
         Route::Update<&OnUpdateWatcherStart>(ID_WATCHER_START),
         Route::Command<&OnWatcherPause>(ID_WATCHER_PAUSE),

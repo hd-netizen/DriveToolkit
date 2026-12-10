@@ -12,11 +12,13 @@ HBRUSH CDialog::OnCtlColor(CDC* pDC, WindowRef, const UINT nCtlColor)
     return brush ? brush : reinterpret_cast<HBRUSH>(CallDefaultHandler());
 }
 
-std::optional<std::wstring> CDialog::PickFile(const FilePickerMode mode, std::wstring filter, WindowRef parent, const wchar_t* defaultExtension)
+std::optional<std::wstring> CDialog::PickFile(const FilePickerMode mode, std::wstring filter, WindowRef parent, const wchar_t* defaultExtension,
+    const std::wstring& initialFile)
 {
     std::ranges::replace(filter, L'|', L'\0');
     filter.push_back(L'\0');
-    std::wstring file(4096, L'\0');
+    std::wstring file(std::max<size_t>(4096, initialFile.size() + 1), L'\0');
+    std::ranges::copy(initialFile, file.begin());
     OPENFILENAMEW dialog{ .lStructSize = sizeof(OPENFILENAMEW) };
     dialog.hwndOwner = GetDialogOwner(parent);
     dialog.lpstrFilter = filter.c_str();

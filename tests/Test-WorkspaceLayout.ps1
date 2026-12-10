@@ -13,6 +13,7 @@ try {
     $app = Join-Path $fixture 'DriveToolkit-portable.exe'
     Copy-Item -LiteralPath $Executable -Destination $app
     $filingDestination = Join-Path $fixture 'lists'
+    $baseline = Join-Path $fixture 'baseline.txt'
     New-Item -ItemType Directory -Path $filingDestination | Out-Null
     @"
 [Options]
@@ -21,6 +22,8 @@ AutoElevate=0
 DarkMode=$([int][bool]$Dark)
 [Transfer]
 LastFilingList=$(Join-Path $filingDestination 'previous.tsv')
+[Inventory]
+LastComparisonBaseline=$baseline
 "@ |
         Set-Content -LiteralPath (Join-Path $fixture 'DriveToolkit-portable.ini') -Encoding ascii
     $samples = @{ 'Video.mp4' = 920; 'Photo.jpg' = 480; 'Backup.zip' = 420
@@ -36,6 +39,13 @@ LastFilingList=$(Join-Path $filingDestination 'previous.tsv')
     New-Item -ItemType Directory -Path $deep -Force | Out-Null
     New-Item -ItemType Directory -Path (Join-Path $source 'Empty folder') | Out-Null
     [IO.File]::WriteAllBytes((Join-Path $deep ('資料-' + ('é' * 80) + '.txt')), [byte[]]::new(128))
+    $oldFile = Join-Path $source 'Only in baseline.txt'
+    [IO.File]::WriteAllText($oldFile, 'baseline')
+    $baselineJob = Start-Process -FilePath $app -ArgumentList ('/saveto "{0}" "{1}"' -f $baseline, $source) -PassThru
+    if (!$baselineJob.WaitForExit(60000)) { $baselineJob.Kill(); throw 'Baseline snapshot save timed out.' }
+    if ($baselineJob.ExitCode -ne 0) { throw 'Baseline snapshot save failed.' }
+    Remove-Item -LiteralPath $oldFile
+    [IO.File]::WriteAllBytes((Join-Path $source 'Document.txt'), [byte[]]::new(251KB))
     $large = Join-Path $source 'Large folder'
     New-Item -ItemType Directory -Path $large | Out-Null
     foreach ($n in 1..2048) {
@@ -307,6 +317,34 @@ public static class WorkspaceUi {
     }
     Save-WorkspacePreview 'explorer-compact.png'
     Write-Host "Explorer: Details default, pinned Peek, keyboard extraction, exact filing list, pane toggles, 2,048 matches, deep Unicode names, Graph, Gallery and compact layout passed (DPI $([WorkspaceUi]::GetDpiForWindow($window)))."
+    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]32975, [IntPtr]::Zero)
+    Wait-For {
+        $picker = [WorkspaceUi]::GetLastActivePopup($window)
+        $picker -ne $window -and [WorkspaceUi]::IsWindowVisible($picker) -and
+            [WorkspaceUi]::IsWindowEnabled([WorkspaceUi]::GetDlgItem($picker, 1))
+    }
+    $baselinePicker = [WorkspaceUi]::GetLastActivePopup($window)
+    [void][WorkspaceUi]::PostMessage($baselinePicker, 0x0111, [IntPtr]1, [WorkspaceUi]::GetDlgItem($baselinePicker, 1))
+    Wait-For {
+        $picker = [WorkspaceUi]::GetLastActivePopup($window)
+        $picker -ne $baselinePicker -and $picker -ne $window -and [WorkspaceUi]::IsWindowVisible($picker) -and
+            [WorkspaceUi]::IsWindowEnabled([WorkspaceUi]::GetDlgItem($picker, 1))
+    }
+    $comparisonPicker = [WorkspaceUi]::GetLastActivePopup($window)
+    [void][WorkspaceUi]::PostMessage($comparisonPicker, 0x0111, [IntPtr]1, [WorkspaceUi]::GetDlgItem($comparisonPicker, 1))
+    Wait-For { (Get-ControlText ([WorkspaceUi]::GetLastActivePopup($window))) -eq 'Snapshot comparison saved' }
+    $comparisonSaved = [WorkspaceUi]::GetLastActivePopup($window)
+    [void][WorkspaceUi]::PostMessage($comparisonSaved, 0x0111, [IntPtr]1, [WorkspaceUi]::GetDlgItem($comparisonSaved, 1))
+    $comparison = @(Get-ChildItem -LiteralPath $filingDestination -Directory -Filter 'Snapshot-Comparison-*')
+    if ($comparison.Count -ne 1) { throw 'Snapshot comparison did not create one report.' }
+    $comparisonRows = @(Import-Csv -LiteralPath (Join-Path $comparison[0].FullName 'Snapshot_Changes.csv'))
+    if (!($comparisonRows | Where-Object { $_.relative_path -eq 'Only in baseline.txt' -and $_.status -eq 'not-listed-in-current' }) -or
+        !($comparisonRows | Where-Object { $_.relative_path -eq 'Document.txt' -and $_.status -eq 'metadata-changed' }) -or
+        !($comparisonRows | Where-Object { $_.relative_path -eq 'Large folder\Entry-2048.dat' -and $_.status -eq 'newly-listed' })) {
+        throw 'Snapshot comparison missed a new, changed, or previously listed file.'
+    }
+    Write-Host 'Snapshot comparison correctly reported new, changed, and previously listed files.'
+
     # A 100% General Audit keeps even a singleton stratum and hands off a complete relative filing list.
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33004, $audit)
     Wait-For { [WorkspaceUi]::IsWindowVisible($folderMap) }
