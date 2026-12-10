@@ -1,3 +1,12 @@
+## DriveToolkit 2.7.1 — simplified interface
+
+- Replace the sidebar and duplicate workspace headings with one compact top navigation bar.
+- Reduce Analyze to scan/open/browse actions before scanning and a compact source summary afterward.
+- Use a vertical From/To/Files form for Copy instead of duplicated cards and controls.
+- Keep the conventional Explorer and Peek; reduce the selection footer to Selection, Review and Copy selected. Move secondary actions into Selection.
+- Provide click-to-apply filter presets and remove duplicate Peek and graph controls.
+- Exercise direct Audit access and simplified control visibility in workspace tests.
+
 ## DriveToolkit 2.7.0 — first-use consolidation
 
 - Surface the native drive chooser and connected drive letters in the empty Analyzer; add a separate metadata-only, asynchronous live browser in Explorer with a focused-folder Peek and explicit transition to a scoped scan.

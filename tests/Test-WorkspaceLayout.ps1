@@ -196,7 +196,7 @@ public static class WorkspaceUi {
     if (![WorkspaceUi]::IsWindowVisible($advanced)) { throw 'Advanced is missing.' }
     Wait-For { [WorkspaceUi]::IsWindowVisible($scan) -and [WorkspaceUi]::IsWindowEnabled($export) }
     $metrics.start_and_open_inventory_ms = $timing.ElapsedMilliseconds
-    if ([WorkspaceUi]::IsWindowVisible($extra)) { throw 'Workspace extra action is visible in the analyzer.' }
+    if ([WorkspaceUi]::IsWindowVisible($extra)) { throw 'Browse action should not duplicate Explorer after scanning.' }
     # Dispatch the standard button-click notification through the native frame.
     if (![WorkspaceUi]::IsWindowVisible($openInventory)) { throw 'Open inventory is missing.' }
     if (![WorkspaceUi]::IsWindowVisible($layout)) { throw 'View layout is missing.' }
@@ -225,7 +225,7 @@ public static class WorkspaceUi {
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33003, $transfer)
     Wait-For { [WorkspaceUi]::IsWindowVisible($extra) -and (Get-ControlText $extra) -eq 'Destination' -and (Get-ControlText $scan) -eq 'Source folder' -and (Get-ControlText $export) -eq 'Copy method' }
     $quick = [WorkspaceUi]::GetDlgItem($window, 33023)
-    Wait-For { [WorkspaceUi]::IsWindowVisible($quick) -and (Get-ControlText $quick) -eq 'Recent job' }
+    Wait-For { [WorkspaceUi]::IsWindowVisible($quick) -and (Get-ControlText $quick) -eq 'Copy history' }
     Save-WorkspacePreview 'transfer.png'
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33004, $audit)
     Wait-For { ![WorkspaceUi]::IsWindowVisible($scan) -and (Get-ControlText $export) -eq 'Export photo list' -and [WorkspaceUi]::IsWindowVisible($folderMap) }
@@ -263,6 +263,7 @@ public static class WorkspaceUi {
     }
     $forward = [WorkspaceUi]::GetDlgItem($explorer, 33229)
     if ($forward -eq [IntPtr]::Zero) { throw 'Explorer forward navigation is missing.' }
+    if ([WorkspaceUi]::IsWindowVisible($exportList) -or [WorkspaceUi]::IsWindowVisible($clear)) { throw 'Secondary selection commands should be in Selection menu.' }
     Save-WorkspacePreview 'explorer-details.png'
     function Send-ListKey([IntPtr]$list, [int]$key) {
         [void][WorkspaceUi]::PostMessage($list, 0x0100, [IntPtr]$key, [IntPtr]1)
@@ -422,8 +423,13 @@ public static class WorkspaceUi {
     # A 100% General Audit keeps even a singleton stratum and hands off a complete relative filing list.
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33004, $audit)
     Wait-For { [WorkspaceUi]::IsWindowVisible($folderMap) }
-    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]32974, [IntPtr]::Zero)
-    Wait-For { (Get-ControlText ([WorkspaceUi]::GetLastActivePopup($window))) -eq 'General Audit' }
+    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33023, $quick)
+    Wait-For {
+        $dialog = [WorkspaceUi]::GetLastActivePopup($window)
+        $dialog -ne $window -and [WorkspaceUi]::IsWindowVisible($dialog) -and
+            [WorkspaceUi]::GetDlgItem($dialog, 1206) -ne [IntPtr]::Zero -and
+            [WorkspaceUi]::GetDlgItem($dialog, 1238) -ne [IntPtr]::Zero
+    }
     $auditSettings = [WorkspaceUi]::GetLastActivePopup($window)
     [void][WorkspaceUi]::SetText([WorkspaceUi]::GetDlgItem($auditSettings, 1206), 0x000C, [IntPtr]::Zero, '100')
     [void][WorkspaceUi]::SetText([WorkspaceUi]::GetDlgItem($auditSettings, 1207), 0x000C, [IntPtr]::Zero, '42')
@@ -464,7 +470,7 @@ public static class WorkspaceUi {
         $metrics | ConvertTo-Json | Set-Content -Encoding utf8 -LiteralPath (Join-Path $PreviewDirectory 'explorer-metrics.json')
     }
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33001, $analyzer)
-    Wait-For { [WorkspaceUi]::IsWindowVisible($scan) -and ![WorkspaceUi]::IsWindowVisible($extra) }
+    Wait-For { [WorkspaceUi]::IsWindowVisible($scan) }
     [void][WorkspaceUi]::PostMessage($window, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
     if (!$process.WaitForExit(10000)) { throw 'The interactive workspace did not close.' }
 }

@@ -27,8 +27,8 @@ constexpr UINT NavFirst = 33000;
 enum Workspace : UINT { Analyzer = 1, Explorer, Transfer, Audit };
 struct WorkspaceLabel { UINT id; const wchar_t* title; };
 constexpr std::array Workspaces{
-    WorkspaceLabel{ Analyzer, L"Disk Analyzer" }, WorkspaceLabel{ Explorer, L"Explorer" },
-    WorkspaceLabel{ Audit, L"Audit" }, WorkspaceLabel{ Transfer, L"Transfer" }
+    WorkspaceLabel{ Analyzer, L"Analyze" }, WorkspaceLabel{ Explorer, L"Explore" },
+    WorkspaceLabel{ Transfer, L"Copy" }, WorkspaceLabel{ Audit, L"Audit" }
 };
 constexpr UINT ScanButton = NavFirst + 10;
 constexpr UINT ExportButton = ScanButton + 1;
@@ -200,7 +200,7 @@ void CWorkspaceButton::DrawItem(LPDRAWITEMSTRUCT item)
     const bool focused = (item->itemState & ODS_FOCUS) != 0;
     const bool disabled = (item->itemState & ODS_DISABLED) != 0;
     const bool selected = !disabled && (active || (item->itemState & ODS_SELECTED) != 0);
-    const auto back = selected ? Accent() : DarkMode::Color(DarkMode::ColorRole::Window);
+    const auto back = selected ? Accent() : Surface(false);
     const auto fore = disabled ? DarkMode::Color(DarkMode::ColorRole::DisabledText) :
         selected ? (DarkMode::IsHighContrastActive() ? GetSysColor(COLOR_HIGHLIGHTTEXT) : RGB(255, 255, 255)) :
         DarkMode::Color(DarkMode::ColorRole::WindowText);
@@ -216,9 +216,12 @@ void CWorkspaceButton::DrawItem(LPDRAWITEMSTRUCT item)
     }
     DeleteObject(brush);
     CRect bounds(item->rcItem);
-    bounds.left += ScaleForDpi(8);
+    bounds.Deflate(ScaleForDpi(5), 0);
     const GdiObjectSelection font(item->hDC, GetAppFont(Handle()));
-    DrawWorkspaceText(item->hDC, bounds, GetText(), fore);
+    SetBkMode(item->hDC, TRANSPARENT);
+    SetTextColor(item->hDC, fore);
+    const auto title = GetText();
+    DrawTextW(item->hDC, title.c_str(), -1, &bounds, DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
     if (focused) DrawFocusRect(item->hDC, &item->rcItem);
 }
 
@@ -248,7 +251,7 @@ bool CMainFrame::CreateWorkspace()
         m_expandLayer.Create(L"More depth", style, CRect(), this, ExpandLayer) &&
         m_collapseLayer.Create(L"Less depth", style, CRect(), this, CollapseLayer) &&
         m_fitGraph.Create(L"Fit graph", style, CRect(), this, FitGraph) &&
-        m_advancedButton.Create(L"Advanced  ▾", style, CRect(), this, ID_WORKSPACE_ADVANCED) &&
+        m_advancedButton.Create(L"More  ▾", style, CRect(), this, ID_WORKSPACE_ADVANCED) &&
         m_quickButton.Create(L"Actions", style & ~WS_VISIBLE, CRect(), this, QuickActions) &&
         m_folderGraph.Create(nullptr, L"Folder map", WS_CHILD | WS_CLIPSIBLINGS,
             CRect(), this, 33019) &&
@@ -284,96 +287,74 @@ void CMainFrame::LayoutClient(const CRect& client)
 {
     if (!m_advancedButton.Handle()) return CFrameWnd::LayoutClient(client);
     m_workspace = client;
-    const int gutter = ScaleForDpi(18), rail = std::min(ScaleForDpi(COptions::CompactWorkspaceNav ? 76 : 168), client.Width() / 3);
-    const int x = rail + gutter, top = client.top;
-    const int height = client.Height();
-    const int buttonHeight = std::clamp((height - ScaleForDpi(56)) / static_cast<int>(Workspaces.size()),
-        ScaleForDpi(26), ScaleForDpi(40));
-    constexpr UINT position = SWP_NOZORDER | SWP_NOACTIVATE;
-
-    for (size_t i = 0; i < m_navigation.size(); ++i)
-    {
-        const wchar_t* shortLabel = Workspaces[i].id == Analyzer ? L"Disk" : Workspaces[i].id == Explorer ? L"Files" : Workspaces[i].id == Transfer ? L"Copy" : L"Audit";
-        const auto title = COptions::CompactWorkspaceNav ? shortLabel : Workspaces[i].title;
-        if (m_navigation[i].GetText() != title) m_navigation[i].SetText(title);
-        const int stackedY = top + ScaleForDpi(38) + static_cast<int>(i) * buttonHeight;
-        const int y = Workspaces[i].id == Transfer ?
-            std::max(stackedY, static_cast<int>(client.bottom) - gutter - buttonHeight) : stackedY;
-        m_navigation[i].SetWindowPos(nullptr, gutter / 2, y, std::max(0, rail - gutter), buttonHeight, position);
-    }
-
-    const int actionsY = top + ScaleForDpi(56);
-    const int right = client.right - gutter;
-    const int actionGap = ScaleForDpi(8), actionHeight = ScaleForDpi(32);
+    const int pad = ScaleForDpi(12), gap = ScaleForDpi(6), row = ScaleForDpi(32);
+    const int x = client.left + pad, top = client.top, right = client.right - pad;
     const int available = std::max(1, right - x);
-    const bool analyzer = m_workspacePage == Analyzer;
-    const int primaryWidth = std::min(ScaleForDpi(130), std::max(1, (available - 3 * actionGap) / (analyzer ? 4 : 2)));
-    m_scanButton.SetWindowPos(nullptr, x, actionsY, primaryWidth, actionHeight, position);
-    m_exportButton.SetWindowPos(nullptr, m_workspacePage == Audit ? x : x + primaryWidth + actionGap, actionsY,
-        primaryWidth, actionHeight, position);
-    m_importButton.SetWindowPos(nullptr, x + (primaryWidth + actionGap) * 2, actionsY, primaryWidth, actionHeight, position);
-    m_extraButton.SetWindowPos(nullptr, x + ScaleForDpi(m_workspacePage == Audit ? 138 : 276), actionsY, ScaleForDpi(142), actionHeight, position);
-    m_copyButton.SetWindowPos(nullptr, x, top + ScaleForDpi(181), ScaleForDpi(176), actionHeight, position);
-    m_advancedButton.SetWindowPos(nullptr, std::max(x, right - ScaleForDpi(106)),
-        top + ScaleForDpi(16), ScaleForDpi(106), actionHeight, position);
-    m_layoutButton.SetWindowPos(nullptr, right - (analyzer ? primaryWidth : ScaleForDpi(106)),
-        actionsY, analyzer ? primaryWidth : ScaleForDpi(106), actionHeight, position);
-
-    const bool transfer = m_workspacePage == Transfer;
-    const bool explorerPage = m_workspacePage == Explorer;
-    const bool quickVisible = available >= ScaleForDpi(280) && (m_workspacePage == Analyzer || explorerPage || transfer || m_workspacePage == Audit);
-    const int quickWidth = ScaleForDpi(116);
-    m_quickButton.SetWindowPos(nullptr, std::max(x, right - ScaleForDpi(106) - actionGap - quickWidth),
-        top + ScaleForDpi(16), quickWidth, actionHeight, position);
-    m_quickButton.ShowWindow(quickVisible ? SW_SHOWNA : SW_HIDE);
+    constexpr UINT position = SWP_NOZORDER | SWP_NOACTIVATE;
+    const auto put = [&](CWorkspaceButton& button, int px, int py, int w, bool show)
+    {
+        button.SetWindowPos(nullptr, px, py, std::max(1, w), row, position);
+        button.ShowWindow(show ? SW_SHOWNA : SW_HIDE);
+    };
+    const bool analyzer = m_workspacePage == Analyzer, transfer = m_workspacePage == Transfer;
+    const bool audit = m_workspacePage == Audit, explorer = ShowsExplorer() && !m_explorerDetails;
+    const bool watcher = ShowsExplorer() && m_explorerDetails && m_fileTabbedView->IsActive(FileTab::Watcher);
+    const bool folderGraph = ShowsFolderGraph();
+    const auto* model = CWinDirStatModel::Get();
+    const bool settled = model && model->IsScanSettled();
+    const int navWidth = std::max(1, std::min(ScaleForDpi(112), (available - ScaleForDpi(78) - 4 * gap) / 4));
+    for (size_t i = 0; i < m_navigation.size(); ++i)
+        put(m_navigation[i], x + static_cast<int>(i) * (navWidth + gap), top + gap, navWidth, true);
+    put(m_advancedButton, right - ScaleForDpi(74), top + gap, ScaleForDpi(74), true);
+    const int actionsY = top + row + 2 * gap;
+    const int actionWidth = std::max(1, std::min(ScaleForDpi(132), (available - 4 * gap) / 5));
+    put(m_scanButton, x, actionsY, actionWidth, analyzer || transfer || (ShowsExplorer() && !explorer && !watcher));
+    put(m_importButton, x + actionWidth + gap, actionsY, actionWidth, analyzer);
+    put(m_exportButton, x + 2 * (actionWidth + gap), actionsY, actionWidth, analyzer || transfer || audit);
+    put(m_layoutButton, x + 3 * (actionWidth + gap), actionsY, actionWidth, analyzer && settled);
+    put(m_quickButton, right - actionWidth, actionsY, actionWidth, (analyzer && settled) || transfer || audit);
+    put(m_extraButton, x + actionWidth + gap, actionsY, actionWidth, transfer || audit || (analyzer && !m_workspaceHasRoot));
+    if (analyzer && !m_workspaceHasRoot)
+        put(m_extraButton, x + 2 * (actionWidth + gap), actionsY, actionWidth, true);
+    if (analyzer && !m_workspaceHasRoot) m_exportButton.ShowWindow(SW_HIDE);
+    put(m_folderOptions, x + 3 * (actionWidth + gap), actionsY, actionWidth, audit);
+    put(m_expandLayer, x, actionsY, actionWidth, false);
+    put(m_collapseLayer, x, actionsY, actionWidth, false);
+    put(m_fitGraph, x, actionsY, actionWidth, false);
+    if (audit)
+    {
+        put(m_quickButton, x, actionsY, actionWidth, true);
+        put(m_extraButton, x + actionWidth + gap, actionsY, actionWidth, settled);
+        put(m_exportButton, x + 2 * (actionWidth + gap), actionsY, actionWidth, settled);
+        put(m_folderOptions, x + 3 * (actionWidth + gap), actionsY, actionWidth, settled);
+    }
     if (transfer)
     {
-        const int column = std::max(1, (right - x + ScaleForDpi(8)) / 3);
-        const int width = std::max(1, column - ScaleForDpi(8));
-        m_scanButton.SetWindowPos(nullptr, x, actionsY, width, actionHeight, position);
-        m_exportButton.SetWindowPos(nullptr, x + column, actionsY, width, actionHeight, position);
-        m_extraButton.SetWindowPos(nullptr, x + column * 2, actionsY, width, actionHeight, position);
+        const int choose = ScaleForDpi(110);
+        put(m_scanButton, right - choose, top + ScaleForDpi(84), choose, true);
+        put(m_extraButton, right - choose, top + ScaleForDpi(136), choose, true);
+        put(m_exportButton, right - choose, top + ScaleForDpi(188), choose, true);
+        put(m_copyButton, right - ScaleForDpi(150), top + ScaleForDpi(248), ScaleForDpi(150), true);
+        put(m_quickButton, x, top + ScaleForDpi(248), ScaleForDpi(116), true);
     }
-    const bool explorer = ShowsExplorer() && !m_explorerDetails;
-    const bool folderGraph = ShowsFolderGraph();
-    const bool watcher = ShowsExplorer() && m_explorerDetails && m_fileTabbedView->IsActive(FileTab::Watcher);
-    m_scanButton.ShowWindow(explorer || watcher || m_workspacePage == Audit ? SW_HIDE : SW_SHOWNA);
-    m_exportButton.ShowWindow(explorer || watcher ? SW_HIDE : SW_SHOWNA);
-    m_importButton.ShowWindow(m_workspacePage == Analyzer ? SW_SHOWNA : SW_HIDE);
-    m_extraButton.ShowWindow(transfer || m_workspacePage == Audit ? SW_SHOWNA : SW_HIDE);
-    m_copyButton.ShowWindow(transfer ? SW_SHOWNA : SW_HIDE);
-    m_layoutButton.ShowWindow(m_workspacePage == Analyzer ? SW_SHOWNA : SW_HIDE);
-    m_folderOptions.ShowWindow(!explorer && (folderGraph || ShowsExplorer()) ? SW_SHOWNA : SW_HIDE);
-    m_expandLayer.ShowWindow(folderGraph && !explorer ? SW_SHOWNA : SW_HIDE);
-    m_collapseLayer.ShowWindow(folderGraph && !explorer ? SW_SHOWNA : SW_HIDE);
-    m_fitGraph.ShowWindow(folderGraph && !explorer ? SW_SHOWNA : SW_HIDE);
-    const int folderY = top + ScaleForDpi(100);
-    const int graphButtonWidth = std::min(ScaleForDpi(104), std::max(1, (available - 3 * actionGap) / 4));
-    const int graphStride = graphButtonWidth + actionGap;
-    m_folderOptions.SetWindowPos(nullptr, x, folderY, graphButtonWidth, actionHeight, position);
-    m_expandLayer.SetWindowPos(nullptr, x + graphStride, folderY, graphButtonWidth, actionHeight, position);
-    m_collapseLayer.SetWindowPos(nullptr, x + graphStride * 2, folderY, graphButtonWidth, actionHeight, position);
-    m_fitGraph.SetWindowPos(nullptr, x + graphStride * 3, folderY, graphButtonWidth, actionHeight, position);
+    else put(m_copyButton, x, actionsY, actionWidth, false);
     m_watcherFilter.ShowWindow(watcher ? SW_SHOWNA : SW_HIDE);
-    if (watcher)
-        m_watcherFilter.SetWindowPos(nullptr, x, actionsY, std::max(0, right - x), actionHeight, position);
-
-    const int headerHeight = ScaleForDpi(m_workspacePage == Analyzer && height >= ScaleForDpi(380) ? 228 : 142);
-    m_splitter.SetWindowPos(nullptr, x, top + headerHeight, std::max(0, right - x),
-        std::max(0, height - headerHeight - gutter), position);
-    m_splitter.ShowWindow(m_workspaceHasRoot && (m_workspacePage == Analyzer || (ShowsExplorer() && m_explorerDetails)) ?
-        SW_SHOWNA : SW_HIDE);
+    if (watcher) m_watcherFilter.SetWindowPos(nullptr, x, actionsY, available, row, position);
+    const int header = ScaleForDpi(analyzer ? 124 : 110);
+    m_splitter.SetWindowPos(nullptr, x, top + header, available,
+        std::max(0, client.Height() - header - pad), position);
+    m_splitter.ShowWindow(m_workspaceHasRoot && (analyzer || (ShowsExplorer() && m_explorerDetails)) ? SW_SHOWNA : SW_HIDE);
     m_explorer.Activate(explorer);
     if (explorer)
-        m_explorer.SetWindowPos(nullptr, x, top + ScaleForDpi(52), available,
-            std::max(0, height - ScaleForDpi(52) - gutter), position | SWP_SHOWWINDOW);
+        m_explorer.SetWindowPos(nullptr, x, actionsY, available,
+            std::max(0, client.bottom - actionsY - pad), position | SWP_SHOWWINDOW);
     else
     {
         m_explorer.ShowWindow(SW_HIDE);
-        m_folderGraph.SetWindowPos(nullptr, x, top + headerHeight, std::max(0, right - x),
-            std::max(0, height - headerHeight - gutter), position);
+        m_folderGraph.SetWindowPos(nullptr, x, top + header, available,
+            std::max(0, client.Height() - header - pad), position);
     }
-    m_folderGraph.ShowWindow(folderGraph && (m_workspacePage != Audit || IsAuditReady()) ? SW_SHOWNA : SW_HIDE);
+    m_folderGraph.ShowWindow(folderGraph && (!audit || IsAuditReady()) ? SW_SHOWNA : SW_HIDE);
     Invalidate(false);
 }
 
@@ -544,17 +525,10 @@ void CMainFrame::ShowAdvancedMenu()
     if (!COptions::ReviewRulesPath.Obj().empty()) menu.Append(MF_STRING, clearRules, L"AI review · Use built-in rules");
     menu.Append(enabled, ID_TOOLKIT_COMPARE_SNAPSHOT, L"Compare with a saved snapshot…");
     menu.Append(enabled, backupStatus, L"Explorer · Load backup status report…");
-    menu.Append(MF_STRING | (COptions::CompactWorkspaceNav ? MF_CHECKED : 0), compactNav, L"Compact navigation");
+    // Navigation is always compact; no separate layout setting is necessary.
     const auto anchor = m_advancedButton.GetWindowRect();
     const auto command = menu.ShowPopup(TPM_RETURNCMD | TPM_RIGHTALIGN | TPM_TOPALIGN | TPM_LEFTBUTTON,
         POINT{ anchor.right, anchor.bottom }, this);
-    if (command == compactNav)
-    {
-        COptions::CompactWorkspaceNav = !static_cast<bool>(COptions::CompactWorkspaceNav);
-        COptions::CompactWorkspaceNav.WritePersistedProperty();
-        UpdateLayout();
-        return;
-    }
     if (command == backupStatus)
     {
         const auto report = CDialog::PickFile(CDialog::FilePickerMode::Open, L"Backup reports (*.csv)|*.csv||", this);
@@ -638,6 +612,8 @@ void CMainFrame::ShowFolderOptions()
     menu.Append(MF_STRING, 4, L"Restore hidden branches");
     if (ShowsExplorer()) menu.Append(MF_STRING, 5, m_explorerDetails ? L"Return to Explorer" : L"Show advanced file tools");
     menu.Append(MF_STRING, 6, L"Fit graph");
+    menu.Append(MF_STRING, 11, L"Expand one layer");
+    menu.Append(MF_STRING, 12, L"Collapse one layer");
     menu.Append(MF_STRING, 10, L"Expand all branches");
     if (m_workspacePage == Audit)
     {
@@ -660,6 +636,8 @@ void CMainFrame::ShowFolderOptions()
     {
         case 6: m_folderGraph.ResetViewport(); break;
         case 10: m_folderGraph.ExpandAll(); break;
+        case 11: m_folderGraph.ChangeLayer(true); break;
+        case 12: m_folderGraph.ChangeLayer(false); break;
         case 7: m_folderGraph.ToggleExtraLayer(); break;
         case 8: m_flattenDepth = -1; break;
         case 9:
@@ -1362,6 +1340,7 @@ void CMainFrame::OnWorkspaceCommand(UINT id)
             return;
         case RunCopy: RunTransfer(); return;
         case ExtraButton:
+            if (m_workspacePage == Analyzer) { SelectWorkspace(Explorer); m_explorer.BrowseLive(); return; }
             if (m_workspacePage == Audit) m_folderGraph.TogglePreview();
             if (m_workspacePage == Transfer)
                 if (const auto folder = CDialog::PickFolder(this))
@@ -1400,7 +1379,11 @@ void CMainFrame::OnWorkspaceCommand(UINT id)
             SendMessage(WM_COMMAND, ID_SEARCH, 0);
             break;
         case Transfer:
-            if (const auto folder = CDialog::PickFolder(this)) m_transferSource = *folder;
+            if (const auto folder = CDialog::PickFolder(this))
+            {
+                if (m_transferSource != *folder) { m_filingList.clear(); m_randomPercent = 0; }
+                m_transferSource = *folder;
+            }
             RefreshWorkspace();
             break;
         case Audit:
@@ -1432,14 +1415,15 @@ void CMainFrame::RefreshWorkspace()
         case Transfer: primary = L"Source folder"; break;
     }
     label(m_scanButton, primary);
-    label(m_quickButton, m_workspacePage == Audit ? L"Random files" : m_workspacePage == Transfer ? L"Recent job" : L"AI review / open");
+    label(m_quickButton, m_workspacePage == Audit ? L"Random files" : m_workspacePage == Transfer ? L"Copy history" : L"AI review");
     label(m_exportButton, m_workspacePage == Transfer ? L"Copy method" :
         m_workspacePage == Analyzer ? L"Save scan" : m_workspacePage == Audit ? L"Export photo list" : L"Export selection");
-    label(m_extraButton, m_workspacePage == Transfer ? L"Destination" :
-        m_folderGraph.IsPreviewEnabled() ? L"Show all images" : L"Preview sample");
+    label(m_extraButton, m_workspacePage == Analyzer ? L"Browse files" : m_workspacePage == Transfer ? L"Destination" :
+        m_folderGraph.IsPreviewEnabled() ? L"Show all photos" : L"Preview photos");
     m_scanButton.EnableWindow(m_workspacePage != Explorer || settled);
+    m_quickButton.EnableWindow(m_workspacePage != Audit || !running);
     m_exportButton.EnableWindow(m_workspacePage == Transfer || (m_workspacePage == Audit ? IsAuditReady() : settled));
-    m_extraButton.EnableWindow(m_workspacePage == Transfer || IsAuditReady());
+    m_extraButton.EnableWindow(m_workspacePage == Analyzer || m_workspacePage == Transfer || IsAuditReady());
     m_copyButton.EnableWindow(!m_transferSource.empty() && !m_transferTarget.empty());
     const bool canBrowse = m_workspacePage == Audit ? IsAuditReady() : settled;
     m_expandLayer.EnableWindow(canBrowse);
@@ -1455,7 +1439,7 @@ void CMainFrame::RefreshWorkspace()
     if (settled != std::exchange(m_workspaceScanSettled, settled))
     {
         m_folderGraph.InvalidateInventory();
-        if (m_workspacePage == Audit) UpdateLayout();
+        UpdateLayout();
         m_visualizationPane->Invalidate(false);
         m_folderGraph.Invalidate(false);
     }
@@ -1467,128 +1451,70 @@ void CMainFrame::OnWorkspacePaint()
     CPaintDC dc(this);
     if (!m_scanButton.Handle()) return;
     const auto bounds = m_workspace;
-    const int rail = std::min(ScaleForDpi(COptions::CompactWorkspaceNav ? 76 : 168), bounds.Width() / 3);
-    const int gap = ScaleForDpi(8), top = bounds.top, x = rail + ScaleForDpi(18);
-    const int right = bounds.right - ScaleForDpi(18);
+    const int pad = ScaleForDpi(12), gap = ScaleForDpi(6), top = bounds.top;
+    const int x = bounds.left + pad, right = bounds.right - pad;
     dc.FillSolidRect(bounds, Surface(false));
-    dc.FillSolidRect(CRect(bounds.left, top, rail, bounds.bottom), Surface(true));
-    if (right - x < gap * 6) return;
-
+    dc.FillSolidRect(CRect(bounds.left, top, bounds.right, top + ScaleForDpi(40)), Surface(true));
+    dc.FillSolidRect(CRect(bounds.left, top + ScaleForDpi(40), bounds.right, top + ScaleForDpi(41)),
+        DarkMode::Color(DarkMode::ColorRole::Edge));
+    if (right <= x) return;
     const HDC hdc = dc;
-    const GdiObjectSelection navigationFont(hdc, GetAppFont(Handle()));
-    DrawWorkspaceText(hdc, CRect(ScaleForDpi(16), top + gap, rail - gap, top + ScaleForDpi(34)), COptions::CompactWorkspaceNav ? L"DT" : L"DriveToolkit",
-        DarkMode::Color(DarkMode::ColorRole::WindowText));
     const GdiObjectSelection font(hdc, GetAppFont(Handle()));
     const auto text = DarkMode::Color(DarkMode::ColorRole::WindowText);
-    LOGFONTW heading{};
-    GetObjectW(GetAppFont(Handle()), sizeof(heading), &heading);
-    heading.lfHeight = -ScaleForDpi(24);
-    heading.lfWeight = FW_SEMIBOLD;
-    const auto headingFont = CreateFontIndirectW(&heading);
-    {
-        const GdiObjectSelection titleFont(hdc, headingFont);
-        const auto page = std::ranges::find(Workspaces, m_workspacePage, &WorkspaceLabel::id);
-        DrawWorkspaceText(hdc, CRect(x, top + gap, right - ScaleForDpi(234), top + ScaleForDpi(48)),
-            m_workspacePage == Transfer ? L"Transfer Manager" : page->title, text);
-    }
-    DeleteObject(headingFont);
     if (ShowsExplorer() && !m_explorerDetails) return;
-
     const auto* model = CWinDirStatModel::Get();
     const auto* root = model ? model->GetRootItem() : nullptr;
-    auto source = model && !model->GetScanTitle().empty() ? model->GetScanTitle() : L"No scan selected";
-    if (model && model->IsLoadedInventory()) source += L" · Saved inventory";
-    if (CFiltering::IsFilterActive()) source += L" · Filters active";
-    if (m_workspacePage == Audit && m_folderGraph.IsAuditSelectionOnly()) source += L" · Explorer selection";
-    const int middle = x + (right - x) / 2;
-    const auto row = [&](int y, const std::wstring& leftLabel, const std::wstring& leftValue,
-        const std::wstring& rightLabel, const std::wstring& rightValue)
-    {
-        const int yBottom = top + ScaleForDpi(y + 46);
-        DrawCard(hdc, CRect(x, top + ScaleForDpi(y), middle - gap / 2, yBottom), leftLabel, leftValue, gap);
-        DrawCard(hdc, CRect(middle + gap / 2, top + ScaleForDpi(y), right, yBottom), rightLabel, rightValue, gap);
-    };
-
     if (m_workspacePage == Transfer)
     {
-        const int column = std::max(1, (right - x + gap) / 3);
-        const auto card = [&](int index, const std::wstring& label, const std::wstring& value)
+        const auto field = [&](int y, const wchar_t* label, const std::wstring& value)
         {
-            const int left = x + index * column;
-            DrawCard(hdc, CRect(left, top + ScaleForDpi(94), left + column - gap, top + ScaleForDpi(158)),
-                label, value, gap);
+            DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(y), right, top + ScaleForDpi(y + 20)), label, text);
+            const CRect fieldBounds(x, top + ScaleForDpi(y + 20), right - ScaleForDpi(116), top + ScaleForDpi(y + 52));
+            dc.FillSolidRect(fieldBounds, DarkMode::Color(DarkMode::ColorRole::Window));
+            DrawWorkspaceText(hdc, CRect(fieldBounds.left + gap, fieldBounds.top, fieldBounds.right - gap, fieldBounds.bottom), value, text);
         };
-        card(0, L"Copy from", m_transferSource.empty() ? L"Choose a folder" : m_transferSource);
-        card(1, !m_filingList.empty() ? L"Filing list" : L"Selection",
-            !m_filingList.empty() ? std::filesystem::path(m_filingList).filename().wstring() :
+        field(64, L"1  From", m_transferSource.empty() ? L"Choose the folder to copy" : m_transferSource);
+        field(116, L"2  To", m_transferTarget.empty() ? L"Choose a backup destination" : m_transferTarget);
+        field(168, L"3  Files to copy", !m_filingList.empty() ? std::filesystem::path(m_filingList).filename().wstring() :
             m_randomPercent ? std::format(L"Random sample · {}%", m_randomPercent) : L"All files");
-        card(2, L"Copy to", m_transferTarget.empty() ? L"Choose a destination" : m_transferTarget);
-        DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(225), right, top + ScaleForDpi(253)),
-            L"Original files are preserved. Copied file contents are SHA-256 verified.", text);
+        DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(290), right, top + ScaleForDpi(316)),
+            L"Original files stay unchanged. Copied contents are verified.", text);
         const auto last = COptions::LastTransferSummary.Obj();
-        if (!last.empty())
-            DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(258), right, top + ScaleForDpi(286)), L"Last copy: " + last, text);
+        if (!last.empty()) DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(320), right, top + ScaleForDpi(346)),
+            L"Last copy: " + last, text);
         return;
     }
     if (ShowsFolderGraph())
     {
-        if (root)
-            DrawWorkspaceText(hdc, CRect(x + ScaleForDpi(280), top + ScaleForDpi(56), right, top + ScaleForDpi(88)),
-                source, DarkMode::Color(DarkMode::ColorRole::WindowText));
-        const auto guide = m_workspacePage == Audit ?
-            (IsAuditReady() ? L"Wheel on a folder changes that layer’s rate. Ctrl+wheel zooms." :
-                L"Scan a folder or open a saved inventory in Disk Analyzer.") :
-            L"+ / − opens or closes a branch. Ctrl-drag to pan.";
-        DrawWorkspaceText(hdc, CRect(x + ScaleForDpi(433),
-            top + ScaleForDpi(100), right, top + ScaleForDpi(132)), guide, text);
-        if (m_workspacePage == Audit && !IsAuditReady())
-            DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(148), right, top + ScaleForDpi(180)), guide, text);
+        DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(82), right, top + ScaleForDpi(110)),
+            IsAuditReady() ? L"Photo sampling: adjust folder rates in the map, then export the sample." :
+            L"Choose Random files to scan a source and start sampling.", text);
         return;
     }
-
     if (!root)
     {
-        DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(106), right, top + ScaleForDpi(134)),
-            L"Scan a drive or folder, or open a saved scan. Originals are preserved.", text);
+        DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(104), right, top + ScaleForDpi(134)),
+            L"Find out what is using space on your computer.", text);
+        DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(138), right, top + ScaleForDpi(166)),
+            L"Scan a drive or folder, open a previous scan, or simply browse files.", text);
         std::wstring drives = L"Connected drives: ";
         const DWORD mask = GetLogicalDrives();
         bool first = true;
-        for (unsigned i = 0; i < 26; ++i)
-            if (mask & (DWORD{1} << i))
-            {
-                if (!first) drives += L"   ";
-                drives += static_cast<wchar_t>(L'A' + i);
-                drives += L":";
-                first = false;
-            }
+        for (unsigned i = 0; i < 26; ++i) if (mask & (DWORD{1} << i))
+        {
+            if (!first) drives += L"   ";
+            drives += static_cast<wchar_t>(L'A' + i); drives += L":"; first = false;
+        }
         if (first) drives += L"None reported";
-        DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(140), right, top + ScaleForDpi(168)), drives, text);
-        DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(174), right, top + ScaleForDpi(202)),
-            L"Choose Scan to see drive capacities and select a source.", text);
+        DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(176), right, top + ScaleForDpi(204)), drives, text);
         return;
     }
-    if (m_workspacePage == Analyzer)
-        DrawWorkspaceText(hdc, CRect(x + ScaleForDpi(162), top + gap,
-            right - ScaleForDpi(234), top + ScaleForDpi(48)), source, text);
-    else if (!m_fileTabbedView->IsActive(FileTab::Watcher))
-        DrawWorkspaceText(hdc, CRect(x + ScaleForDpi(276), top + ScaleForDpi(56), right, top + ScaleForDpi(88)),
-            source, text);
-    if (m_workspacePage != Analyzer || bounds.Height() < ScaleForDpi(380)) return;
-    const bool settled = root && model->IsScanSettled();
-    const auto unavailable = root ? L"Scanning…" : L"—";
-    row(96, L"Scanned size", settled ? FormatBytes(root->GetSizeLogical()) : unavailable,
-        L"Allocated size", settled && root->HasSizePhysical() ? FormatBytes(root->GetSizePhysical()) :
-            settled ? L"—" : unavailable);
-    row(148, L"Total files", settled ? FormatCount(root->GetFilesCount()) : unavailable,
-        L"Folders", settled ? FormatCount(root->GetFoldersCount()) : unavailable);
-    const int track = top + ScaleForDpi(202);
-    const int height = ScaleForDpi(4);
-    dc.FillSolidRect(x, track, right - x, height, DarkMode::Color(DarkMode::ColorRole::Shadow));
-    const double progress = settled ? 1.0 : m_progressVisible && m_progressRange > 0 ?
-        std::clamp(static_cast<double>(m_progressPos) / m_progressRange, 0.0, 1.0) : 0.0;
-    if (progress > 0) dc.FillSolidRect(x, track, static_cast<int>((right - x) * progress), height, Accent());
-    DrawWorkspaceText(hdc, CRect(x, track + height, right, top + ScaleForDpi(228)),
-        m_visualizationPane->ShowsStorageCategories() ? L"Storage distribution · By category" : L"Storage distribution · By file", text);
+    if (m_workspacePage != Analyzer) return;
+    const auto source = model->GetScanTitle() + (model->IsLoadedInventory() ? L" · Saved scan" : L"");
+    DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(79), right, top + ScaleForDpi(99)), source, text);
+    const auto summary = model->IsScanSettled() ? std::format(L"{} scanned · {} files · {} folders",
+        FormatBytes(root->GetSizeLogical()), FormatCount(root->GetFilesCount()), FormatCount(root->GetFoldersCount())) : L"Scanning…";
+    DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(100), right, top + ScaleForDpi(122)), summary, text);
 }
 
 void CMainFrame::SetLogicalFocus(const LOGICAL_FOCUS lf)
