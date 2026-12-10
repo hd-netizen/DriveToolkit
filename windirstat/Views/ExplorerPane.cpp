@@ -490,8 +490,8 @@ void CExplorerPane::Layout()
     const bool previewable = canPreviewImage || CanPreviewText(m_peekFile);
     place(m_peekMode, peekX, m_body.top + 2 * (row + gap), right / 2 - gap, 5 * row, right != 0 && !m_peekFile);
     place(control(PreviewFile), peekX, m_body.top + 2 * (row + gap), right / 2 - gap, row, right != 0 && previewable);
-    SetWindowTextW(control(PreviewFile), (m_showText || m_peekImage || m_peekImagePolls) ? L"Metadata" :
-        canPreviewImage ? L"Preview image" : L"Preview text");
+    SetWindowTextW(control(PreviewFile), (m_showText || m_peekImage) ? L"Metadata" :
+        m_peekImagePolls ? L"Cancel preview" : canPreviewImage ? L"Preview image" : L"Preview text");
     place(control(OpenMain), peekX + right / 2, m_body.top + 2 * (row + gap), right / 2, row, right != 0);
     const int peekY = m_body.top + 3 * (row + gap);
     const bool contents = m_rightMode == 0 && !m_peekFile;

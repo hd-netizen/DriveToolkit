@@ -45,7 +45,8 @@ LastComparisonBaseline=$baseline
     if (!$baselineJob.WaitForExit(60000)) { $baselineJob.Kill(); throw 'Baseline snapshot save timed out.' }
     if ($baselineJob.ExitCode -ne 0) { throw 'Baseline snapshot save failed.' }
     Remove-Item -LiteralPath $oldFile
-    [IO.File]::WriteAllBytes((Join-Path $source 'Document.txt'), [byte[]]::new(251KB))
+    [IO.File]::WriteAllText((Join-Path $source 'Document.txt'), ('Preview fixture' + [string]::new([char]'a', 251KB)))
+    [IO.File]::WriteAllBytes((Join-Path $source 'Photo.jpg'), [Convert]::FromBase64String('iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAL0lEQVR4nGMQaj9FEnqx3ZkkxDBqwagFoxaMWjBqwagFoxaMWjBqwagFoxYMFQsAB4GKWwaAKc8AAAAASUVORK5CYII='))
     $large = Join-Path $source 'Large folder'
     New-Item -ItemType Directory -Path $large | Out-Null
     foreach ($n in 1..2048) {
@@ -324,6 +325,22 @@ public static class WorkspaceUi {
     }
     Save-WorkspacePreview 'explorer-compact.png'
     Write-Host "Explorer: Details default, pinned Peek, keyboard extraction, exact filing list, pane toggles, 2,048 matches, deep Unicode names, Graph, Gallery and compact layout passed (DPI $([WorkspaceUi]::GetDpiForWindow($window)))."
+    $previewFile = [WorkspaceUi]::GetDlgItem($explorer, 33228)
+    Send-ListKey $details 0x24
+    for ($index = 0; $index -lt 5; $index++) { Send-ListKey $details 0x28 }
+    Wait-For { [WorkspaceUi]::IsWindowVisible($previewFile) -and (Get-ControlText $previewFile) -eq 'Preview text' }
+    [void][WorkspaceUi]::PostMessage($explorer, 0x0111, [IntPtr]33228, $previewFile)
+    Wait-For { (Get-ControlText $previewFile) -eq 'Metadata' }
+    $textPreview = [WorkspaceUi]::FindWindowEx($explorer, $search, 'Edit', $null)
+    if (!(Get-ControlText $textPreview).StartsWith('First 64 KiB')) { throw 'The bounded text preview did not load.' }
+    for ($index = 0; $index -lt 2; $index++) { Send-ListKey $details 0x28 }
+    Wait-For { [WorkspaceUi]::IsWindowVisible($previewFile) -and (Get-ControlText $previewFile) -eq 'Preview image' }
+    [void][WorkspaceUi]::PostMessage($explorer, 0x0111, [IntPtr]33228, $previewFile)
+    Wait-For { (Get-ControlText $previewFile) -eq 'Metadata' }
+    Save-WorkspacePreview 'explorer-image-peek.png'
+    if ([WorkspaceUi]::IsWindowEnabled($exportList)) { throw 'Opening previews changed the extraction selection.' }
+    Write-Host 'Folder Peek loaded bounded text and image previews without changing selection.'
+
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]32975, [IntPtr]::Zero)
     Wait-For {
         $picker = [WorkspaceUi]::GetLastActivePopup($window)
