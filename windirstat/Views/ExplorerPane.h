@@ -67,6 +67,9 @@ private:
     DriveToolkit::BackupStatuses m_backup;
     std::unordered_set<const CItem*> m_filteredGraph;
     bool m_filterGraph = false, m_showText = false;
+    std::shared_ptr<Gdiplus::Bitmap> m_peekImage;
+    int m_peekImagePolls = 0;
+    CRect m_imageArea;
     Filters m_filter;
     bool m_active = false, m_pinned = false, m_syncing = false, m_peekDirty = false, m_searching = false;
     bool m_galleryPending = false, m_reviewing = false, m_searchDebounced = false;
@@ -81,7 +84,8 @@ private:
     void SetMain(CItem* folder, bool remember = true);
     void SetPeek(CItem* folder, CItem* file = nullptr, bool remember = false);
     void ShowPeekSummary();
-    void PreviewText();
+    void PreviewFileContents();
+    void PollImagePreview();
     void StartSearch();
     void SearchBatch();
     bool Matches(const CItem& item) const;

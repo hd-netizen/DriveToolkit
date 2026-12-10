@@ -18,7 +18,7 @@ enum Control
     Back, Up, ToggleTree, TogglePeek, Filter, Columns, PeekBack, PeekUp, Pin, OpenMain, ClosePeek,
     Review, Clear, Export, Transfer, Audit, SelectResults, PreviewFile
 };
-constexpr UINT_PTR SearchTimer = 1, PeekTimer = 2, GalleryTimer = 3, ColumnsTimer = 4;
+constexpr UINT_PTR SearchTimer = 1, PeekTimer = 2, GalleryTimer = 3, ColumnsTimer = 4, ImagePreviewTimer = 5;
 constexpr std::array columns{L"Name", L"Size", L"Modified", L"Files", L"Folders", L"Share", L"Type", L"Recovery", L"Backup", L"Path"};
 constexpr std::array initialWidths{170, 79, 119, 0, 0, 0, 0, 0, 0, 0};
 bool IsFolder(const CItem* item) { return item && item->IsTypeOrFlag(IT_DIRECTORY, IT_DRIVE, IT_MYCOMPUTER); }
@@ -114,6 +114,14 @@ bool CanPreviewText(const CItem* item)
             FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS))) return false;
     constexpr std::array<std::wstring_view, 8> types{L".txt", L".md", L".log", L".ini", L".csv", L".tsv", L".json", L".xml"};
     return std::ranges::contains(types, item->GetExtension());
+}
+
+bool CanPreviewImage(const CItem* item)
+{
+    return item && item->SupportsFilesystemApis() && CFolderGraph::IsPicture(*item) &&
+        item->GetSizeLogical() <= 32ull * 1024 * 1024 &&
+        !(item->GetAttributes() & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_OFFLINE |
+            FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS));
 }
 
 std::wstring_view Category(const CItem& item)
@@ -347,6 +355,8 @@ void CExplorerPane::Activate(bool active)
     if (!active)
     {
         ::KillTimer(Handle(), GalleryTimer);
+        ::KillTimer(Handle(), ImagePreviewTimer);
+        m_peekImagePolls = 0;
         m_peekGraph.CancelQueuedThumbnails();
         return;
     }
@@ -382,6 +392,9 @@ void CExplorerPane::ResetInventory()
     m_searchStack.clear();
     m_filterGraph = false;
     m_showText = false;
+    m_peekImage.reset();
+    m_peekImagePolls = 0;
+    ::KillTimer(Handle(), ImagePreviewTimer);
     m_filteredGraph.clear();
     m_backup.clear();
     m_searching = m_peekDirty = m_searchDebounced = m_reviewing = false;
@@ -473,16 +486,20 @@ void CExplorerPane::Layout()
     place(control(Pin), width - nav - ScaleForDpi(52) - gap, m_body.top, ScaleForDpi(52), row, right != 0);
     place(control(ClosePeek), width - nav, m_body.top, nav, row, right != 0);
     place(m_peekAddress, peekX, m_body.top + row + gap, right, row, right != 0);
-    const bool previewable = CanPreviewText(m_peekFile);
+    const bool canPreviewImage = CanPreviewImage(m_peekFile);
+    const bool previewable = canPreviewImage || CanPreviewText(m_peekFile);
     place(m_peekMode, peekX, m_body.top + 2 * (row + gap), right / 2 - gap, 5 * row, right != 0 && !m_peekFile);
     place(control(PreviewFile), peekX, m_body.top + 2 * (row + gap), right / 2 - gap, row, right != 0 && previewable);
-    SetWindowTextW(control(PreviewFile), m_showText ? L"Metadata" : L"Preview text");
+    SetWindowTextW(control(PreviewFile), (m_showText || m_peekImage || m_peekImagePolls) ? L"Metadata" :
+        canPreviewImage ? L"Preview image" : L"Preview text");
     place(control(OpenMain), peekX + right / 2, m_body.top + 2 * (row + gap), right / 2, row, right != 0);
     const int peekY = m_body.top + 3 * (row + gap);
     const bool contents = m_rightMode == 0 && !m_peekFile;
     const bool structure = m_rightMode == 1 && !m_peekFile && m_peekFolder;
     const int metaHeight = contents ? ScaleForDpi(41) : bottom - peekY;
-    place(m_peekText, peekX + gap, peekY, right - 2 * gap, metaHeight, right != 0 && !structure && !m_showText);
+    m_imageArea = right ? CRect(peekX + gap, peekY, width - gap, bottom) : CRect();
+    place(m_peekText, peekX + gap, peekY, right - 2 * gap, metaHeight,
+        right != 0 && !structure && !m_showText && !m_peekImage && !m_peekImagePolls);
     place(m_previewText, peekX + gap, peekY, right - 2 * gap, bottom - peekY, right != 0 && m_showText);
     place(m_peek.window, peekX, peekY + metaHeight, right, bottom - peekY - metaHeight, right != 0 && contents);
     if (right && contents)
@@ -517,6 +534,25 @@ void CExplorerPane::OnPaint()
     for (int x : {m_leftSplit, m_rightSplit})
         if (x >= 0) dc.FillSolidRect(CRect(x + grip / 2, m_body.top, x + grip / 2 + 1, m_body.bottom),
             DarkMode::Color(DarkMode::ColorRole::Shadow));
+    if (!m_imageArea.IsRectEmpty())
+    {
+        if (m_peekImage)
+        {
+            Gdiplus::Graphics graphics(static_cast<HDC>(dc));
+            graphics.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBilinear);
+            const int side = std::min({m_imageArea.Width(), m_imageArea.Height(), ScaleForDpi(200)});
+            graphics.DrawImage(m_peekImage.get(), m_imageArea.left + (m_imageArea.Width() - side) / 2,
+                m_imageArea.top, side, side);
+        }
+        else if (m_peekImagePolls)
+        {
+            auto label = m_imageArea;
+            SetBkMode(static_cast<HDC>(dc), TRANSPARENT);
+            SetTextColor(static_cast<HDC>(dc), DarkMode::Color(DarkMode::ColorRole::WindowText));
+            const GdiObjectSelection font(static_cast<HDC>(dc), GetAppFont(Handle()));
+            DrawTextW(static_cast<HDC>(dc), L"Loading image preview…", -1, &label, DT_LEFT | DT_SINGLELINE);
+        }
+    }
 }
 
 HBRUSH CExplorerPane::OnCtlColor(CDC* dc, WindowRef, UINT type)
@@ -626,7 +662,13 @@ void CExplorerPane::SetPeek(CItem* folder, CItem* file, bool remember)
 {
     if (remember && m_peekFolder && folder != m_peekFolder) m_peekBack.push_back(m_peekFolder);
     m_peekFolder = folder;
-    if (file != m_peekFile) m_showText = false;
+    if (file != m_peekFile)
+    {
+        m_showText = false;
+        m_peekImage.reset();
+        m_peekImagePolls = 0;
+        ::KillTimer(Handle(), ImagePreviewTimer);
+    }
     m_peekFile = file;
     m_peekDirty = true;
     ::SetTimer(Handle(), PeekTimer, 32, nullptr);
@@ -666,12 +708,21 @@ void CExplorerPane::ShowPeekSummary()
     SetWindowTextW(m_peekText, summary.c_str());
 }
 
-void CExplorerPane::PreviewText()
+void CExplorerPane::PreviewFileContents()
 {
-    if (m_showText)
+    if (m_showText || m_peekImage || m_peekImagePolls)
     {
         m_showText = false;
+        m_peekImage.reset();
+        m_peekImagePolls = 0;
+        ::KillTimer(Handle(), ImagePreviewTimer);
         Layout();
+        return;
+    }
+    if (CanPreviewImage(m_peekFile))
+    {
+        m_peekImagePolls = 24;
+        PollImagePreview();
         return;
     }
     if (!CanPreviewText(m_peekFile)) return;
@@ -698,6 +749,17 @@ void CExplorerPane::PreviewText()
     }
     SetWindowTextW(m_previewText, display.c_str());
     m_showText = true;
+    Layout();
+}
+
+void CExplorerPane::PollImagePreview()
+{
+    ::KillTimer(Handle(), ImagePreviewTimer);
+    if (!CanPreviewImage(m_peekFile) || !m_peekImagePolls) return;
+    m_peekImage = m_peekGraph.Thumbnail(m_peekFile->GetPath());
+    if (m_peekImage) m_peekImagePolls = 0;
+    else if (--m_peekImagePolls) ::SetTimer(Handle(), ImagePreviewTimer, 125, nullptr);
+    else SetWindowTextW(m_peekText, L"Image preview unavailable. Focus another item to continue browsing.");
     Layout();
 }
 
@@ -1058,6 +1120,7 @@ void CExplorerPane::OnTimer(UINT_PTR timer)
         else SearchBatch();
         return;
     }
+    if (timer == ImagePreviewTimer) { PollImagePreview(); return; }
     if (timer == ColumnsTimer) { ::KillTimer(Handle(), ColumnsTimer); SaveColumns(); return; }
     if (timer == GalleryTimer)
     {
@@ -1191,7 +1254,7 @@ bool CExplorerPane::OnCommand(WPARAM wParam, LPARAM lParam)
         Layout();
         break;
     case Filter: ShowFilters(); break;
-    case PreviewFile: PreviewText(); break;
+    case PreviewFile: PreviewFileContents(); break;
     case Columns: ShowColumns(); break;
     case Review: ShowSelection(); break;
     case Clear: m_graph.ClearExtraction(); RefreshSelection(); break;
