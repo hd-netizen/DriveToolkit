@@ -1,3 +1,7 @@
+## Next first-use UI pass (1–5)
+
+- Distinct startup choices with clear descriptions, bordered secondary action buttons, compact scan toolbar labels, responsive automatic file columns with persistent manual override, one-click search reset, accurate item counts, immediate Peek focus and safe clearing of previous folder contents.
+
 ## DriveToolkit 2.7.2 — explicit checked list
 
 - Separate ordinary Explorer highlights from the checked list in Details, Photos, Map and Folder Peek.

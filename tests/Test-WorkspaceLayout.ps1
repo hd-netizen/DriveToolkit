@@ -145,6 +145,9 @@ public static class WorkspaceUi {
     $export = [WorkspaceUi]::GetDlgItem($window, 33011)
     Wait-For { [WorkspaceUi]::IsWindowVisible($scan) -and ![WorkspaceUi]::IsWindowEnabled($export) }
     [void][WorkspaceUi]::SetWindowPos($window, [IntPtr]::Zero, 20, 20, 940, 725, 0x0014)
+    $startOpen = [WorkspaceUi]::GetDlgItem($window, 33021)
+    $startBrowse = [WorkspaceUi]::GetDlgItem($window, 33012)
+    if (![WorkspaceUi]::IsWindowVisible($startOpen) -or ![WorkspaceUi]::IsWindowVisible($startBrowse) -or [WorkspaceUi]::IsWindowVisible($export)) { throw 'Fresh launch must offer scan, browse and open only.' }
     Save-WorkspacePreview 'first-launch.png'
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33002, [IntPtr]::Zero)
     $live = [WorkspaceUi]::GetDlgItem($window, 33024)
@@ -354,10 +357,12 @@ public static class WorkspaceUi {
     [void][WorkspaceUi]::PostMessage($explorer, 0x0111, [IntPtr]33213, $toggleTree)
     [void][WorkspaceUi]::PostMessage($explorer, 0x0111, [IntPtr]33214, $togglePeek)
     Wait-For { [WorkspaceUi]::IsWindowVisible($tree) -and [WorkspaceUi]::IsWindowVisible($peek) }
+    $clearSearch = [WorkspaceUi]::GetDlgItem($explorer, 33231)
+    if ([WorkspaceUi]::IsWindowVisible($clearSearch)) { throw 'Clear search must not appear for an empty query.' }
     Set-ExplorerCombo $scope 33206 1
     $timing.Restart()
     [void][WorkspaceUi]::SetText($search, 0x000C, [IntPtr]::Zero, 'ext:dat')
-    Wait-For { (Get-RowCount $details) -eq 2048 }
+    Wait-For { (Get-RowCount $details) -eq 2048 -and [WorkspaceUi]::IsWindowVisible($clearSearch) }
     $metrics.search_for_2048_matches_ms = $timing.ElapsedMilliseconds
     [void][WorkspaceUi]::SetText($search, 0x000C, [IntPtr]::Zero, '資料')
     Wait-For { (Get-RowCount $details) -eq 2 }

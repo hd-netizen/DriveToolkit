@@ -102,6 +102,7 @@ private:
     Filters m_filter;
     bool m_active = false, m_pinned = false, m_syncing = false, m_peekDirty = false, m_searching = false;
     bool m_galleryPending = false, m_reviewing = false, m_searchDebounced = false, m_editingAddress = false;
+    bool m_autoColumns = true;
     int m_searchScope = 0;
     int m_mode = 0, m_rightMode = 0, m_drag = 0, m_leftSplit = -1, m_rightSplit = -1;
     CRect m_body;
@@ -109,9 +110,11 @@ private:
     HWND AddControl(const wchar_t* type, const wchar_t* title, DWORD style, int id, DWORD extended = 0);
     void AddColumns(HWND list, bool peek);
     void SaveColumns();
+    void FitColumns(int width);
     void Layout();
     void SetMain(CItem* folder, bool remember = true);
     void SetPeek(CItem* folder, CItem* file = nullptr, bool remember = false);
+    void FollowMain(CItem* item);
     void ShowPeekSummary();
     void PreviewFileContents();
     void PollImagePreview();

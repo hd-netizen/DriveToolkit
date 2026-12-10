@@ -6,6 +6,7 @@
 #include <shlobj.h>
 #include <sstream>
 #include <fstream>
+#include <numeric>
 #include "TransferFiles.h"
 
 // Common-control macros must call the Win32 API from inside CWnd methods.
@@ -18,7 +19,7 @@ enum Control
 {
     Tree = 33201, MainList, PeekList, Gallery, View, Scope, Search, Address, PeekAddress, PeekMode,
     Back, Up, ToggleTree, TogglePeek, Filter, Columns, PeekBack, PeekUp, Pin, OpenMain, ClosePeek,
-    Review, Clear, Export, Transfer, Audit, SelectResults, PreviewFile, Forward
+    Review, Clear, Export, Transfer, Audit, SelectResults, PreviewFile, Forward, ClearSearch = 33231
 };
 constexpr UINT_PTR SearchTimer = 1, PeekTimer = 2, GalleryTimer = 3, ColumnsTimer = 4, ImagePreviewTimer = 5, LiveTimer = 6;
 constexpr std::array columns{L"Name", L"Size", L"Modified", L"Files", L"Folders", L"Share", L"Type", L"Recovery", L"Backup", L"Path"};
@@ -268,7 +269,7 @@ bool CExplorerPane::Create(CWnd* parent, std::function<void(Action)> action)
         {Back,L"←"}, {Forward,L"→"}, {Up,L"↑"}, {ToggleTree,L"Folders"}, {TogglePeek,L"Peek"}, {Filter,L"Filters…"},
         {Columns,L"Columns…"}, {PeekBack,L"←"}, {PeekUp,L"↑"}, {Pin,L"Pin"}, {OpenMain,L"Open in main"},
         {ClosePeek,L"×"}, {Review,L"Review selection"}, {Clear,L"Clear"}, {Export,L"Export selection"},
-        {Transfer,L"Transfer"}, {Audit,L"Send to Audit"}, {SelectResults,L"Select files…"}, {PreviewFile,L"Preview text"}
+        {Transfer,L"Transfer"}, {Audit,L"Send to Audit"}, {SelectResults,L"Select files…"}, {PreviewFile,L"Preview text"}, {ClearSearch,L"×"}
     };
     for (const auto& [id, title] : buttons) AddControl(WC_BUTTONW, title, WS_TABSTOP | BS_PUSHBUTTON, id);
     if (!m_tree || !m_main.window || !m_peek.window || !m_gallery || !m_view || !m_scope || !m_peekMode)
@@ -294,6 +295,7 @@ bool CExplorerPane::Create(CWnd* parent, std::function<void(Action)> action)
             (window == m_main.window ? LVS_EX_HEADERDRAGDROP : 0));
     }
     ListView_SetImageList(m_gallery, m_largeIcons, LVSIL_NORMAL);
+    m_autoColumns = COptions::ExplorerColumns.Obj().size() != columns.size();
     AddColumns(m_main.window, false);
     AddColumns(m_peek.window, true);
     SetWindowSubclass(m_main.window, DrawDarkHeader, 1, 0);
@@ -309,7 +311,7 @@ bool CExplorerPane::Create(CWnd* parent, std::function<void(Action)> action)
     {
         if (!m_active || m_pinned || !m_root) return;
         if (auto* item = m_root->FindItemByPath(path, false, IT_FILE | IT_DIRECTORY | IT_DRIVE))
-            SetPeek(IsFolder(item) ? item : item->GetParent(), IsFolder(item) ? nullptr : item);
+            FollowMain(item);
     };
     RefreshTheme();
     return true;
@@ -333,12 +335,31 @@ void CExplorerPane::AddColumns(HWND window, bool peek)
 
 void CExplorerPane::SaveColumns()
 {
+    m_autoColumns = false;
     std::vector<int> widths(columns.size()), order(columns.size());
     for (int i = 0; i < static_cast<int>(columns.size()); ++i)
         widths[i] = UnscaleForDpi(ListView_GetColumnWidth(m_main.window, i), Handle());
     COptions::ExplorerColumns = widths;
+    COptions::ExplorerColumns.WritePersistedProperty();
     if (ListView_GetColumnOrderArray(m_main.window, static_cast<int>(order.size()), order.data()))
+    {
         COptions::ExplorerColumnOrder = order;
+        COptions::ExplorerColumnOrder.WritePersistedProperty();
+    }
+}
+
+void CExplorerPane::FitColumns(int width)
+{
+    if (!m_autoColumns) return;
+    const int available = std::max(1, width - ScaleForDpi(22));
+    std::array<int, columns.size()> target{};
+    target[1] = ScaleForDpi(78);
+    if (available >= ScaleForDpi(360)) target[2] = ScaleForDpi(122);
+    if (available >= ScaleForDpi(540) && m_mode != 3) { target[3] = ScaleForDpi(68); target[5] = ScaleForDpi(64); }
+    target[0] = std::max(ScaleForDpi(100), available - target[1] - target[2] - target[3] - target[5]);
+    for (size_t i = 0; i < target.size(); ++i)
+        if (ListView_GetColumnWidth(m_main.window, static_cast<int>(i)) != target[i])
+            ListView_SetColumnWidth(m_main.window, static_cast<int>(i), target[i]);
 }
 
 void CExplorerPane::RefreshTheme()
@@ -486,7 +507,9 @@ void CExplorerPane::Layout()
     place(control(TogglePeek), width - toggle, 0, toggle, row);
     const int filter = ScaleForDpi(70), scope = ScaleForDpi(105), counts = width > ScaleForDpi(410) ? ScaleForDpi(100) : 0;
     const int search = std::max(40, width - (live ? 0 : scope + 2 * filter + 3 * gap) - counts - gap);
-    place(m_search, 0, row + gap, search, row);
+    const int clearWidth = ScaleForDpi(25);
+    place(m_search, 0, row + gap, std::max(1, search - clearWidth - gap), row);
+    place(control(ClearSearch), search - clearWidth, row + gap, clearWidth, row, !Text(m_search).empty());
     place(m_scope, search + gap, row + gap, scope, 6 * row, !live);
     place(control(Filter), search + scope + 2 * gap, row + gap, filter, row, !live);
     SetWindowTextW(control(Columns), IsGraph() ? L"Graph…" : L"Columns");
@@ -494,6 +517,7 @@ void CExplorerPane::Layout()
     place(m_matches, width - counts, row + gap + ScaleForDpi(6), counts, row, counts != 0);
     place(m_tree, 0, m_body.top, left, m_body.Height(), left != 0);
     place(m_main.window, mainX, m_body.top, mainWidth, m_body.Height(), m_mode == 0 || live);
+    if (m_mode == 0 || live) FitColumns(mainWidth);
     place(m_gallery, mainX, m_body.top, mainWidth, m_body.Height(), m_mode == 2);
     if (m_active && IsGraph())
     {
@@ -504,6 +528,7 @@ void CExplorerPane::Layout()
     }
     const int pinWidth = ScaleForDpi(52);
     place(control(PeekBack), peekX, m_body.top, nav, row, right != 0);
+    ::EnableWindow(control(PeekBack), live ? !m_liveBack[1].empty() : !m_peekBack.empty());
     place(control(PeekUp), peekX + nav + gap, m_body.top, nav, row, false);
     place(control(Pin), width - pinWidth, m_body.top, pinWidth, row, right != 0);
     place(control(ClosePeek), width - nav, m_body.top, nav, row, false);
@@ -692,15 +717,32 @@ void CExplorerPane::SetMain(CItem* folder, bool remember)
     }
     SyncTree();
     SetWindowTextW(m_address, Breadcrumb(folder).c_str());
-    if (!m_pinned) SetPeek(folder);
+    if (!m_pinned) FollowMain(folder);
     RefreshGraphScope();
     StartSearch();
     Layout();
 }
 
+void CExplorerPane::FollowMain(CItem* item)
+{
+    auto* folder = IsFolder(item) ? item : item ? item->GetParent() : nullptr;
+    auto* file = IsFolder(item) ? nullptr : item;
+    if (folder == m_peekFolder && file == m_peekFile) return;
+    m_peekBack.clear();
+    SetPeek(folder, file);
+}
+
 void CExplorerPane::SetPeek(CItem* folder, CItem* file, bool remember)
 {
     if (remember && m_peekFolder && folder != m_peekFolder) m_peekBack.push_back(m_peekFolder);
+    if (folder != m_peekFolder)
+    {
+        m_peek.folder = m_peekBuilding = nullptr;
+        m_peekNext = 0;
+        m_peek.rows.clear();
+        m_peekBreakdown.clear();
+        DisplayRows(m_peek);
+    }
     m_peekFolder = folder;
     if (file != m_peekFile)
     {
@@ -711,6 +753,8 @@ void CExplorerPane::SetPeek(CItem* folder, CItem* file, bool remember)
     }
     m_peekFile = file;
     m_peekDirty = true;
+    ShowPeekSummary();
+    Layout();
     ::SetTimer(Handle(), PeekTimer, 32, nullptr);
 }
 
@@ -930,8 +974,7 @@ void CExplorerPane::SearchBatch()
             for (auto* node = item; node && m_filteredGraph.insert(node).second; node = node->GetParent()) {}
     RefreshGraphScope();
     m_graph.Invalidate(false);
-    const auto files = std::ranges::count_if(m_main.rows, [](const CItem* item) { return !IsFolder(item); });
-    SetWindowTextW(m_matches, std::format(L"{} files", FormatCount(files)).c_str());
+    SetWindowTextW(m_matches, std::format(L"{} items", FormatCount(m_main.rows.size())).c_str());
 }
 
 void CExplorerPane::DisplayRows(FileList& list, bool preserveFocus)
@@ -1123,9 +1166,13 @@ void CExplorerPane::ShowColumns()
         menu.Append(MF_STRING, 5, L"Hide checked folders from graph");
         menu.Append(MF_STRING, 6, L"Restore hidden branches");
     }
-    else for (size_t i = 1; i < columns.size(); ++i)
-        menu.Append(MF_STRING | (ListView_GetColumnWidth(m_main.window, static_cast<int>(i)) ? MF_CHECKED : 0),
-            i, columns[i]);
+    else
+    {
+        menu.Append(MF_STRING | (m_autoColumns ? MF_CHECKED : 0), 100, L"Fit columns automatically");
+        menu.Append(MF_SEPARATOR);
+        for (size_t i = 1; i < columns.size(); ++i)
+            menu.Append(MF_STRING | (ListView_GetColumnWidth(m_main.window, static_cast<int>(i)) ? MF_CHECKED : 0), i, columns[i]);
+    }
     const auto anchor = CRect(::GetDlgItem(Handle(), Columns));
     const auto choice = menu.ShowPopup(TPM_RETURNCMD | TPM_LEFTALIGN, POINT{anchor.left, anchor.bottom}, this);
     if (IsGraph())
@@ -1139,6 +1186,19 @@ void CExplorerPane::ShowColumns()
             case 5: m_graph.HideSelection(); break;
             case 6: m_graph.RestoreHidden(); break;
         }
+        return;
+    }
+    if (choice == 100)
+    {
+        m_autoColumns = true;
+        COptions::ExplorerColumns = std::vector<int>{};
+        COptions::ExplorerColumnOrder = std::vector<int>{};
+        COptions::ExplorerColumns.WritePersistedProperty();
+        COptions::ExplorerColumnOrder.WritePersistedProperty();
+        std::array<int, columns.size()> order{};
+        std::iota(order.begin(), order.end(), 0);
+        ListView_SetColumnOrderArray(m_main.window, static_cast<int>(order.size()), order.data());
+        Layout();
         return;
     }
     if (!choice || choice >= columns.size()) return;
@@ -1415,6 +1475,8 @@ void CExplorerPane::OnTimer(UINT_PTR timer)
 bool CExplorerPane::OnCommand(WPARAM wParam, LPARAM lParam)
 {
     const auto id = LOWORD(wParam), notification = HIWORD(wParam);
+    if (id == Search && notification == EN_CHANGE)
+        ::ShowWindow(::GetDlgItem(Handle(), ClearSearch), Text(m_search).empty() ? SW_HIDE : SW_SHOWNA);
     if (m_mode == 3 && id == Search && notification == EN_CHANGE) { FilterLive(); return true; }
     if (id == Search && notification == EN_CHANGE)
     {
@@ -1454,6 +1516,7 @@ bool CExplorerPane::OnCommand(WPARAM wParam, LPARAM lParam)
         }
     }
     if (notification != BN_CLICKED) return CWnd::OnCommand(wParam, lParam);
+    if (id == ClearSearch) { SetWindowTextW(m_search, L""); FocusSearch(); return true; }
     if (m_mode == 3 && LiveCommand(id)) return true;
     switch (id)
     {
@@ -1495,7 +1558,7 @@ bool CExplorerPane::OnCommand(WPARAM wParam, LPARAM lParam)
         if (!m_pinned)
         {
             auto* from = Focused(m_mode == 2 ? m_gallery : m_main.window, m_main);
-            SetPeek(IsFolder(from) ? from : from ? from->GetParent() : m_mainFolder, IsFolder(from) ? nullptr : from);
+            FollowMain(from ? from : m_mainFolder);
         }
         break;
     case OpenMain: if (m_peekFolder) SetMain(m_peekFolder); break;
@@ -1677,7 +1740,7 @@ MessageResult CExplorerPane::OnNotify(WPARAM wParam, LPARAM lParam)
             change.iItem >= 0 && static_cast<size_t>(change.iItem) < list.rows.size())
         {
             auto* item = list.rows[change.iItem];
-            SetPeek(IsFolder(item) ? item : item->GetParent(), IsFolder(item) ? nullptr : item);
+            FollowMain(item);
         }
     }
     if (info->code == NM_CLICK)
@@ -1691,7 +1754,7 @@ MessageResult CExplorerPane::OnNotify(WPARAM wParam, LPARAM lParam)
         else if (!right && !m_pinned && click->iItem >= 0 && static_cast<size_t>(click->iItem) < list.rows.size())
         {
             auto* item = list.rows[click->iItem];
-            SetPeek(IsFolder(item) ? item : item->GetParent(), IsFolder(item) ? nullptr : item);
+            FollowMain(item);
         }
     }
     if (info->code == LVN_KEYDOWN)

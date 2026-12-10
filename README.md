@@ -111,3 +111,7 @@ Tick the required files in Explore and click **Copy checked**. DriveToolkit prep
 
 ### Highlight versus check
 A blue highlighted row is only the current browsing selection (including Ctrl/Shift row selection). Only ticked boxes enter Export list and Copy checked. A ticked folder includes all descendants; a dash indicates a partial check. Space toggles only the focused checkbox. Use Checked → Check highlighted rows for deliberate bulk checking. The graphical Explorer and Peek Structure have independent checkboxes and a right-click check action; clicking a node body only focuses it. Photo Audit retains its separate sampling rules. Live files have no export checkboxes until a scoped scan is made.
+
+
+### First-time browsing
+The empty Analyze screen offers Scan drive or folder, Browse files, and Open saved scan with their purposes. Explorer fits default columns to its available width; Columns → Fit columns automatically restores that behaviour after manual changes. Clear the search using the × beside it. Folder Peek follows the current item without retaining stale contents from a previous focus.

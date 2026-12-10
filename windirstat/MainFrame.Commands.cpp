@@ -211,8 +211,9 @@ void CWorkspaceButton::DrawItem(LPDRAWITEMSTRUCT item)
     face.Deflate(ScaleForDpi(2), ScaleForDpi(2));
     {
         const GdiObjectSelection fill(item->hDC, brush);
-        const GdiObjectSelection border(item->hDC, GetStockObject(NULL_PEN));
-        RoundRect(item->hDC, face.left, face.top, face.right, face.bottom, ScaleForDpi(10), ScaleForDpi(10));
+        const CPen outline(PS_SOLID, 1, DarkMode::Color(DarkMode::ColorRole::Edge));
+        const GdiObjectSelection border(item->hDC, !nav && !selected ? outline.Handle() : GetStockObject(NULL_PEN));
+        RoundRect(item->hDC, face.left, face.top, face.right, face.bottom, ScaleForDpi(7), ScaleForDpi(7));
     }
     DeleteObject(brush);
     CRect bounds(item->rcItem);
@@ -315,8 +316,13 @@ void CMainFrame::LayoutClient(const CRect& client)
     put(m_quickButton, right - actionWidth, actionsY, actionWidth, (analyzer && settled) || transfer || audit);
     put(m_extraButton, x + actionWidth + gap, actionsY, actionWidth, transfer || audit || (analyzer && !m_workspaceHasRoot));
     if (analyzer && !m_workspaceHasRoot)
-        put(m_extraButton, x + 2 * (actionWidth + gap), actionsY, actionWidth, true);
-    if (analyzer && !m_workspaceHasRoot) m_exportButton.ShowWindow(SW_HIDE);
+    {
+        const int startWidth = std::min(ScaleForDpi(190), available / 2);
+        put(m_scanButton, x, top + ScaleForDpi(100), startWidth, true);
+        put(m_extraButton, x, top + ScaleForDpi(148), startWidth, !model->IsScanRunning());
+        put(m_importButton, x, top + ScaleForDpi(196), startWidth, !model->IsScanRunning());
+        m_exportButton.ShowWindow(SW_HIDE);
+    }
     put(m_folderOptions, x + 3 * (actionWidth + gap), actionsY, actionWidth, audit);
     put(m_expandLayer, x, actionsY, actionWidth, false);
     put(m_collapseLayer, x, actionsY, actionWidth, false);
@@ -1437,7 +1443,7 @@ void CMainFrame::RefreshWorkspace()
     const wchar_t* primary = L"Analyze storage";
     switch (m_workspacePage)
     {
-        case Analyzer: primary = running ? L"Stop scan" : L"Scan drive or folder"; break;
+        case Analyzer: primary = running ? L"Stop scan" : model->HasRootItem() ? L"New scan…" : L"Scan drive or folder"; break;
         case Explorer: primary = L"Find files"; break;
         case Audit: break;
         case Transfer: primary = L"Source folder"; break;
@@ -1447,6 +1453,7 @@ void CMainFrame::RefreshWorkspace()
     m_scanButton.Invalidate(false);
     m_quickButton.Invalidate(false);
     label(m_scanButton, primary);
+    label(m_importButton, model->HasRootItem() ? L"Open scan…" : L"Open saved scan");
     label(m_quickButton, m_workspacePage == Audit ? L"Random files" : m_workspacePage == Transfer ? L"Copy history" : L"AI review");
     label(m_exportButton, m_workspacePage == Transfer ? L"Copy method" :
         m_workspacePage == Analyzer ? L"Save scan" : m_workspacePage == Audit ? L"Export photo list" : L"Export selection");
@@ -1525,10 +1532,19 @@ void CMainFrame::OnWorkspacePaint()
     }
     if (!root)
     {
-        DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(104), right, top + ScaleForDpi(134)),
-            L"Find out what is using space on your computer.", text);
-        DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(138), right, top + ScaleForDpi(166)),
-            L"Scan a drive or folder, open a previous scan, or simply browse files.", text);
+        DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(55), right, top + ScaleForDpi(87)),
+            model && model->IsScanRunning() ? L"Scanning storage…" : L"Choose how to get started", text);
+        const int startWidth = std::min(ScaleForDpi(190), (right - x) / 2);
+        const int description = x + startWidth + ScaleForDpi(16);
+        DrawWorkspaceText(hdc, CRect(description, top + ScaleForDpi(100), right, top + ScaleForDpi(132)),
+            L"Find what is using disk space.", text);
+        if (!model || !model->IsScanRunning())
+        {
+            DrawWorkspaceText(hdc, CRect(description, top + ScaleForDpi(148), right, top + ScaleForDpi(180)),
+                L"Look inside folders without scanning.", text);
+            DrawWorkspaceText(hdc, CRect(description, top + ScaleForDpi(196), right, top + ScaleForDpi(228)),
+                L"Continue from a previously saved scan.", text);
+        }
         std::wstring drives = L"Connected drives: ";
         const DWORD mask = GetLogicalDrives();
         bool first = true;
@@ -1538,7 +1554,7 @@ void CMainFrame::OnWorkspacePaint()
             drives += static_cast<wchar_t>(L'A' + i); drives += L":"; first = false;
         }
         if (first) drives += L"None reported";
-        DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(176), right, top + ScaleForDpi(204)), drives, text);
+        DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(246), right, top + ScaleForDpi(274)), drives, text);
         return;
     }
     if (m_workspacePage != Analyzer) return;
