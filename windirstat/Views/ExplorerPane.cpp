@@ -452,7 +452,7 @@ void CExplorerPane::Layout()
             SWP_NOZORDER | SWP_NOACTIVATE | (show ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
     };
     const auto control = [&](int id) { return ::GetDlgItem(Handle(), id); };
-    const int bottom = std::max(2 * row, height - row - 2 * gap);
+    const int bottom = std::max(2 * row + gap, height - row - 2 * gap);
     m_body = CRect(0, 2 * row + gap, width, bottom);
     const bool live = m_mode == 3;
     const bool treeVisible = !live && COptions::ExplorerTreeVisible && width >= ScaleForDpi(570);
@@ -1255,7 +1255,7 @@ void CExplorerPane::ShowSelection()
     m_mode = 0;
     ::SendMessageW(m_view, CB_SETCURSEL, 0, 0);
     m_main.rows = m_graph.Selection();
-    SetWindowTextW(m_address, L"Selection basket · browse to return");
+    SetWindowTextW(m_address, L"Selected files");
     SetWindowTextW(m_matches, L"Selection");
     Sort(m_main);
     DisplayRows(m_main);
@@ -1282,7 +1282,7 @@ void CExplorerPane::RefreshSelection()
         else ++files;
         bytes += entry->GetSizeLogical();
     }
-    SetWindowTextW(m_summary, std::format(L"{} {}  ·  {} {}  ·  {}",
+    SetWindowTextW(m_summary, std::format(L"Selected: {} {}  ·  {} {}  ·  {}",
         FormatCount(files), files == 1 ? L"file" : L"files", FormatCount(folders), folders == 1 ? L"folder" : L"folders",
         FormatBytes(bytes)).c_str());
     for (const auto id : {Review, Clear, Export, Transfer, Audit})

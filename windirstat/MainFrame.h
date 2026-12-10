@@ -250,6 +250,7 @@ public:
     void ChooseTransferMethod();
     void RunMultiDestinationTransfer();
     std::wstring m_transferSource, m_transferTarget, m_filingList;
+    bool m_transferInitialized = false;
     unsigned m_randomPercent = 0;
     int m_flattenDepth = -1;
     bool IsAuditReady() const;

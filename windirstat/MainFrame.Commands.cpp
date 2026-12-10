@@ -360,8 +360,9 @@ void CMainFrame::LayoutClient(const CRect& client)
 
 void CMainFrame::SelectWorkspace(UINT page)
 {
-    if (page == Transfer)
+    if (page == Transfer && !m_transferInitialized)
     {
+        m_transferInitialized = true;
         m_filingList = COptions::LastFilingList.Obj();
         m_transferSource = COptions::LastFilingRoot.Obj();
         m_transferTarget = COptions::LastTransferDestination.Obj();
@@ -454,11 +455,8 @@ void CMainFrame::ShowQuickActions()
         }
         return;
     }
-    menu.Append(running ? MF_STRING | MF_GRAYED : MF_STRING, 17, L"Browse files without scanning");
-    menu.Append(running ? MF_STRING | MF_GRAYED : MF_STRING, 10, L"Scan a drive or folder…");
-    menu.Append(running ? MF_STRING | MF_GRAYED : MF_STRING, 11, L"Open saved scan…");
-    menu.Append(MF_SEPARATOR);
-    menu.Append(enabled, 12, L"Save scan for AI review…");
+    // Analyze and Explore already provide scan/open/browse through their main controls.
+    menu.Append(enabled, 12, L"Export inventory for AI review…");
     menu.Append(enabled, 13, L"Export AI selection template…");
     menu.Append(enabled, 14, L"Import AI-selected files…");
     menu.Append(enabled, 15, L"Export detailed review reports…");
@@ -677,8 +675,13 @@ std::wstring TimestampedPath(const std::wstring& destination, std::wstring_view 
 
 void CMainFrame::RememberFilingList(const std::wstring& root, const std::wstring& path)
 {
+    m_transferSource = root;
+    m_filingList = path;
+    m_randomPercent = 0;
     COptions::LastFilingRoot = root;
     COptions::LastFilingList = path;
+    COptions::LastFilingRoot.WritePersistedProperty();
+    COptions::LastFilingList.WritePersistedProperty();
 }
 
 namespace
@@ -719,22 +722,40 @@ void CMainFrame::ExportFilingList(bool transfer)
     if (m_explorerDetails && ShowsExplorer()) selected = CWinDirStatModel::Get()->GetAllSelected();
     if (selected.empty())
     {
-        ShowMessageBox(Handle(), L"Check the files or folders you want to include in the filing list.",
+        ShowMessageBox(Handle(), L"Tick the files or folders you want to copy or export.",
             L"Export filing list", MB_OK | MB_ICONINFORMATION);
         return;
     }
     const auto* scope = CommonScannedSource(selected);
     if (!scope || !DriveToolkit::IsFilingListPath(scope->GetPath()))
     {
-        ShowMessageBox(Handle(), L"Check items within one scanned source for each filing list.",
+        ShowMessageBox(Handle(), L"Select files from one scanned drive or folder at a time.",
             L"Export filing list", MB_OK | MB_ICONINFORMATION);
         return;
     }
     const auto root = scope->GetPath();
     const auto previousList = std::filesystem::path(COptions::LastFilingList.Obj());
-    const auto destination = CDialog::PickFolder(this, previousList.parent_path().wstring());
-    if (!destination) return;
-    const auto path = TimestampedPath(*destination, L"Filing_List_", L".tsv");
+    std::wstring path;
+    if (transfer)
+    {
+        // A copy action should not require a separate user-facing file-list export.
+        const auto local = std::filesystem::path(GetAppFileName(L"log")).parent_path() / L"DriveToolkit-Selections";
+        std::error_code failure;
+        std::filesystem::create_directories(local, failure);
+        if (failure)
+        {
+            ShowMessageBox(Handle(), L"Could not prepare the local selection list. Use Selection → Export selected file list to choose another location.",
+                L"Copy selection", MB_OK | MB_ICONERROR);
+            return;
+        }
+        path = TimestampedPath(local.wstring(), L"Selection_", L".tsv");
+    }
+    else
+    {
+        const auto destination = CDialog::PickFolder(this, previousList.parent_path().wstring());
+        if (!destination) return;
+        path = TimestampedPath(*destination, L"Filing_List_", L".tsv");
+    }
     auto status = DriveToolkit::ReportResult::Cancelled;
     std::wstring error;
     CProgressDlg(0, CProgressDlg::Flags::None, this, [&](auto* progress)
@@ -745,11 +766,13 @@ void CMainFrame::ExportFilingList(bool transfer)
     if (!error.empty()) ShowMessageBox(Handle(), error, L"Filing list failed", MB_OK | MB_ICONERROR);
     else if (status != DriveToolkit::ReportResult::Cancelled)
     {
+        if (transfer && status == DriveToolkit::ReportResult::Partial &&
+            ShowMessageBox(Handle(), L"Some entries could not be included. Continue to Copy with the available selection?", L"Incomplete selection", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return;
         RememberFilingList(root, path);
         if (transfer)
         {
             SelectWorkspace(Transfer);
-            if (status != DriveToolkit::ReportResult::Partial) return;
+            return;
         }
         ShowMessageBox(Handle(), path + (status == DriveToolkit::ReportResult::Partial ?
             L"\n\nSome entries were excluded. Review the scan before relying on this list." : L""),
@@ -875,10 +898,7 @@ void CMainFrame::ChooseTransferMethod()
     auto menu = CMenu::CreatePopup();
     menu.Append(MF_STRING, 1, L"Copy all");
     menu.Append(MF_STRING, 2, L"Import a file list…");
-    menu.Append(MF_STRING, 10, L"Random sampling · about 10%");
-    menu.Append(MF_STRING, 20, L"Random sampling · about 20%");
-    menu.Append(MF_STRING, 50, L"Random sampling · about 50%");
-    menu.Append(MF_STRING, 101, L"Random sampling · choose percentage…");
+    menu.Append(MF_STRING, 101, L"Random percentage…");
     if (!::IsWindowVisible(m_quickButton.Handle()))
         menu.Append(m_filingList.empty() || m_transferSource.empty() || m_transferTarget.empty() ?
             MF_STRING | MF_GRAYED : MF_STRING, 102, L"Verify backup and export report…");
@@ -918,6 +938,10 @@ void CMainFrame::ChooseTransferMethod()
         m_filingList.clear();
         m_randomPercent = percentage;
     }
+    COptions::LastFilingRoot = m_transferSource;
+    COptions::LastFilingList = m_filingList;
+    COptions::LastFilingRoot.WritePersistedProperty();
+    COptions::LastFilingList.WritePersistedProperty();
     RefreshWorkspace();
 }
 
@@ -1347,6 +1371,7 @@ void CMainFrame::OnWorkspaceCommand(UINT id)
                 {
                     m_transferTarget = *folder;
                     COptions::LastTransferDestination = *folder;
+                    COptions::LastTransferDestination.WritePersistedProperty();
                 }
             RefreshWorkspace();
             return;
@@ -1383,6 +1408,10 @@ void CMainFrame::OnWorkspaceCommand(UINT id)
             {
                 if (m_transferSource != *folder) { m_filingList.clear(); m_randomPercent = 0; }
                 m_transferSource = *folder;
+                COptions::LastFilingRoot = m_transferSource;
+                COptions::LastFilingList = m_filingList;
+                COptions::LastFilingRoot.WritePersistedProperty();
+                COptions::LastFilingList.WritePersistedProperty();
             }
             RefreshWorkspace();
             break;
@@ -1414,6 +1443,10 @@ void CMainFrame::RefreshWorkspace()
         case Audit: break;
         case Transfer: primary = L"Source folder"; break;
     }
+    m_scanButton.active = m_workspacePage == Analyzer;
+    m_quickButton.active = m_workspacePage == Audit;
+    m_scanButton.Invalidate(false);
+    m_quickButton.Invalidate(false);
     label(m_scanButton, primary);
     label(m_quickButton, m_workspacePage == Audit ? L"Random files" : m_workspacePage == Transfer ? L"Copy history" : L"AI review");
     label(m_exportButton, m_workspacePage == Transfer ? L"Copy method" :

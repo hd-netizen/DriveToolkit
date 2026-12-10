@@ -103,3 +103,7 @@ The specialized JPEG register in **Audit → Folder options** keeps Photo Cleane
 ## Build and attribution
 
 See [TESTING.md](TESTING.md) and [UPSTREAM.md](UPSTREAM.md) for portable build instructions and the source baseline. DriveToolkit retains the [GPL licence](LICENSE.md) and [upstream credits](CONTRIBUTORS.md). [WinDirStat user guide](https://github.com/windirstat/windirstat/wiki)
+
+
+### Copy selected files
+Tick the required files in Explore and click **Copy selected**. DriveToolkit prepares the file list locally next to its portable log in `DriveToolkit-Selections`, then opens Copy with the source and selection filled in. No intermediate export folder dialog is required. This folder contains filenames and paths, not file contents; retain it if you need to reuse the selection. Explicit export remains available from the Selection menu. The normal verified-copy confirmation and safety checks still apply.

@@ -6,6 +6,7 @@
 - Keep the conventional Explorer and Peek; reduce the selection footer to Selection, Review and Copy selected. Move secondary actions into Selection.
 - Provide click-to-apply filter presets and remove duplicate Peek and graph controls.
 - Exercise direct Audit access and simplified control visibility in workspace tests.
+- Copy selected files directly into the Copy workspace without a separate export-location dialog; retain explicit export in Selection and preserve copy setup during navigation.
 
 ## DriveToolkit 2.7.0 — first-use consolidation
 

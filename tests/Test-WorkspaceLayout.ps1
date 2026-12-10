@@ -264,6 +264,12 @@ public static class WorkspaceUi {
     $forward = [WorkspaceUi]::GetDlgItem($explorer, 33229)
     if ($forward -eq [IntPtr]::Zero) { throw 'Explorer forward navigation is missing.' }
     if ([WorkspaceUi]::IsWindowVisible($exportList) -or [WorkspaceUi]::IsWindowVisible($clear)) { throw 'Secondary selection commands should be in Selection menu.' }
+    $selectionMenu = [WorkspaceUi]::GetDlgItem($explorer, 33227)
+    $copySelected = [WorkspaceUi]::GetDlgItem($explorer, 33225)
+    $review = [WorkspaceUi]::GetDlgItem($explorer, 33222)
+    if (![WorkspaceUi]::IsWindowVisible($selectionMenu) -or ![WorkspaceUi]::IsWindowVisible($copySelected) -or ![WorkspaceUi]::IsWindowVisible($review)) { throw 'Primary selection controls missing.' }
+    $menuRect = [WorkspaceUi+Rect]::new(); $reviewRect = [WorkspaceUi+Rect]::new(); $copyRect = [WorkspaceUi+Rect]::new()
+    if (![WorkspaceUi]::GetWindowRect($selectionMenu, [ref]$menuRect) -or ![WorkspaceUi]::GetWindowRect($review, [ref]$reviewRect) -or ![WorkspaceUi]::GetWindowRect($copySelected, [ref]$copyRect) -or $menuRect.Right -gt $reviewRect.Left -or $reviewRect.Right -gt $copyRect.Left) { throw 'Primary selection controls overlap.' }
     Save-WorkspacePreview 'explorer-details.png'
     function Send-ListKey([IntPtr]$list, [int]$key) {
         [void][WorkspaceUi]::PostMessage($list, 0x0100, [IntPtr]$key, [IntPtr]1)
