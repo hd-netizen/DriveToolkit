@@ -499,7 +499,8 @@ void CMainFrame::ExportFilingList(bool transfer)
         return;
     }
     const auto root = scope->GetPath();
-    const auto destination = CDialog::PickFolder(this);
+    const auto previousList = std::filesystem::path(COptions::LastFilingList.Obj());
+    const auto destination = CDialog::PickFolder(this, previousList.parent_path().wstring());
     if (!destination) return;
     const auto path = TimestampedPath(*destination, L"Filing_List_", L".tsv");
     auto status = DriveToolkit::ReportResult::Cancelled;

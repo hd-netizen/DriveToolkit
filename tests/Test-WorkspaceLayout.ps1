@@ -12,7 +12,16 @@ $process = $null
 try {
     $app = Join-Path $fixture 'DriveToolkit-portable.exe'
     Copy-Item -LiteralPath $Executable -Destination $app
-    "[Options]`r`nShowElevationPrompt=0`r`nAutoElevate=0`r`nDarkMode=$([int][bool]$Dark)" |
+    $filingDestination = Join-Path $fixture 'lists'
+    New-Item -ItemType Directory -Path $filingDestination | Out-Null
+    @"
+[Options]
+ShowElevationPrompt=0
+AutoElevate=0
+DarkMode=$([int][bool]$Dark)
+[Transfer]
+LastFilingList=$(Join-Path $filingDestination 'previous.tsv')
+"@ |
         Set-Content -LiteralPath (Join-Path $fixture 'DriveToolkit-portable.ini') -Encoding ascii
     $samples = @{ 'Video.mp4' = 920; 'Photo.jpg' = 480; 'Backup.zip' = 420
         'Document.txt' = 250; 'App.msi' = 180; 'Other.bin' = 110 }
@@ -61,25 +70,7 @@ public static class WorkspaceUi {
         IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll", EntryPoint = "SendMessageW", CharSet = CharSet.Unicode)] public static extern IntPtr SetText(
         IntPtr window, uint message, IntPtr wParam, string text);
-    private delegate bool EnumWindowsCallback(IntPtr window, IntPtr data);
-    [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent, EnumWindowsCallback visit, IntPtr data);
-    [DllImport("user32.dll")] private static extern IntPtr GetParent(IntPtr window);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(
-        IntPtr window, System.Text.StringBuilder name, int max);
-    public static IntPtr FolderNameEdit(IntPtr dialog) {
-        var found = IntPtr.Zero;
-        var name = new System.Text.StringBuilder(128);
-        EnumChildWindows(dialog, (window, data) => {
-            if (!IsWindowVisible(window) || !IsWindowEnabled(window)) return true;
-            GetClassName(window, name, name.Capacity);
-            if (name.ToString() != "Edit") return true;
-            GetClassName(GetParent(window), name, name.Capacity);
-            if (name.ToString() != "ComboBox") return true;
-            found = window;
-            return false;
-        }, IntPtr.Zero);
-        return found;
-    }
+    [DllImport("user32.dll")] public static extern IntPtr GetLastActivePopup(IntPtr owner);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
 }
 '@
@@ -252,20 +243,20 @@ public static class WorkspaceUi {
     Send-ListKey $details 0x24
     Wait-For { (Get-RowCount $peek) -eq 0 }
     Send-ListKey $details 0x20
-    $filingDestination = Join-Path $fixture 'lists'
-    New-Item -ItemType Directory -Path $filingDestination | Out-Null
     [void][WorkspaceUi]::PostMessage($explorer, 0x0111, [IntPtr]33224, $exportList)
     Wait-For {
-        $picker = [WorkspaceUi]::FindWindowEx([IntPtr]::Zero, [IntPtr]::Zero, '#32770', 'WinDirStat')
-        $picker -ne [IntPtr]::Zero -and [WorkspaceUi]::FolderNameEdit($picker) -ne [IntPtr]::Zero
+        $picker = [WorkspaceUi]::GetLastActivePopup($window)
+        $ok = [WorkspaceUi]::GetDlgItem($picker, 1)
+        $picker -ne $window -and [WorkspaceUi]::IsWindowVisible($picker) -and
+            $ok -ne [IntPtr]::Zero -and [WorkspaceUi]::IsWindowEnabled($ok)
     }
-    $picker = [WorkspaceUi]::FindWindowEx([IntPtr]::Zero, [IntPtr]::Zero, '#32770', 'WinDirStat')
-    [void][WorkspaceUi]::SetText([WorkspaceUi]::FolderNameEdit($picker), 0x000C, [IntPtr]::Zero, $filingDestination)
+    $picker = [WorkspaceUi]::GetLastActivePopup($window)
     [void][WorkspaceUi]::PostMessage($picker, 0x0111, [IntPtr]1, [WorkspaceUi]::GetDlgItem($picker, 1))
     Wait-For {
-        [WorkspaceUi]::FindWindowEx([IntPtr]::Zero, [IntPtr]::Zero, '#32770', 'Filing list saved') -ne [IntPtr]::Zero
+        $saved = [WorkspaceUi]::GetLastActivePopup($window)
+        $saved -ne $picker -and $saved -ne $window -and (Get-ControlText $saved) -eq 'Filing list saved'
     }
-    $saved = [WorkspaceUi]::FindWindowEx([IntPtr]::Zero, [IntPtr]::Zero, '#32770', 'Filing list saved')
+    $saved = [WorkspaceUi]::GetLastActivePopup($window)
     [void][WorkspaceUi]::PostMessage($saved, 0x0111, [IntPtr]1, [WorkspaceUi]::GetDlgItem($saved, 1))
     $list = @(Get-ChildItem -LiteralPath $filingDestination -Filter 'Filing_List_*.tsv')
     if ($list.Count -ne 1) { throw 'Explorer did not save exactly one timestamped filing list.' }

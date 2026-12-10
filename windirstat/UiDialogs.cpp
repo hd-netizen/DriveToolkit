@@ -30,20 +30,27 @@ std::optional<std::wstring> CDialog::PickFile(const FilePickerMode mode, std::ws
     return file.c_str();
 }
 
-std::optional<std::wstring> CDialog::PickFolder(WindowRef parent)
+std::optional<std::wstring> CDialog::PickFolder(WindowRef parent, const std::wstring& initial)
 {
-    auto folders = PickFolders(parent, false);
+    auto folders = PickFolders(parent, false, initial);
     return folders.empty() ? std::nullopt : std::optional(std::move(folders.front()));
 }
 
-std::vector<std::wstring> CDialog::PickFolders(WindowRef parent, const bool multiSelect)
+std::vector<std::wstring> CDialog::PickFolders(WindowRef parent, const bool multiSelect, const std::wstring& initial)
 {
     CComPtr<IFileOpenDialog> dialog;
     DWORD options = 0;
     if (FAILED(dialog.CoCreateInstance(CLSID_FileOpenDialog)) || FAILED(dialog->GetOptions(&options)) ||
         FAILED(dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_DONTADDTORECENT |
             (multiSelect ? FOS_ALLOWMULTISELECT : 0))) ||
-        FAILED(dialog->SetTitle(L"WinDirStat")) || FAILED(dialog->Show(GetDialogOwner(parent)))) return {};
+        FAILED(dialog->SetTitle(L"WinDirStat"))) return {};
+    if (!initial.empty())
+    {
+        CComPtr<IShellItem> folder;
+        if (SUCCEEDED(SHCreateItemFromParsingName(initial.c_str(), nullptr, IID_PPV_ARGS(&folder))))
+            dialog->SetFolder(folder);
+    }
+    if (FAILED(dialog->Show(GetDialogOwner(parent)))) return {};
 
     CComPtr<IShellItemArray> results;
     DWORD count = 0;

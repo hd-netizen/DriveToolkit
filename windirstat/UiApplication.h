@@ -62,8 +62,9 @@ public:
 
     static std::optional<std::wstring> PickFile(FilePickerMode mode, std::wstring filter,
         WindowRef parent = nullptr, const wchar_t* defaultExtension = L"csv");
-    static std::optional<std::wstring> PickFolder(WindowRef parent = nullptr);
-    static std::vector<std::wstring> PickFolders(WindowRef parent = nullptr, bool multiSelect = true);
+    static std::optional<std::wstring> PickFolder(WindowRef parent = nullptr, const std::wstring& initial = {});
+    static std::vector<std::wstring> PickFolders(WindowRef parent = nullptr, bool multiSelect = true,
+        const std::wstring& initial = {});
     static std::optional<COLORREF> PickColor(COLORREF initial, WindowRef parent = nullptr);
 
     virtual INT_PTR ShowModal() { return ShowModalTemplate(); }
