@@ -329,9 +329,14 @@ void CMainFrame::ShowAdvancedMenu()
     }
     if (command == ID_FILE_SELECT || command == ID_LOAD_RESULTS || command == ID_REFRESH_ALL)
         SelectWorkspace(Analyzer);
-    else if (command == ID_SEARCH) { SelectWorkspace(Explorer); m_explorerDetails = true; UpdateLayout(); }
     else if (command == ID_TOOLKIT_INVENTORY) SelectWorkspace(Analyzer);
     if (command != 0) SendMessage(WM_COMMAND, command, 0);
+}
+
+void CMainFrame::OpenWorkspaceSearch()
+{
+    if (!ShowsExplorer() || m_explorerDetails) SelectWorkspace(Explorer);
+    m_explorer.FocusSearch();
 }
 
 bool CMainFrame::ShowsFolderGraph() const
@@ -379,7 +384,7 @@ void CMainFrame::ShowFolderOptions()
     menu.Append(MF_STRING, 2, L"Show all scanned folders");
     menu.Append(selected.empty() ? MF_STRING | MF_GRAYED : MF_STRING, 3, L"Hide selected folder branches");
     menu.Append(MF_STRING, 4, L"Restore hidden branches");
-    if (ShowsExplorer()) menu.Append(MF_STRING, 5, m_explorerDetails ? L"Show folder map" : L"Show detailed file list");
+    if (ShowsExplorer()) menu.Append(MF_STRING, 5, m_explorerDetails ? L"Return to Explorer" : L"Show advanced file tools");
     menu.Append(MF_STRING, 6, L"Fit graph");
     menu.Append(MF_STRING, 10, L"Expand all branches");
     if (m_workspacePage == Audit)
@@ -390,7 +395,10 @@ void CMainFrame::ShowFolderOptions()
             m_flattenDepth >= 0 ? std::format(L"Keep {} folder layers when copying…", m_flattenDepth) :
                 L"Choose how many folder layers to keep…");
         menu.Append(MF_SEPARATOR);
-        menu.Append(MF_STRING, 16, L"Export photo audit registers (JPEG sampling)");
+        if (!m_folderGraph.IsAuditSelectionOnly())
+            menu.Append(MF_STRING, 16, L"Export photo audit registers (JPEG sampling)");
+        else
+            menu.Append(MF_STRING, 18, L"Sample all photos in the scanned source");
         menu.Append(MF_STRING, 17, L"Export filing list for selected nodes");
     }
     const auto anchor = m_folderOptions.GetWindowRect();
@@ -410,6 +418,7 @@ void CMainFrame::ShowFolderOptions()
         }
         case 16: if (const auto* scope = m_folderGraph.Scope()) CWinDirStatModel::Get()->RunPhotoAudit(*scope); break;
         case 17: ExportFilingList(); break;
+        case 18: m_folderGraph.SetAuditSelectionOnly(false); m_folderGraph.Invalidate(false); RefreshWorkspace(); break;
         case 1: m_folderGraph.FocusSelection(); break;
         case 2: m_folderGraph.ClearFocus(); break;
         case 3: m_folderGraph.HideSelection(); break;
@@ -519,7 +528,7 @@ void CMainFrame::RunRetirementAssistant(bool importSelection)
 {
     const auto* model = CWinDirStatModel::Get();
     if (!model->IsScanSettled()) return;
-    const auto* root = m_folderGraph.Scope();
+    const auto* root = ShowsExplorer() && !m_explorerDetails ? m_explorer.Folder() : m_folderGraph.Scope();
     if (!root || !root->IsTypeOrFlag(IT_DRIVE, IT_DIRECTORY) || !DriveToolkit::IsFilingListPath(root->GetPath()))
     {
         ShowMessageBox(Handle(), L"Open a saved inventory or scan a filesystem folder. For several scanned drives, "

@@ -262,6 +262,7 @@ public:
     void OnUpdateWorkspaceTreemap(CCmdUI* action) const;
     void LayoutClient(const CRect& client) override;
     void OnWorkspaceCommand(UINT id);
+    void OpenWorkspaceSearch();
     void RefreshWorkspace();
     void OnWorkspacePaint();
 
@@ -460,6 +461,7 @@ inline std::span<const RouteEntry> CMainFrame::Routes()
         Route::Command<&OnViewFontSize>(ID_VIEW_FONT_SIZE_100, ID_VIEW_FONT_SIZE_USE_WINDOWS),
         Route::Update<&OnUpdateViewFontSize>(ID_VIEW_FONT_SIZE_100, ID_VIEW_FONT_SIZE_USE_WINDOWS),
         Route::Command<&OnToolsWatcher>(ID_TOOLS_WATCHER),
+        Route::Command<&OpenWorkspaceSearch>(ID_SEARCH),
         Route::Command<&OnWatcherStart>(ID_WATCHER_START),
         Route::Update<&OnUpdateWatcherStart>(ID_WATCHER_START),
         Route::Command<&OnWatcherPause>(ID_WATCHER_PAUSE),

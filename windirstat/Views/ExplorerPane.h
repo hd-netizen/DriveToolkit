@@ -3,6 +3,7 @@
 #pragma once
 
 #include "FolderGraph.h"
+#include <map>
 
 class CExplorerPane final : public MessageTarget<CExplorerPane, CWnd>
 {
@@ -52,6 +53,9 @@ private:
     CItem* m_mainFolder = nullptr;
     CItem* m_peekFolder = nullptr;
     CItem* m_peekFile = nullptr;
+    CItem* m_peekBuilding = nullptr;
+    size_t m_peekNext = 0;
+    std::map<std::wstring_view, size_t> m_peekBreakdown;
     std::vector<CItem*> m_mainBack, m_peekBack;
     std::vector<SearchFrame> m_searchStack;
     std::unordered_map<CItem*, HTREEITEM> m_treeItems;

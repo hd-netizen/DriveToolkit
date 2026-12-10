@@ -33,7 +33,6 @@ public:
     int ExtractionState(const CItem& item) const;
     void SetExtraction(const CItem& item, bool include);
     void ClearExtraction();
-    bool Includes(std::wstring_view path) const { return IsSelected(path); }
     void SetScope(const CItem* folder);
     void ShareExtraction(CFolderGraph& owner) { m_sharedExtraction = &owner; }
     void SetExplorerInteractions(bool enabled) { m_explorerInput = enabled; }

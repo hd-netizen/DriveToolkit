@@ -69,6 +69,7 @@ void CFolderGraph::Reset()
     m_extraLayers.clear();
     m_rates.clear();
     m_preview = false;
+    m_auditSelectionOnly = false;
     ResetViewport();
     m_layers = 1;
     m_showAll = false;
@@ -298,7 +299,7 @@ void CFolderGraph::HideSelection()
     const auto* scope = Scope();
     for (const auto* item : Selection())
         if (item != scope && IsFolder(*item)) m_hidden.insert(item->GetPath());
-    if (!m_explorerInteractions) ClearExtraction();
+    if (!m_explorerInput) ClearExtraction();
     Invalidate(false);
 }
 
@@ -576,6 +577,9 @@ void CFolderGraph::LoadThumbnails(std::stop_token stop, HWND window)
             path = std::move(m_thumbnailQueue.front());
             m_thumbnailQueue.pop_front();
         }
+        const auto attributes = GetFileAttributesW(Finder::MakeLongPathCompatible(path).c_str());
+        constexpr DWORD deferred = FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
+        if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & (deferred | FILE_ATTRIBUTE_REPARSE_POINT))) continue;
         auto thumbnail = std::make_shared<Gdiplus::Bitmap>(100, 100, PixelFormat32bppARGB);
         {
             Gdiplus::Bitmap source(path.c_str(), FALSE);
