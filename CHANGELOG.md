@@ -1,3 +1,10 @@
+## DriveToolkit 2.7.2 — explicit checked list
+
+- Separate ordinary Explorer highlights from the checked list in Details, Photos, Map and Folder Peek.
+- Green checkbox states, Checked count, direct Export list and Copy checked actions. Review and explicit bulk-check commands live in the Checked menu.
+- Remove fallback from checked-list export to legacy row selection. Keep separate Audit selection and prevent cross-mode undo.
+- Add mouse and exact-output regression coverage; correct the dark-mode three-button audit confirmation control ID.
+
 ## DriveToolkit 2.7.1 — simplified interface
 
 - Replace the sidebar and duplicate workspace headings with one compact top navigation bar.

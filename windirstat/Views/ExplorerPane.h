@@ -134,7 +134,7 @@ private:
     void InsertTree(CItem* folder, HTREEITEM parent);
     void PopulateTree(HTREEITEM parent);
     void SyncTree();
-    void ToggleRows(FileList& list, HWND window, int index, bool group);
+    void ToggleCheck(FileList& list, int index);
     int GalleryImage(const CItem& item);
     CItem* Focused(HWND window, const FileList& list) const;
     void OnSize(UINT, int, int);

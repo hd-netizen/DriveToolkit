@@ -92,6 +92,7 @@ void CFolderGraph::SetPhotoMode(bool photos)
 {
     if (m_photoMode == photos) return;
     m_photoMode = photos;
+    m_extractionUndo.reset();
     m_selection.swap(m_otherSelection);
     m_excluded.swap(m_otherExcluded);
     m_selectionAnchor.clear();
@@ -230,10 +231,14 @@ std::vector<CItem*> CFolderGraph::Selection() const
 
 int CFolderGraph::ExtractionState(const CItem& item) const
 {
-    if (m_sharedExtraction) return m_sharedExtraction->ExtractionState(item);
-    const auto path = item.GetPath();
+    return ExtractionStateForPath(item.GetPath(), !item.IsLeaf());
+}
+
+int CFolderGraph::ExtractionStateForPath(std::wstring_view path, bool folder) const
+{
+    if (m_sharedExtraction) return m_sharedExtraction->ExtractionStateForPath(path, folder);
     const bool selected = IsSelected(path);
-    if (!item.IsLeaf())
+    if (folder)
     {
         const auto& exceptions = selected ? m_excluded : m_selection;
         if (std::ranges::any_of(exceptions, [&](const auto& child) { return child != path && InBranch(child, path); }))
@@ -509,6 +514,7 @@ void CFolderGraph::OnPaint()
 
     for (auto& node : m_nodes)
     {
+        node.hit = CRect(); node.disclosure = CRect(); node.check = CRect();
         const int left = x(node), center = y(node), dot = radiusFor(node);
         if (center + rowHeight / 2 < 0 || center - rowHeight / 2 > area.bottom ||
             left + cardWidth < 0 || left - dot > area.right) continue;
@@ -525,8 +531,7 @@ void CFolderGraph::OnPaint()
                 tint(GetGValue(background), GetGValue(node.color)),
                 tint(GetBValue(background), GetBValue(node.color))));
         }
-        if (m_explorerInput && m_focusedPath == node.path && !node.path.empty()) DrawFocusRect(dc, &node.hit);
-        if (selected)
+        if (selected && !m_explorerInput)
         {
             CRect highlight(node.hit);
             highlight.Deflate(0, std::max(1, rowHeight / 10));
@@ -536,8 +541,8 @@ void CFolderGraph::OnPaint()
         {
             const int radius = std::min(rowHeight / 2 - 1, std::max(dot, ScaleForDpi(6)));
             node.disclosure = CRect(left - radius, center - radius, left + radius + 1, center + radius + 1);
-            const CBrush fill(selected ? DarkMode::Color(DarkMode::ColorRole::Selection) : background);
-            const CPen border(PS_SOLID, 1, selected ? DarkMode::Color(DarkMode::ColorRole::SelectionText) : foreground);
+            const CBrush fill(selected && !m_explorerInput ? DarkMode::Color(DarkMode::ColorRole::Selection) : background);
+            const CPen border(PS_SOLID, 1, selected && !m_explorerInput ? DarkMode::Color(DarkMode::ColorRole::SelectionText) : foreground);
             const GdiObjectSelection brush(&dc, &fill);
             const GdiObjectSelection pen(&dc, &border);
             Ellipse(dc, node.disclosure.left, node.disclosure.top, node.disclosure.right, node.disclosure.bottom);
@@ -556,8 +561,16 @@ void CFolderGraph::OnPaint()
             Ellipse(dc, left - dot, center - dot, left + dot + 1, center + dot + 1);
         }
         if (rowHeight < ScaleForDpi(13) || cardWidth < ScaleForDpi(38)) continue;
-        SetTextColor(dc, selected ? DarkMode::Color(DarkMode::ColorRole::SelectionText) : foreground);
+        SetTextColor(dc, selected && !m_explorerInput ? DarkMode::Color(DarkMode::ColorRole::SelectionText) : foreground);
         CRect label(left + std::max(dot * 2, ScaleForDpi(12)), center - rowHeight / 2, left + cardWidth - dot, center + rowHeight / 2);
+        if (m_explorerInput && !node.more && !node.dummy && !node.path.empty() && rowHeight >= ScaleForDpi(18) && label.Width() >= ScaleForDpi(38))
+        {
+            const int side = ScaleForDpi(14);
+            node.check = CRect(label.left, center - side / 2, label.left + side, center - side / 2 + side);
+            const int state = ExtractionStateForPath(node.path, node.folder);
+            DrawFrameControl(dc, &node.check, DFC_BUTTON, (state == 3 ? DFCS_BUTTON3STATE : DFCS_BUTTONCHECK) | (state != 1 ? DFCS_CHECKED : 0));
+            label.left += side + ScaleForDpi(4);
+        }
         if (m_photoMode && !node.folder && !node.more)
         {
             if (const auto thumbnail = GetThumbnail(node.path))
@@ -577,6 +590,7 @@ void CFolderGraph::OnPaint()
             DrawTextW(dc, note->second.c_str(), -1, &textBox, DT_END_ELLIPSIS | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
         }
         DrawTextW(dc, node.label.c_str(), -1, &label, DT_END_ELLIPSIS | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+        if (m_explorerInput && m_focusedPath == node.path && !node.path.empty()) DrawFocusRect(dc, &node.hit);
     }
     if (m_selectionBox) DrawFocusRect(dc, &*m_selectionBox);
 }
@@ -665,12 +679,18 @@ void CFolderGraph::OnLButtonDown(UINT keys, CPoint pt)
     {
         m_dragPath.clear();
         m_dragOrigin = CPoint(m_panX, m_panY);
-        m_boxSelecting = !(keys & MK_CONTROL);
+        m_boxSelecting = !m_explorerInput && !(keys & MK_CONTROL);
         m_subtractBox = (keys & MK_SHIFT) != 0;
         ::SetCapture(Handle());
         return;
     }
-    if (node->disclosure.Contains(pt))
+    if (m_explorerInput && node->check.Contains(pt))
+    {
+        CheckpointExtraction();
+        SelectNode(node->path, ExtractionStateForPath(node->path, node->folder) != 2);
+        if (onExtractionChanged) onExtractionChanged();
+    }
+    else if (node->disclosure.Contains(pt))
         ToggleBranch(*node);
     else if (node->more)
         m_pageOffsets[node->path] = node->offset;
@@ -686,7 +706,7 @@ void CFolderGraph::OnLButtonDown(UINT keys, CPoint pt)
 void CFolderGraph::OnLButtonDblClk(UINT, CPoint pt)
 {
     const auto node = Hit(pt);
-    if (node && node->expandable && !node->disclosure.Contains(pt)) ToggleBranch(*node);
+    if (node && node->expandable && !node->disclosure.Contains(pt) && !node->check.Contains(pt)) ToggleBranch(*node);
 }
 
 void CFolderGraph::ToggleBranch(const Node& node)
@@ -699,10 +719,10 @@ void CFolderGraph::ToggleBranch(const Node& node)
 void CFolderGraph::OnLButtonUp(UINT keys, CPoint)
 {
     if (::GetCapture() != Handle()) return;
-    if (m_explorerInput && (m_selectionBox || (!m_moved && !m_dragPath.empty() && (keys & (MK_SHIFT | MK_CONTROL)))))
-        CheckpointExtraction();
-    if (m_selectionBox)
+    bool changed = false;
+    if (!m_explorerInput && m_selectionBox)
     {
+        changed = true;
         for (const auto& node : m_nodes)
         {
             CRect overlap;
@@ -712,7 +732,12 @@ void CFolderGraph::OnLButtonUp(UINT keys, CPoint)
     }
     else if (!m_moved && !m_dragPath.empty())
     {
-        if ((keys & MK_SHIFT) && !m_selectionAnchor.empty())
+        if (m_explorerInput)
+        {
+            m_focusedPath = m_dragPath;
+            if (onFocus) onFocus(m_dragPath);
+        }
+        else if ((keys & MK_SHIFT) && !m_selectionAnchor.empty())
         {
             const auto anchor = std::ranges::find(m_nodes, m_selectionAnchor, &Node::path);
             const auto end = std::ranges::find(m_nodes, m_dragPath, &Node::path);
@@ -720,15 +745,11 @@ void CFolderGraph::OnLButtonUp(UINT keys, CPoint)
                 for (auto it = std::min(anchor, end); it <= std::max(anchor, end); ++it)
                     if (!it->more && !it->dummy && !it->path.empty()) SelectNode(it->path, true);
         }
-        else if (!m_explorerInput || (keys & MK_CONTROL)) SelectNode(m_dragPath, !IsSelected(m_dragPath));
-        if (m_explorerInput)
-        {
-            m_focusedPath = m_dragPath;
-            if (onFocus) onFocus(m_dragPath);
-        }
+        else SelectNode(m_dragPath, !IsSelected(m_dragPath));
+        changed = !m_explorerInput;
         m_selectionAnchor = m_dragPath;
     }
-    if (onExtractionChanged) onExtractionChanged();
+    if (changed && onExtractionChanged) onExtractionChanged();
     ::ReleaseCapture();
     Invalidate(false);
 }
@@ -768,6 +789,24 @@ void CFolderGraph::OnRButtonUp(UINT, CPoint pt)
     if (!node || node->more || node->dummy || node->path.empty()) return;
     const auto path = node->path;
     const auto rect = node->hit;
+    if (m_explorerInput)
+    {
+        auto menu = CMenu::CreatePopup();
+        const bool fullyChecked = ExtractionStateForPath(path, node->folder) == 2;
+        menu.Append(MF_STRING, 1, fullyChecked ? L"Uncheck from export and copy" : L"Check for export and copy");
+        menu.Append(MF_STRING, 2, L"Add or edit note");
+        const auto screen = ToScreen(pt);
+        const auto action = menu.ShowPopup(TPM_RETURNCMD | TPM_LEFTALIGN, POINT{screen.x, screen.y}, this);
+        if (action == 1)
+        {
+            CheckpointExtraction();
+            SelectNode(path, !fullyChecked);
+            if (onExtractionChanged) onExtractionChanged();
+            Invalidate(false);
+            return;
+        }
+        if (action != 2) return;
+    }
     if (m_noteEdit.Handle()) SaveNote();
     if (!m_noteEdit.Handle() &&
         !m_noteEdit.Create(WS_CHILD | WS_BORDER | ES_AUTOHSCROLL, rect, this, 33101)) return;

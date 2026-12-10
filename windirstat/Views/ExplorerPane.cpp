@@ -171,7 +171,7 @@ void PutExtractionIcon(HIMAGELIST images, int size, int state)
         for (int x = inset; x <= end; ++x)
         {
             if (!state && x > inset && x < end && y > inset && y < end) continue;
-            rgba[y * size + x] = state ? 0xff275a99 : 0xff707d8d;
+            rgba[y * size + x] = state ? 0xff26744c : 0xff707d8d;
             mask[y * stride + x / 8] &= static_cast<BYTE>(~(0x80 >> (x % 8)));
         }
     if (state != 0)
@@ -533,16 +533,17 @@ void CExplorerPane::Layout()
     }
     place(m_peekGraph.Handle(), peekX, peekY, right, bottom - peekY, right != 0 && structure);
     const int footer = bottom + gap;
-    const int copyWidth = ScaleForDpi(112), selectionWidth = ScaleForDpi(96), reviewWidth = ScaleForDpi(72);
-    const int actions = live ? copyWidth : copyWidth + selectionWidth + reviewWidth + 2 * gap;
+    const int copyWidth = ScaleForDpi(112), selectionWidth = ScaleForDpi(96), exportWidth = ScaleForDpi(88);
+    const int actions = live ? copyWidth : copyWidth + selectionWidth + exportWidth + 2 * gap;
     place(m_summary, 0, footer, std::max(1, width - actions - gap), row);
-    SetWindowTextW(control(SelectResults), live ? L"Scan folder" : L"Selection ▾");
-    SetWindowTextW(control(Review), m_reviewing ? L"Back to files" : L"Review");
-    SetWindowTextW(control(Transfer), L"Copy selected");
+    SetWindowTextW(control(SelectResults), live ? L"Scan folder" : L"Checked ▾");
+    SetWindowTextW(control(Review), m_reviewing ? L"Back to files" : L"Review checked");
+    SetWindowTextW(control(Export), L"Export list");
+    SetWindowTextW(control(Transfer), L"Copy checked");
     place(control(SelectResults), live ? width - copyWidth : width - actions, footer, live ? copyWidth : selectionWidth, row);
-    place(control(Review), width - copyWidth - reviewWidth - gap, footer, reviewWidth, row, !live);
+    place(control(Export), width - copyWidth - exportWidth - gap, footer, exportWidth, row, !live);
     place(control(Transfer), width - copyWidth, footer, copyWidth, row, !live);
-    for (auto id : {Clear, Export, Audit}) place(control(id), 0, footer, 1, row, false);
+    for (auto id : {Clear, Review, Audit}) place(control(id), 0, footer, 1, row, false);
     Invalidate(false);
 }
 
@@ -1091,7 +1092,7 @@ void CExplorerPane::ShowFilters()
 {
     auto menu = CMenu::CreatePopup();
     constexpr std::array<const wchar_t*, 9> labels{L"All files", L"Documents", L"PDF files", L"Photos and images",
-        L"Archives", L"Files over 100 MB", L"Files over 1 GB", L"Selected files", L"Unselected files"};
+        L"Archives", L"Files over 100 MB", L"Files over 1 GB", L"Checked files", L"Unchecked files"};
     constexpr std::array<const wchar_t*, 9> queries{L"", L"type:document", L"ext:pdf", L"type:image",
         L"type:archive", L"min:100000000", L"min:1000000000", L"checked:yes", L"checked:no"};
     for (size_t i = 0; i < labels.size(); ++i)
@@ -1255,8 +1256,8 @@ void CExplorerPane::ShowSelection()
     m_mode = 0;
     ::SendMessageW(m_view, CB_SETCURSEL, 0, 0);
     m_main.rows = m_graph.Selection();
-    SetWindowTextW(m_address, L"Selected files");
-    SetWindowTextW(m_matches, L"Selection");
+    SetWindowTextW(m_address, L"Checked files");
+    SetWindowTextW(m_matches, L"Checked list");
     Sort(m_main);
     DisplayRows(m_main);
     if (m_action) m_action(Action::Layout);
@@ -1282,9 +1283,10 @@ void CExplorerPane::RefreshSelection()
         else ++files;
         bytes += entry->GetSizeLogical();
     }
-    SetWindowTextW(m_summary, std::format(L"Selected: {} {}  ·  {} {}  ·  {}",
+    const auto summary = files || folders ? std::format(L"Checked: {} {}  ·  {} {}  ·  {}",
         FormatCount(files), files == 1 ? L"file" : L"files", FormatCount(folders), folders == 1 ? L"folder" : L"folders",
-        FormatBytes(bytes)).c_str());
+        FormatBytes(bytes)) : L"Tick boxes to export or copy files";
+    SetWindowTextW(m_summary, summary.c_str());
     for (const auto id : {Review, Clear, Export, Transfer, Audit})
         ::EnableWindow(::GetDlgItem(Handle(), id), files != 0 || folders != 0);
     if (m_reviewing) { ::EnableWindow(::GetDlgItem(Handle(), Review), TRUE); ShowSelection(); }
@@ -1293,15 +1295,13 @@ void CExplorerPane::RefreshSelection()
         if (window) InvalidateRect(window, nullptr, FALSE);
 }
 
-void CExplorerPane::ToggleRows(FileList& list, HWND window, int index, bool group)
+void CExplorerPane::ToggleCheck(FileList& list, int index)
 {
     if (index < 0 || static_cast<size_t>(index) >= list.rows.size()) return;
+    const auto* item = list.rows[index];
+    if (!item || item->IsTypeOrFlag(IT_MYCOMPUTER)) return;
     m_graph.CheckpointExtraction();
-    const auto include = m_graph.ExtractionState(*list.rows[index]) != 2;
-    if (group && (ListView_GetItemState(window, index, LVIS_SELECTED) & LVIS_SELECTED))
-        for (int row = -1; (row = ListView_GetNextItem(window, row, LVNI_SELECTED)) >= 0;)
-            m_graph.SetExtraction(*list.rows[row], include);
-    else m_graph.SetExtraction(*list.rows[index], include);
+    m_graph.SetExtraction(*item, m_graph.ExtractionState(*item) != 2);
     RefreshSelection();
 }
 
@@ -1521,25 +1521,41 @@ bool CExplorerPane::OnCommand(WPARAM wParam, LPARAM lParam)
     {
         if (m_searching || m_searchDebounced) break;
         auto menu = CMenu::CreatePopup();
-        menu.Append(IsGraph() ? MF_STRING | MF_GRAYED : MF_STRING, 1, L"Select visible rows");
-        menu.Append(MF_STRING, 2, L"Select all matching rows");
-        menu.Append(m_mainFolder && !m_mainFolder->IsTypeOrFlag(IT_MYCOMPUTER) ? MF_STRING : MF_STRING | MF_GRAYED,
-            3, L"Select this folder and all descendants");
+        const auto mainWindow = m_mode == 2 ? m_gallery : m_main.window;
+        const UINT hasRows = !IsGraph() && ListView_GetSelectedCount(mainWindow) ? MF_STRING : MF_STRING | MF_GRAYED;
+        menu.Append(m_reviewing || !m_graph.Selection().empty() ? MF_STRING : MF_STRING | MF_GRAYED, 10,
+            m_reviewing ? L"Back to files" : L"Review checked files");
         menu.Append(MF_SEPARATOR);
-        menu.Append(m_root && !m_graph.Selection().empty() ? MF_STRING : MF_STRING | MF_GRAYED, 4, L"Save selection basket…");
-        menu.Append(m_root ? MF_STRING : MF_STRING | MF_GRAYED, 5, L"Open selection basket…");
-        menu.Append(MF_STRING, 6, L"Undo last selection change");
+        menu.Append(hasRows, 11, L"Check highlighted rows");
+        menu.Append(hasRows, 12, L"Uncheck highlighted rows");
+        menu.Append(IsGraph() ? MF_STRING | MF_GRAYED : MF_STRING, 1, L"Check visible rows");
+        menu.Append(MF_STRING, 2, L"Check all matching rows");
+        menu.Append(m_mainFolder && !m_mainFolder->IsTypeOrFlag(IT_MYCOMPUTER) ? MF_STRING : MF_STRING | MF_GRAYED,
+            3, L"Check this folder and all descendants");
+        menu.Append(MF_SEPARATOR);
+        menu.Append(m_root && !m_graph.Selection().empty() ? MF_STRING : MF_STRING | MF_GRAYED, 4, L"Save checked list…");
+        menu.Append(m_root ? MF_STRING : MF_STRING | MF_GRAYED, 5, L"Open checked list…");
+        menu.Append(MF_STRING, 6, L"Undo last check change");
         const UINT selected = m_graph.Selection().empty() ? MF_STRING | MF_GRAYED : MF_STRING;
         menu.Append(MF_SEPARATOR);
-        menu.Append(selected, 7, L"Export selected file list…");
-        menu.Append(selected, 8, L"Send selection to Audit");
-        menu.Append(selected, 9, L"Clear selection");
+        menu.Append(selected, 8, L"Send checked files to Audit");
+        menu.Append(selected, 9, L"Uncheck everything");
         const auto anchor = CRect(::GetDlgItem(Handle(), SelectResults));
         const auto action = menu.ShowPopup(TPM_RETURNCMD | TPM_BOTTOMALIGN, POINT{anchor.left, anchor.top}, this);
         if (action == 4) { SaveBasket(); break; }
         if (action == 5) { LoadBasket(); break; }
         if (action == 6) { if (m_graph.UndoExtraction()) RefreshSelection(); break; }
-        if (action == 7 || action == 8) { if (m_action) m_action(action == 7 ? Action::Export : Action::Audit); break; }
+        if (action == 8) { if (m_action) m_action(Action::Audit); break; }
+        if (action == 10) { if (m_reviewing) SetMain(m_mainFolder, false); else ShowSelection(); break; }
+        if (action == 11 || action == 12)
+        {
+            m_graph.CheckpointExtraction();
+            for (int row = -1; (row = ListView_GetNextItem(mainWindow, row, LVNI_SELECTED)) >= 0;)
+                if (static_cast<size_t>(row) < m_main.rows.size() && !m_main.rows[row]->IsTypeOrFlag(IT_MYCOMPUTER))
+                    m_graph.SetExtraction(*m_main.rows[row], action == 11);
+            RefreshSelection();
+            break;
+        }
         if (action == 9) { m_graph.CheckpointExtraction(); m_graph.ClearExtraction(); RefreshSelection(); break; }
         if (action >= 1 && action <= 3) m_graph.CheckpointExtraction();
         auto window = m_mode == 2 ? m_gallery : m_main.window;
@@ -1620,7 +1636,7 @@ MessageResult CExplorerPane::OnNotify(WPARAM wParam, LPARAM lParam)
         if (cell.mask & LVIF_STATE)
         {
             cell.stateMask = LVIS_STATEIMAGEMASK;
-            cell.state = INDEXTOSTATEIMAGEMASK(m_graph.ExtractionState(item));
+            cell.state = item.IsTypeOrFlag(IT_MYCOMPUTER) ? 0 : INDEXTOSTATEIMAGEMASK(m_graph.ExtractionState(item));
         }
         if (cell.mask & LVIF_IMAGE) cell.iImage = window == m_gallery ? GalleryImage(item) : IsFolder(&item) ? 0 : 1;
         if ((cell.mask & LVIF_TEXT) && cell.pszText && cell.cchTextMax > 0)
@@ -1671,7 +1687,7 @@ MessageResult CExplorerPane::OnNotify(WPARAM wParam, LPARAM lParam)
         hit.pt = click->ptAction;
         ListView_HitTest(window, &hit);
         if (hit.flags & LVHT_ONITEMSTATEICON)
-            ToggleRows(list, window, hit.iItem, (GetKeyState(VK_SHIFT) & 0x8000) != 0);
+            ToggleCheck(list, hit.iItem);
         else if (!right && !m_pinned && click->iItem >= 0 && static_cast<size_t>(click->iItem) < list.rows.size())
         {
             auto* item = list.rows[click->iItem];
@@ -1683,7 +1699,7 @@ MessageResult CExplorerPane::OnNotify(WPARAM wParam, LPARAM lParam)
         const auto key = reinterpret_cast<NMLVKEYDOWN*>(lParam)->wVKey;
         if (key == VK_SPACE)
         {
-            ToggleRows(list, window, ListView_GetNextItem(window, -1, LVNI_FOCUSED), true);
+            ToggleCheck(list, ListView_GetNextItem(window, -1, LVNI_FOCUSED));
             return 1;
         }
         if (key == VK_BACK)
@@ -1708,7 +1724,12 @@ MessageResult CExplorerPane::OnNotify(WPARAM wParam, LPARAM lParam)
     if (info->code == NM_DBLCLK || info->code == LVN_ITEMACTIVATE)
     {
         if (info->code == NM_DBLCLK) return 0; // The activation notification handles the same gesture.
-        const int row = reinterpret_cast<NMITEMACTIVATE*>(lParam)->iItem;
+        const auto* activation = reinterpret_cast<NMITEMACTIVATE*>(lParam);
+        LVHITTESTINFO hit{};
+        hit.pt = activation->ptAction;
+        ListView_HitTest(window, &hit);
+        if (hit.flags & LVHT_ONITEMSTATEICON) return 0;
+        const int row = activation->iItem;
         if (row >= 0 && static_cast<size_t>(row) < list.rows.size())
         {
             auto* target = list.rows[row];

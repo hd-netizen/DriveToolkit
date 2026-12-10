@@ -263,11 +263,11 @@ public static class WorkspaceUi {
     }
     $forward = [WorkspaceUi]::GetDlgItem($explorer, 33229)
     if ($forward -eq [IntPtr]::Zero) { throw 'Explorer forward navigation is missing.' }
-    if ([WorkspaceUi]::IsWindowVisible($exportList) -or [WorkspaceUi]::IsWindowVisible($clear)) { throw 'Secondary selection commands should be in Selection menu.' }
+    if (![WorkspaceUi]::IsWindowVisible($exportList) -or [WorkspaceUi]::IsWindowVisible($clear)) { throw 'Export must be directly visible; secondary selection commands belong in Checked menu.' }
     $selectionMenu = [WorkspaceUi]::GetDlgItem($explorer, 33227)
     $copySelected = [WorkspaceUi]::GetDlgItem($explorer, 33225)
-    $review = [WorkspaceUi]::GetDlgItem($explorer, 33222)
-    if (![WorkspaceUi]::IsWindowVisible($selectionMenu) -or ![WorkspaceUi]::IsWindowVisible($copySelected) -or ![WorkspaceUi]::IsWindowVisible($review)) { throw 'Primary selection controls missing.' }
+    $review = $exportList
+    if (![WorkspaceUi]::IsWindowVisible($selectionMenu) -or ![WorkspaceUi]::IsWindowVisible($copySelected) -or ![WorkspaceUi]::IsWindowVisible($review)) { throw 'Primary checked-list controls missing.' }
     $menuRect = [WorkspaceUi+Rect]::new(); $reviewRect = [WorkspaceUi+Rect]::new(); $copyRect = [WorkspaceUi+Rect]::new()
     if (![WorkspaceUi]::GetWindowRect($selectionMenu, [ref]$menuRect) -or ![WorkspaceUi]::GetWindowRect($review, [ref]$reviewRect) -or ![WorkspaceUi]::GetWindowRect($copySelected, [ref]$copyRect) -or $menuRect.Right -gt $reviewRect.Left -or $reviewRect.Right -gt $copyRect.Left) { throw 'Primary selection controls overlap.' }
     Save-WorkspacePreview 'explorer-details.png'
@@ -275,6 +275,25 @@ public static class WorkspaceUi {
         [void][WorkspaceUi]::PostMessage($list, 0x0100, [IntPtr]$key, [IntPtr]1)
         [void][WorkspaceUi]::PostMessage($list, 0x0101, [IntPtr]$key, [IntPtr]1)
     }
+    # Actual mouse click on row text must not check it. Check icon is independent.
+    $listRect = [WorkspaceUi+Rect]::new()
+    $headerRect = [WorkspaceUi+Rect]::new()
+    $header = [WorkspaceUi]::Message($details, 0x101F, [IntPtr]::Zero, [IntPtr]::Zero)
+    if (![WorkspaceUi]::GetWindowRect($details, [ref]$listRect) -or ![WorkspaceUi]::GetWindowRect($header, [ref]$headerRect)) { throw 'Cannot locate Explorer row.' }
+    $dpi = [WorkspaceUi]::GetDpiForWindow($details)
+    $rowY = $headerRect.Bottom - $listRect.Top + [int](7 * $dpi / 96)
+    function Click-ExplorerRow([int]$x, [int]$y) {
+        $point = [IntPtr](($y -shl 16) -bor $x)
+        [void][WorkspaceUi]::PostMessage($details, 0x0201, [IntPtr]1, $point)
+        [void][WorkspaceUi]::PostMessage($details, 0x0202, [IntPtr]::Zero, $point)
+    }
+    Click-ExplorerRow ([int](52 * $dpi / 96)) $rowY
+    Wait-For { [int][WorkspaceUi]::Message($details, 0x100C, [IntPtr](-1), [IntPtr]1) -eq 0 -and (Get-RowCount $peek) -eq 0 }
+    if ([WorkspaceUi]::IsWindowEnabled($exportList) -or [WorkspaceUi]::IsWindowEnabled($copySelected)) { throw 'Clicking a row added it to the checked list.' }
+    Click-ExplorerRow ([int](8 * $dpi / 96)) $rowY
+    Wait-For { [WorkspaceUi]::IsWindowEnabled($exportList) -and [WorkspaceUi]::IsWindowEnabled($copySelected) }
+    Click-ExplorerRow ([int](8 * $dpi / 96)) $rowY
+    Wait-For { ![WorkspaceUi]::IsWindowEnabled($exportList) -and ![WorkspaceUi]::IsWindowEnabled($copySelected) }
     Send-ListKey $details 0x24
     Wait-For { (Get-RowCount $peek) -eq 0 }
     [void][WorkspaceUi]::PostMessage($explorer, 0x0111, [IntPtr]33219, $pin)
@@ -296,6 +315,10 @@ public static class WorkspaceUi {
     Send-ListKey $details 0x24
     Wait-For { (Get-RowCount $peek) -eq 0 }
     Send-ListKey $details 0x20
+    Send-ListKey $details 0x28
+    Send-ListKey $details 0x28
+    Wait-For { [int][WorkspaceUi]::Message($details, 0x100C, [IntPtr](-1), [IntPtr]1) -eq 2 }
+    # The third row is highlighted but not checked; the exact exported set below must exclude it.
     [void][WorkspaceUi]::PostMessage($explorer, 0x0111, [IntPtr]33224, $exportList)
     Wait-For {
         $picker = [WorkspaceUi]::GetLastActivePopup($window)
@@ -444,7 +467,7 @@ public static class WorkspaceUi {
     [void][WorkspaceUi]::PostMessage($auditSettings, 0x0111, [IntPtr]1, [WorkspaceUi]::GetDlgItem($auditSettings, 1))
     Wait-For { (Get-ControlText ([WorkspaceUi]::GetLastActivePopup($window))) -eq 'General Audit preview' }
     $confirmation = [WorkspaceUi]::GetLastActivePopup($window)
-    $yes = if ($Dark) { 1065 } else { 6 }
+    $yes = if ($Dark) { 1064 } else { 6 }
     [void][WorkspaceUi]::PostMessage($confirmation, 0x0111, [IntPtr]$yes, [WorkspaceUi]::GetDlgItem($confirmation, $yes))
     Wait-For {
         $picker = [WorkspaceUi]::GetLastActivePopup($window)

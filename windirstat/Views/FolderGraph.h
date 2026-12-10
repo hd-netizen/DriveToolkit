@@ -57,7 +57,7 @@ private:
         int parent, column, y = 0;
         bool folder, more = false;
         size_t offset = 0;
-        CRect hit, disclosure;
+        CRect hit, disclosure, check;
         bool expanded = false, expandable = false;
         COLORREF color = 0;
         std::uint64_t size = 0;
@@ -75,6 +75,7 @@ private:
     std::optional<CRect> m_selectionBox;
     bool m_boxSelecting = false, m_subtractBox = false, m_moved = false;
     bool IsSelected(std::wstring_view path) const;
+    int ExtractionStateForPath(std::wstring_view path, bool folder) const;
     static bool MatchesSelection(std::wstring_view path, const SelectionPaths& included, const SelectionPaths& excluded);
     void SelectNode(const std::wstring& path, bool include);
     std::unordered_map<std::wstring, size_t> m_pageOffsets;

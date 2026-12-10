@@ -706,7 +706,7 @@ void CMainFrame::SendExplorerSelectionToAudit()
     const auto* source = CommonScannedSource(selected);
     if (!source || !DriveToolkit::IsFilingListPath(source->GetPath()))
     {
-        ShowMessageBox(Handle(), L"Check items within one scanned source to send them to Audit.",
+        ShowMessageBox(Handle(), L"Tick files or folders within one scanned source to send them to Audit.",
             L"Send to Audit", MB_OK | MB_ICONINFORMATION);
         return;
     }
@@ -718,11 +718,10 @@ void CMainFrame::SendExplorerSelectionToAudit()
 
 void CMainFrame::ExportFilingList(bool transfer)
 {
-    auto selected = m_folderGraph.Selection();
-    if (m_explorerDetails && ShowsExplorer()) selected = CWinDirStatModel::Get()->GetAllSelected();
+    auto selected = m_folderGraph.Selection(); // Never export ordinary row highlights.
     if (selected.empty())
     {
-        ShowMessageBox(Handle(), L"Tick the files or folders you want to copy or export.",
+        ShowMessageBox(Handle(), L"Tick the checkboxes beside files or folders. Highlighted rows alone are not exported.",
             L"Export filing list", MB_OK | MB_ICONINFORMATION);
         return;
     }

@@ -37,3 +37,8 @@ Validate live browsing with no inventory, a connected drive, empty folder, permi
 ## 2.7.1 simplification
 
 Check that the four workspace buttons are aligned in a single top row; no permanent sidebar, duplicated heading, or Explorer file tabs. Verify empty and populated Analyzer actions, From/To/Files copy form, direct random sampling, compact Explorer footer with hidden secondary buttons, and both light and dark mode. Review screenshots for actual readability before stable promotion.
+
+
+## Checked-list invariant (2.7.2)
+
+Single click and Ctrl/Shift row highlighting must never change check state. Click a checkbox, then uncheck it, and verify both Export list and Copy checked enable/disable accordingly. Check folders with Space, highlight a different row, and verify exact exported file membership. Test partial folder checks, direct export and copy handoff, Graph and Peek checkboxes, and unchanged selections during view switching. The dark Audit preview uses Yes/No/Cancel (left button 1064 for Yes), unlike the two-button Yes/No dialog.
