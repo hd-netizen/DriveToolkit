@@ -84,8 +84,8 @@ protected:
         const auto add = [&](int id, std::initializer_list<const wchar_t*> labels)
         {
             const auto control = GetDlgItem(id);
-            for (const auto label : labels) control.SendNativeMessage(CB_ADDSTRING, 0, label);
-            control.SendNativeMessage(CB_SETCURSEL, 0, 0);
+            for (const auto label : labels) ::SendMessageW(control.Handle(), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
+            ::SendMessageW(control.Handle(), CB_SETCURSEL, 0, 0);
         };
         add(IDC_TOOLKIT_AUDIT_METHOD, {L"Random percentage", L"Random fixed count", L"Systematic percentage", L"Systematic fixed count"});
         add(IDC_TOOLKIT_AUDIT_GROUP, {L"No grouping", L"Parent folder", L"Modification year", L"File extension", L"Custom folders"});
@@ -95,8 +95,8 @@ protected:
 
     void OnOK() override
     {
-        const auto method = GetDlgItem(IDC_TOOLKIT_AUDIT_METHOD).SendNativeMessage(CB_GETCURSEL, 0, 0);
-        const auto grouping = GetDlgItem(IDC_TOOLKIT_AUDIT_GROUP).SendNativeMessage(CB_GETCURSEL, 0, 0);
+        const auto method = ::SendMessageW(GetDlgItem(IDC_TOOLKIT_AUDIT_METHOD).Handle(), CB_GETCURSEL, 0, 0);
+        const auto grouping = ::SendMessageW(GetDlgItem(IDC_TOOLKIT_AUDIT_GROUP).Handle(), CB_GETCURSEL, 0, 0);
         BOOL valid = FALSE;
         const unsigned amount = GetDlgItemInt(Handle(), IDC_TOOLKIT_PARAMETER, &valid, FALSE);
         const bool percentage = method == 0 || method == 2;
