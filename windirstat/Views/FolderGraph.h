@@ -1,4 +1,4 @@
-// DriveToolkit
+﻿// DriveToolkit
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
@@ -19,7 +19,9 @@ public:
     void ToggleExtraLayer();
     const auto& Rates() const { return m_rates; }
     const auto& ExtraLayers() const { return m_extraLayers; }
-    static std::vector<const CItem*> SampleImages(const CItem& folder, unsigned percentage);
+    std::vector<const CItem*> AuditImages(const CItem& folder, unsigned percentage) const;
+    void SetAuditSelectionOnly(bool value) { m_auditSelectionOnly = value; InvalidateInventory(); }
+    bool IsAuditSelectionOnly() const { return m_auditSelectionOnly; }
     static bool IsPicture(const CItem& item);
     void ChangeLayer(bool expand);
     void FocusSelection();
@@ -28,6 +30,16 @@ public:
     void RestoreHidden();
     CItem* Scope() const;
     std::vector<CItem*> Selection() const;
+    int ExtractionState(const CItem& item) const;
+    void SetExtraction(const CItem& item, bool include);
+    void ClearExtraction();
+    bool Includes(std::wstring_view path) const { return IsSelected(path); }
+    void SetScope(const CItem* folder);
+    void ShareExtraction(CFolderGraph& owner) { m_sharedExtraction = &owner; }
+    void SetExplorerInteractions(bool enabled) { m_explorerInput = enabled; }
+    std::function<void()> onExtractionChanged;
+    std::function<void(const std::wstring&)> onFocus;
+    std::shared_ptr<Gdiplus::Bitmap> Thumbnail(const std::wstring& path) { return GetThumbnail(path); }
     bool HasFocusedFolder() const { return !m_scope.empty(); }
     static std::span<const RouteEntry> Routes();
 
@@ -46,6 +58,9 @@ private:
         int sampleLayer = 0;
     };
     std::wstring m_scope;
+    CFolderGraph* m_sharedExtraction = nullptr;
+    bool m_explorerInput = false;
+    std::wstring m_focusedPath;
     std::unordered_set<std::wstring> m_selection, m_excluded, m_hidden;
     std::wstring m_selectionAnchor;
     std::optional<CRect> m_selectionBox;
@@ -72,7 +87,7 @@ private:
     bool m_fit = true, m_showAll = false;
     double m_fitX = 0, m_fitY = 0;
     int m_panX = 0;
-    bool m_photoMode = false, m_preview = false;
+    bool m_photoMode = false, m_preview = false, m_auditSelectionOnly = false;
     int m_layers = 1;
     int m_panY = 0;
 

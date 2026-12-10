@@ -12,6 +12,7 @@
 #include "Dialogs/ProgressDlg.h"
 #include "LayoutPopup.h"
 #include "FolderGraph.h"
+#include "ExplorerPane.h"
 
 class CWdsSplitterWnd;
 class CMainFrame;
@@ -232,12 +233,14 @@ public:
     CWorkspaceButton m_scanButton, m_exportButton, m_extraButton, m_copyButton, m_importButton, m_advancedButton, m_layoutButton,
         m_folderOptions, m_expandLayer, m_collapseLayer, m_fitGraph;
     CFolderGraph m_folderGraph;
+    CExplorerPane m_explorer{m_folderGraph};
     bool m_explorerDetails = false;
     const CItem* m_graphRoot = nullptr;
     bool ShowsFolderGraph() const;
     void ShowFolderOptions();
     void ShowAnalyzerLayout();
-    void ExportFilingList();
+    void ExportFilingList(bool transfer = false);
+    void SendExplorerSelectionToAudit();
     void RunTransfer(bool verifyOnly = false);
     void ExportPhotoFilingList();
     void RememberFilingList(const std::wstring& root, const std::wstring& path);

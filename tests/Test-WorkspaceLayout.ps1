@@ -23,6 +23,15 @@ try {
     $nested = Join-Path $source 'Project\Archive'
     New-Item -ItemType Directory -Path $nested -Force | Out-Null
     [IO.File]::WriteAllBytes((Join-Path $nested 'Records.pdf'), [byte[]]::new(2MB))
+    $deep = Join-Path $source ('Project\Archive\' + ('Level\' * 14) + '日本語-é-資料')
+    New-Item -ItemType Directory -Path $deep -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $source 'Empty folder') | Out-Null
+    [IO.File]::WriteAllBytes((Join-Path $deep ('資料-' + ('é' * 80) + '.txt')), [byte[]]::new(128))
+    $large = Join-Path $source 'Large folder'
+    New-Item -ItemType Directory -Path $large | Out-Null
+    foreach ($n in 1..2048) {
+        [IO.File]::WriteAllBytes((Join-Path $large ('Entry-{0:D4}.dat' -f $n)), [byte[]]::new(0))
+    }
     $snapshot = Join-Path $fixture 'saved-inventory.txt'
     $snapshotJob = Start-Process -FilePath $app -ArgumentList ('/saveto "{0}" "{1}"' -f $snapshot, $source) -PassThru
     if (!$snapshotJob.WaitForExit(60000)) { $snapshotJob.Kill(); throw 'Snapshot save timed out.' }
@@ -48,6 +57,10 @@ public static class WorkspaceUi {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessageTimeout(
         IntPtr window, uint message, IntPtr wParam, System.Text.StringBuilder lParam,
         uint flags, uint timeout, out IntPtr result);
+    [DllImport("user32.dll", EntryPoint = "SendMessageW")] public static extern IntPtr Message(
+        IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll", EntryPoint = "SendMessageW", CharSet = CharSet.Unicode)] public static extern IntPtr SetText(
+        IntPtr window, uint message, IntPtr wParam, string text);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
 }
 '@
@@ -126,8 +139,6 @@ public static class WorkspaceUi {
     $advanced = [WorkspaceUi]::GetDlgItem($window, 33014)
     $audit = [WorkspaceUi]::GetDlgItem($window, 33004)
     $folderMap = [WorkspaceUi]::GetDlgItem($window, 33019)
-    $layer = [WorkspaceUi]::GetDlgItem($window, 33017)
-    $collapse = [WorkspaceUi]::GetDlgItem($window, 33018)
     $layout = [WorkspaceUi]::GetDlgItem($window, 33015)
     if ([WorkspaceUi]::GetDlgItem($window, 33007) -ne [IntPtr]::Zero) { throw 'Reports is still in the sidebar.' }
     if ([WorkspaceUi]::GetMenu($window) -ne [IntPtr]::Zero -or
@@ -169,10 +180,60 @@ public static class WorkspaceUi {
     Wait-For { ![WorkspaceUi]::IsWindowVisible($scan) -and (Get-ControlText $export) -eq 'Export photo list' -and [WorkspaceUi]::IsWindowVisible($folderMap) }
     Save-WorkspacePreview 'audit.png'
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33002, [IntPtr]::Zero)
-    Wait-For { (Get-ControlText $scan) -eq 'Find files' -and [WorkspaceUi]::IsWindowVisible($folderMap) }
-    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33017, $layer)
-    Save-WorkspacePreview 'folder-map.png'
-    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33018, $collapse)
+    $explorer = [WorkspaceUi]::GetDlgItem($window, 33024)
+    $tree = [WorkspaceUi]::GetDlgItem($explorer, 33201)
+    $details = [WorkspaceUi]::GetDlgItem($explorer, 33202)
+    $peek = [WorkspaceUi]::GetDlgItem($explorer, 33203)
+    $gallery = [WorkspaceUi]::GetDlgItem($explorer, 33204)
+    $view = [WorkspaceUi]::GetDlgItem($explorer, 33205)
+    $scope = [WorkspaceUi]::GetDlgItem($explorer, 33206)
+    $search = [WorkspaceUi]::GetDlgItem($explorer, 33207)
+    $toggleTree = [WorkspaceUi]::GetDlgItem($explorer, 33213)
+    $togglePeek = [WorkspaceUi]::GetDlgItem($explorer, 33214)
+    $exportList = [WorkspaceUi]::GetDlgItem($explorer, 33224)
+    function Get-RowCount([IntPtr]$list) {
+        return [int][WorkspaceUi]::Message($list, 0x1004, [IntPtr]::Zero, [IntPtr]::Zero)
+    }
+    function Set-ExplorerCombo([IntPtr]$control, [int]$id, [int]$choice) {
+        [void][WorkspaceUi]::Message($control, 0x014E, [IntPtr]$choice, [IntPtr]::Zero)
+        [void][WorkspaceUi]::PostMessage($explorer, 0x0111, [IntPtr]((1 -shl 16) -bor $id), $control)
+    }
+    Wait-For {
+        [WorkspaceUi]::IsWindowVisible($details) -and [WorkspaceUi]::IsWindowVisible($peek) -and
+        [WorkspaceUi]::IsWindowVisible($tree) -and ![WorkspaceUi]::IsWindowVisible($folderMap) -and
+        (Get-RowCount $details) -eq 9 -and (Get-RowCount $peek) -eq 9
+    }
+    if ($exportList -eq [IntPtr]::Zero -or [WorkspaceUi]::IsWindowEnabled($exportList)) {
+        throw 'An empty extraction selection must not enable export.'
+    }
+    Save-WorkspacePreview 'explorer-details.png'
+    [void][WorkspaceUi]::PostMessage($explorer, 0x0111, [IntPtr]33213, $toggleTree)
+    Wait-For { ![WorkspaceUi]::IsWindowVisible($tree) -and [WorkspaceUi]::IsWindowVisible($peek) }
+    [void][WorkspaceUi]::PostMessage($explorer, 0x0111, [IntPtr]33214, $togglePeek)
+    Wait-For { ![WorkspaceUi]::IsWindowVisible($peek) }
+    [void][WorkspaceUi]::PostMessage($explorer, 0x0111, [IntPtr]33213, $toggleTree)
+    [void][WorkspaceUi]::PostMessage($explorer, 0x0111, [IntPtr]33214, $togglePeek)
+    Wait-For { [WorkspaceUi]::IsWindowVisible($tree) -and [WorkspaceUi]::IsWindowVisible($peek) }
+    Set-ExplorerCombo $scope 33206 1
+    [void][WorkspaceUi]::SetText($search, 0x000C, [IntPtr]::Zero, 'ext:dat')
+    Wait-For { (Get-RowCount $details) -eq 2048 }
+    [void][WorkspaceUi]::SetText($search, 0x000C, [IntPtr]::Zero, '資料')
+    Wait-For { (Get-RowCount $details) -eq 2 }
+    if ([WorkspaceUi]::IsWindowEnabled($exportList)) { throw 'Search unexpectedly changed the extraction selection.' }
+    [void][WorkspaceUi]::SetText($search, 0x000C, [IntPtr]::Zero, '')
+    Set-ExplorerCombo $scope 33206 0
+    Wait-For { (Get-RowCount $details) -eq 9 }
+    Set-ExplorerCombo $view 33205 1
+    Wait-For { [WorkspaceUi]::IsWindowVisible($folderMap) -and ![WorkspaceUi]::IsWindowVisible($details) }
+    Save-WorkspacePreview 'explorer-graph.png'
+    Set-ExplorerCombo $view 33205 2
+    Wait-For { [WorkspaceUi]::IsWindowVisible($gallery) -and (Get-RowCount $gallery) -eq 9 -and ![WorkspaceUi]::IsWindowVisible($folderMap) }
+    Save-WorkspacePreview 'explorer-gallery.png'
+    Set-ExplorerCombo $view 33205 0
+    [void][WorkspaceUi]::SetWindowPos($window, [IntPtr]::Zero, 20, 20, 680, 530, 0x0014)
+    Wait-For { [WorkspaceUi]::IsWindowVisible($details) -and ![WorkspaceUi]::IsWindowEnabled($exportList) }
+    Save-WorkspacePreview 'explorer-compact.png'
+    Write-Host "Explorer: Details default, Peek, pane toggles, 2,048 matches, deep Unicode names, Graph, Gallery and compact layout passed (DPI $([WorkspaceUi]::GetDpiForWindow($window)))."
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33001, $analyzer)
     Wait-For { [WorkspaceUi]::IsWindowVisible($scan) -and ![WorkspaceUi]::IsWindowVisible($extra) }
     [void][WorkspaceUi]::PostMessage($window, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)

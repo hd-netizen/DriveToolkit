@@ -369,6 +369,12 @@ public:
     inline static Setting<std::vector<std::wstring>> SelectDrivesCloud{ OptionsDriveSelect, L"SelectDrivesCloud" };
     inline static Setting<std::wstring> LastFilingList{ L"Transfer", L"LastFilingList", L"" };
     inline static Setting<std::wstring> LastFilingRoot{ L"Transfer", L"LastFilingRoot", L"" };
+    inline static Setting<int> ExplorerTreeWidth{ L"Explorer", L"TreePercent", 18, 10, 45 };
+    inline static Setting<int> ExplorerPeekWidth{ L"Explorer", L"PeekPercent", 30, 18, 55 };
+    inline static Setting<bool> ExplorerTreeVisible{ L"Explorer", L"TreeVisible", true };
+    inline static Setting<bool> ExplorerPeekVisible{ L"Explorer", L"PeekVisible", true };
+    inline static Setting<std::vector<int>> ExplorerColumns{ L"Explorer", L"ColumnWidths", {} };
+    inline static Setting<std::vector<int>> ExplorerColumnOrder{ L"Explorer", L"ColumnOrder", {} };
     inline static Setting<std::wstring> LastTransferDestination{ L"Transfer", L"LastDestination", L"" };
     inline static Setting<std::wstring> LastTransferHistory{ L"Transfer", L"LastVerifiedHistory", L"" };
     inline static Setting<std::wstring> LastTransferSummary{ L"Transfer", L"LastCopySummary", L"" };

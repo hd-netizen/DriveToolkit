@@ -1,4 +1,4 @@
-// DriveToolkit
+﻿// DriveToolkit
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "pch.h"
@@ -56,6 +56,7 @@ void CFolderGraph::Reset()
         m_thumbnails.clear();
     }
     m_scope.clear();
+    m_focusedPath.clear();
     m_selection.clear();
     m_excluded.clear();
     m_selectionAnchor.clear();
@@ -111,11 +112,12 @@ bool CFolderGraph::IsPicture(const CItem& item)
     return item.IsTypeOrFlag(IT_FILE) && Kind(item) == Pictures;
 }
 
-std::vector<const CItem*> CFolderGraph::SampleImages(const CItem& folder, unsigned percentage)
+std::vector<const CItem*> CFolderGraph::AuditImages(const CItem& folder, unsigned percentage) const
 {
     std::vector<const CItem*> files;
     for (const auto* item : folder.GetChildren())
-        if (IsPicture(*item) && !(item->GetAttributes() & FILE_ATTRIBUTE_REPARSE_POINT)) files.push_back(item);
+        if (IsPicture(*item) && !(item->GetAttributes() & FILE_ATTRIBUTE_REPARSE_POINT) &&
+            (!m_auditSelectionOnly || IsSelected(item->GetPath()))) files.push_back(item);
     if (percentage < 100)
     {
         const auto count = (files.size() * percentage + 50) / 100;
@@ -140,6 +142,7 @@ CItem* CFolderGraph::Scope() const
 
 bool CFolderGraph::IsSelected(std::wstring_view path) const
 {
+    if (m_sharedExtraction) return m_sharedExtraction->IsSelected(path);
     while (!path.empty())
     {
         if (m_selection.contains(std::wstring(path))) return true;
@@ -165,19 +168,33 @@ static bool InBranch(std::wstring_view path, std::wstring_view branch)
 
 void CFolderGraph::SelectNode(const std::wstring& path, bool include)
 {
+    if (m_sharedExtraction) { m_sharedExtraction->SelectNode(path, include); return; }
     std::erase_if(m_selection, [&](const auto& value) { return InBranch(value, path); });
     std::erase_if(m_excluded, [&](const auto& value) { return InBranch(value, path); });
     (include ? m_selection : m_excluded).insert(path);
 }
 
+void CFolderGraph::SetExtraction(const CItem& item, bool include)
+{
+    if (m_sharedExtraction) { m_sharedExtraction->SetExtraction(item, include); return; }
+    if (IsFolder(item)) { SelectNode(item.GetPath(), include); return; }
+    auto path = item.GetPath();
+    if (include) m_excluded.erase(path);
+    else m_selection.erase(path);
+    (include ? m_selection : m_excluded).insert(std::move(path));
+}
+
 std::vector<CItem*> CFolderGraph::Selection() const
 {
     std::vector<CItem*> items;
-    auto* scope = Scope();
+    if (m_sharedExtraction) return m_sharedExtraction->Selection();
+    const auto* model = CWinDirStatModel::Get();
+    auto* scope = model && model->IsScanSettled() ? model->GetRootItem() : nullptr;
     if (!scope || m_selection.empty()) return items;
+    CItem::ChildNameIndex childNames;
     for (const auto& path : m_selection)
     {
-        auto* root = scope->FindItemByPath(path, false, IT_DIRECTORY | IT_DRIVE | IT_FILE);
+        auto* root = scope->FindItemByPath(path, false, IT_DIRECTORY | IT_DRIVE | IT_FILE, &childNames);
         if (!root) continue;
         std::vector<CItem*> pending{root};
         while (!pending.empty())
@@ -197,6 +214,38 @@ std::vector<CItem*> CFolderGraph::Selection() const
     }
     CItem::PruneNested(items);
     return items;
+}
+
+int CFolderGraph::ExtractionState(const CItem& item) const
+{
+    if (m_sharedExtraction) return m_sharedExtraction->ExtractionState(item);
+    const auto path = item.GetPath();
+    const bool selected = IsSelected(path);
+    if (!item.IsLeaf())
+    {
+        const auto& exceptions = selected ? m_excluded : m_selection;
+        if (std::ranges::any_of(exceptions, [&](const auto& child) { return child != path && InBranch(child, path); }))
+            return 3;
+    }
+    return selected ? 2 : 1;
+}
+
+void CFolderGraph::ClearExtraction()
+{
+    m_selection.clear();
+    m_excluded.clear();
+    m_selectionAnchor.clear();
+    Invalidate(false);
+}
+
+void CFolderGraph::SetScope(const CItem* folder)
+{
+    auto path = folder && !folder->IsTypeOrFlag(IT_MYCOMPUTER) ? folder->GetPath() : std::wstring{};
+    if (path == m_scope) return;
+    m_scope = std::move(path);
+    m_expanded.clear();
+    m_pageOffsets.clear();
+    ResetViewport();
 }
 
 void CFolderGraph::ChangeLayer(bool expand)
@@ -249,9 +298,7 @@ void CFolderGraph::HideSelection()
     const auto* scope = Scope();
     for (const auto* item : Selection())
         if (item != scope && IsFolder(*item)) m_hidden.insert(item->GetPath());
-    m_selection.clear();
-    m_excluded.clear();
-    m_selectionAnchor.clear();
+    if (!m_explorerInteractions) ClearExtraction();
     Invalidate(false);
 }
 
@@ -290,7 +337,7 @@ int CFolderGraph::AddBranch(const CItem& item, int parent, int column, int& row,
             {
                 const auto kind = Kind(*child);
                 ++kinds[kind];
-                if (!m_photoMode || kind == Pictures) ranked.push_back(child);
+                if (!m_photoMode || (kind == Pictures && (!m_auditSelectionOnly || IsSelected(child->GetPath())))) ranked.push_back(child);
             }
         }
         const auto dominant = std::ranges::max_element(kinds);
@@ -332,7 +379,7 @@ int CFolderGraph::AddBranch(const CItem& item, int parent, int column, int& row,
         m_nodes[branch].label += std::format(L"  [{}%]", m_rates.contains(sampleLayer) ? m_rates.at(sampleLayer) : 100);
         m_nodes[id].sampleLayer = sampleLayer;
     }
-    const auto sampled = m_photoMode && m_preview ? SampleImages(item, m_rates.contains(sampleLayer) ? m_rates.at(sampleLayer) : 100)
+    const auto sampled = m_photoMode && m_preview ? AuditImages(item, m_rates.contains(sampleLayer) ? m_rates.at(sampleLayer) : 100)
         : std::vector<const CItem*>{};
     const std::unordered_set<const CItem*> visibleSamples(sampled.begin(), sampled.end());
     for (const auto* child : ranked)
@@ -447,6 +494,7 @@ void CFolderGraph::OnPaint()
                 tint(GetGValue(background), GetGValue(node.color)),
                 tint(GetBValue(background), GetBValue(node.color))));
         }
+        if (m_explorerInput && m_focusedPath == node.path && !node.path.empty()) DrawFocusRect(dc, &node.hit);
         if (selected)
         {
             CRect highlight(node.hit);
@@ -623,9 +671,15 @@ void CFolderGraph::OnLButtonUp(UINT keys, CPoint)
                 for (auto it = std::min(anchor, end); it <= std::max(anchor, end); ++it)
                     if (!it->more && !it->dummy && !it->path.empty()) SelectNode(it->path, true);
         }
-        else SelectNode(m_dragPath, !IsSelected(m_dragPath));
+        else if (!m_explorerInput || (keys & MK_CONTROL)) SelectNode(m_dragPath, !IsSelected(m_dragPath));
+        if (m_explorerInput)
+        {
+            m_focusedPath = m_dragPath;
+            if (onFocus) onFocus(m_dragPath);
+        }
         m_selectionAnchor = m_dragPath;
     }
+    if (onExtractionChanged) onExtractionChanged();
     ::ReleaseCapture();
     Invalidate(false);
 }

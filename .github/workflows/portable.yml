@@ -84,6 +84,15 @@ jobs:
       - name: Smoke test the dark native workspace
         shell: pwsh
         run: ./tests/Test-WorkspaceLayout.ps1 -Executable ./package/DriveToolkit-portable.exe -PreviewDirectory ./workspace-preview/dark -Dark
+      - name: Retrieve the before screenshots
+        if: always()
+        continue-on-error: true
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 48359592173 -n DriveToolkit-workspace-preview -D workspace-preview/before
+          if ($LASTEXITCODE -ne 0) { throw "The baseline screenshot artifact is unavailable." }
       - uses: actions/upload-artifact@v6
         if: always()
         with:

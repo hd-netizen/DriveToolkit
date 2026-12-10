@@ -256,6 +256,7 @@
     <ClInclude Include="ToolkitReports.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="TransferFiles.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="Views\FolderGraph.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="Views\ExplorerPane.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="ReportSupport.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="CsvLoader.h">
       <Filter>Header Files\Core</Filter>
@@ -540,6 +541,7 @@
     </ClCompile>
     <ClCompile Include="TransferFiles.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="Views\FolderGraph.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="Views\ExplorerPane.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="ToolkitReports.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="CsvLoader.cpp">
       <Filter>Source Files\Core</Filter>

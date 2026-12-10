@@ -1,0 +1,99 @@
+// DriveToolkit
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "FolderGraph.h"
+
+class CExplorerPane final : public MessageTarget<CExplorerPane, CWnd>
+{
+public:
+    enum class Action { Export, Transfer, Audit, Layout };
+    explicit CExplorerPane(CFolderGraph& graph) : m_graph(graph) {}
+    ~CExplorerPane() override;
+    bool Create(CWnd* parent, std::function<void(Action)> action);
+    void Activate(bool active);
+    void ResetInventory();
+    void RefreshInventory();
+    void RefreshTheme();
+    void FocusSearch();
+    bool IsGraph() const { return m_mode == 1; }
+    CItem* Folder() const { return m_mainFolder; }
+    void RefreshSelection();
+    static std::span<const RouteEntry> Routes();
+
+private:
+    struct FileList
+    {
+        HWND window = nullptr;
+        std::vector<CItem*> rows;
+        CItem* folder = nullptr;
+        int sort = 0;
+        bool descending = false;
+    };
+    struct SearchFrame { CItem* folder; size_t next = 0; };
+    struct Filters
+    {
+        std::wstring name, extension, category;
+        std::uint64_t minBytes = 0, maxBytes = UINT64_MAX;
+        std::wstring modifiedAfter, modifiedBefore;
+        int selected = 0;
+        bool suggested = false;
+    };
+
+    CFolderGraph& m_graph;
+    CFolderGraph m_peekGraph;
+    std::function<void(Action)> m_action;
+    HWND m_tree = nullptr, m_address = nullptr, m_search = nullptr, m_scope = nullptr;
+    HWND m_peekAddress = nullptr, m_peekText = nullptr, m_peekMode = nullptr, m_summary = nullptr, m_matches = nullptr;
+    HWND m_gallery = nullptr, m_view = nullptr;
+    HIMAGELIST m_icons = nullptr, m_states = nullptr, m_largeIcons = nullptr;
+    FileList m_main, m_peek;
+    CItem* m_root = nullptr;
+    CItem* m_mainFolder = nullptr;
+    CItem* m_peekFolder = nullptr;
+    CItem* m_peekFile = nullptr;
+    std::vector<CItem*> m_mainBack, m_peekBack;
+    std::vector<SearchFrame> m_searchStack;
+    std::unordered_map<CItem*, HTREEITEM> m_treeItems;
+    std::unordered_map<std::wstring, int> m_galleryImages, m_galleryRequests;
+    std::wstring m_query;
+    Filters m_filter;
+    bool m_active = false, m_pinned = false, m_syncing = false, m_peekDirty = false, m_searching = false;
+    bool m_galleryPending = false, m_reviewing = false, m_searchDebounced = false;
+    int m_searchScope = 0;
+    int m_mode = 0, m_rightMode = 0, m_drag = 0, m_leftSplit = -1, m_rightSplit = -1;
+    CRect m_body;
+
+    HWND AddControl(const wchar_t* type, const wchar_t* title, DWORD style, int id, DWORD extended = 0);
+    void AddColumns(HWND list, bool peek);
+    void SaveColumns();
+    void Layout();
+    void SetMain(CItem* folder, bool remember = true);
+    void SetPeek(CItem* folder, CItem* file = nullptr, bool remember = false);
+    void ShowPeekSummary();
+    void StartSearch();
+    void SearchBatch();
+    bool Matches(const CItem& item) const;
+    void DisplayRows(FileList& list, bool preserveFocus = false);
+    void Sort(FileList& list);
+    void BrowseBreadcrumb(bool right);
+    void ShowFilters();
+    void ShowColumns();
+    void ShowSelection();
+    void InsertTree(CItem* folder, HTREEITEM parent);
+    void PopulateTree(HTREEITEM parent);
+    void SyncTree();
+    void ToggleRows(FileList& list, HWND window, int index, bool group);
+    int GalleryImage(const CItem& item);
+    CItem* Focused(HWND window, const FileList& list) const;
+    void OnSize(UINT, int, int);
+    void OnTimer(UINT_PTR timer);
+    void OnPaint();
+    void OnLButtonDown(UINT, CPoint point);
+    void OnLButtonUp(UINT, CPoint);
+    void OnMouseMove(UINT, CPoint point);
+    void OnCaptureChanged(WindowRef);
+    bool OnSetCursor(WindowRef, UINT, UINT);
+    bool OnCommand(WPARAM wParam, LPARAM lParam) override;
+    MessageResult OnNotify(WPARAM wParam, LPARAM lParam) override;
+};
