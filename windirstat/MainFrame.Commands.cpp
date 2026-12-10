@@ -379,7 +379,7 @@ void CMainFrame::ShowAdvancedMenu()
     auto resource = CMenu::LoadResource(IDR_WORKSPACE_ADVANCED);
     const auto menu = resource.GetSubMenu(0);
     if (menu == nullptr) return;
-    constexpr UINT exportReview = 33401, importReview = 33402;
+    constexpr UINT exportReview = 33401, importReview = 33402, chooseRules = 33403, clearRules = 33404, compare = 33405;
     Localization::UpdateMenu(menu);
     const auto update = [this](this const auto& walk, MenuRef node) -> void
     {
@@ -392,9 +392,26 @@ void CMainFrame::ShowAdvancedMenu()
     menu.Append(MF_SEPARATOR, 0, nullptr);
     menu.Append(enabled, exportReview, L"PC Retirement · Export AI Review Package…");
     menu.Append(enabled, importReview, L"PC Retirement · Import recovery selection…");
+    menu.Append(MF_STRING, chooseRules, L"PC Retirement · Choose classification rules…");
+    if (!COptions::ReviewRulesPath.Obj().empty()) menu.Append(MF_STRING, clearRules, L"PC Retirement · Use built-in rules");
+    menu.Append(enabled, compare, L"Compare with a saved snapshot…");
     const auto anchor = m_advancedButton.GetWindowRect();
     const auto command = menu.ShowPopup(TPM_RETURNCMD | TPM_RIGHTALIGN | TPM_TOPALIGN | TPM_LEFTBUTTON,
         POINT{ anchor.right, anchor.bottom }, this);
+    if (command == compare) { RunSnapshotComparison(); return; }
+    if (command == chooseRules || command == clearRules)
+    {
+        if (command == clearRules) COptions::ReviewRulesPath = std::wstring{};
+        else
+        {
+            const auto rules = CDialog::PickFile(CDialog::FilePickerMode::Open,
+                L"Recovery rules (*.tsv;*.txt)|*.tsv;*.txt||", this);
+            if (!rules) return;
+            COptions::ReviewRulesPath = *rules;
+        }
+        COptions::ReviewRulesPath.WritePersistedProperty();
+        return;
+    }
     if (command == exportReview || command == importReview)
     {
         RunRetirementAssistant(command == importReview);
@@ -737,6 +754,37 @@ void CMainFrame::ChooseTransferMethod()
         m_randomPercent = percentage;
     }
     RefreshWorkspace();
+}
+
+void CMainFrame::RunSnapshotComparison()
+{
+    const auto* current = ShowsExplorer() && !m_explorerDetails ? m_explorer.Folder() : m_folderGraph.Scope();
+    if (!current || !current->IsTypeOrFlag(IT_DRIVE, IT_DIRECTORY) || !DriveToolkit::IsFilingListPath(current->GetPath()))
+    {
+        ShowMessageBox(Handle(), L"Open or browse to one scanned filesystem folder first.", L"Compare snapshots",
+            MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+    const auto baseline = CDialog::PickFile(CDialog::FilePickerMode::Open,
+        L"DriveToolkit snapshots (*.txt)|*.txt||", this);
+    if (!baseline) return;
+    if (_wcsicmp(std::filesystem::path(*baseline).extension().c_str(), L".txt") != 0)
+    {
+        ShowMessageBox(Handle(), L"Choose a DriveToolkit TXT snapshot with a completion record.", L"Compare snapshots", MB_OK);
+        return;
+    }
+    const auto folder = CDialog::PickFolder(this);
+    if (!folder) return;
+    const auto output = TimestampedPath(*folder, L"Snapshot-Comparison-", L"");
+    std::wstring error;
+    bool complete = false;
+    CProgressDlg(0, CProgressDlg::Flags::None, this, [&](auto* progress)
+    {
+        try { complete = DriveToolkit::ExportSnapshotComparison(*current, *baseline, output, progress); }
+        catch (const std::exception& failure) { error = Localization::ConvertToWideString(failure.what()); }
+    }).ShowModal();
+    if (!error.empty()) ShowMessageBox(Handle(), error, L"Snapshot comparison failed", MB_OK | MB_ICONERROR);
+    else if (complete) ShowMessageBox(Handle(), output, L"Snapshot comparison saved", MB_OK | MB_ICONINFORMATION);
 }
 
 void CMainFrame::RunGeneralAudit()

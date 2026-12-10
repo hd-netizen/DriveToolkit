@@ -8,6 +8,7 @@
 #include "Finder.h"
 #include "Filtering.h"
 #include "ProgressDlg.h"
+#include "CsvLoader.h"
 
 #include <map>
 #include <queue>
@@ -168,8 +169,57 @@ const char* Category(std::wstring_view ext)
     return "other";
 }
 
+struct ReviewRule
+{
+    enum class Field { Extension, Filename, Folder };
+    Field field;
+    std::wstring pattern;
+    std::string reason;
+};
+
+std::vector<ReviewRule> ReadReviewRules()
+{
+    const auto& path = COptions::ReviewRulesPath.Obj();
+    if (path.empty()) return {};
+    std::ifstream input(path, std::ios::binary);
+    if (!input) throw std::runtime_error("The configured recovery rules could not be opened.");
+    std::string line;
+    const auto read = [&]
+    {
+        if (!std::getline(input, line)) return false;
+        if (line.ends_with('\r')) line.pop_back();
+        if (line.size() > 4096) throw std::runtime_error("A recovery rule is longer than 4,096 bytes.");
+        return true;
+    };
+    if (!read()) throw std::runtime_error("The recovery rules file is empty.");
+    if (line.starts_with("\xef\xbb\xbf")) line.erase(0, 3);
+    if (line != "DriveToolkit Recovery Rules v1") throw std::runtime_error("The recovery rules header is invalid.");
+    std::vector<ReviewRule> rules;
+    while (read())
+    {
+        if (line.empty() || line.starts_with('#')) continue;
+        const auto first = line.find('\t');
+        const auto second = first == line.npos ? line.npos : line.find('\t', first + 1);
+        if (first == line.npos || second == line.npos || second == first + 1 || second + 1 == line.size() ||
+            line.find('\t', second + 1) != line.npos || rules.size() == 128)
+            throw std::runtime_error("Expected up to 128 recovery rules with a field, pattern and reason.");
+        const auto fieldName = std::string_view(line).substr(0, first);
+        ReviewRule::Field field;
+        if (fieldName == "extension") field = ReviewRule::Field::Extension;
+        else if (fieldName == "filename") field = ReviewRule::Field::Filename;
+        else if (fieldName == "folder") field = ReviewRule::Field::Folder;
+        else throw std::runtime_error("Unknown recovery rule field. Use extension, filename or folder.");
+        auto pattern = MakeLower(Localization::ConvertToWideString(line.substr(first + 1, second - first - 1)));
+        if (pattern.empty()) throw std::runtime_error("A recovery rule has an empty or invalid pattern.");
+        if (field == ReviewRule::Field::Extension && !pattern.starts_with(L'.')) pattern.insert(pattern.begin(), L'.');
+        rules.push_back({field, std::move(pattern), line.substr(second + 1)});
+    }
+    if (input.bad()) throw std::runtime_error("Could not read the recovery rules.");
+    return rules;
+}
+
 std::string ReviewReasons(const CItem& item, std::string_view category, std::wstring_view relative,
-    std::uint64_t now)
+    std::uint64_t now, std::span<const ReviewRule> rules, std::wstring_view extension)
 {
     std::string reasons;
     const auto append = [&](std::string_view reason)
@@ -188,6 +238,14 @@ std::string ReviewReasons(const CItem& item, std::string_view category, std::wst
         context.starts_with(L"documents\\") || context.contains(L"\\documents\\") ||
         context.starts_with(L"desktop\\") || context.contains(L"\\desktop\\"))
         append("user or document folder");
+    const auto folder = std::wstring_view(context).substr(0, context.find_last_of(L'\\') == context.npos ?
+        0 : context.find_last_of(L'\\'));
+    for (const auto& rule : rules)
+    {
+        const bool matches = rule.field == ReviewRule::Field::Extension ? extension == rule.pattern :
+            rule.field == ReviewRule::Field::Filename ? name.contains(rule.pattern) : folder.contains(rule.pattern);
+        if (matches) append("custom rule: " + rule.reason);
+    }
     const auto modified = std::bit_cast<std::uint64_t>(item.GetLastChange());
     constexpr auto threeYears = 3ull * 365 * 24 * 60 * 60 * 10'000'000;
     if (!reasons.empty() && modified && modified <= now && now - modified <= threeYears)
@@ -267,6 +325,7 @@ ReportResult ExportInventory(const CItem& root, const std::wstring& destination,
     if (options.aiReview && (options.redactPaths || !IsFilingListPath(root.GetPath())))
         throw std::invalid_argument("An AI Review Package needs one filesystem folder and its real paths.");
     if (options.rowsPerPart == 0) throw std::invalid_argument("Rows per part must be positive.");
+    const auto reviewRules = options.aiReview ? ReadReviewRules() : std::vector<ReviewRule>{};
     const auto dir = CreateOutputDirectory(destination);
     const auto limit = options.rowsPerPart;
     constexpr auto fileColumns = "record_id,parent_id,drive_id,full_path,relative_path,parent_directory,name,extension,kind,logical_bytes,allocated_bytes,created_utc,modified_utc,attributes_hex,category,scan_status,hard_link_alias";
@@ -364,7 +423,7 @@ ReportResult ExportInventory(const CItem& root, const std::wstring& destination,
                 if (biggest.size() > 1000) biggest.pop();
                 if (options.aiReview)
                 {
-                    const auto reasons = ReviewReasons(item, category, relative, reviewStart);
+                    const auto reasons = ReviewReasons(item, category, relative, reviewStart, reviewRules, ext);
                     if (!reasons.empty()) recovery.Write(row + ",review," + CsvField(reasons));
                     else unclassified->Write(row);
                 }
@@ -495,6 +554,67 @@ ReportResult ExportFilingList(std::vector<CItem*> roots, const std::wstring& sco
     WriteRelativeFilingList(scope, filePath, entries, [progress] { return Cancelled(progress); });
     if (Cancelled(progress)) return ReportResult::Cancelled;
     return limited ? ReportResult::Partial : ReportResult::Complete;
+}
+
+bool ExportSnapshotComparison(const CItem& current, const std::wstring& baseline, const std::wstring& destination,
+    CProgressDlg* progress)
+{
+    const std::unique_ptr<CItem> saved(LoadResults(baseline));
+    if (!saved) throw std::runtime_error("The baseline snapshot is invalid or incomplete.");
+    if (Cancelled(progress)) return false;
+    const auto source = current.GetPath();
+    const auto* previous = saved->FindItemByPath(source, false, IT_DRIVE | IT_DIRECTORY);
+    if (!previous) throw std::runtime_error("The baseline snapshot does not cover the current folder.");
+    const auto dir = CreateOutputDirectory(destination);
+    ReportParts changes(dir, "Snapshot_Changes.csv", 250000,
+        "status,relative_path,kind,before_bytes,after_bytes,before_modified_utc,after_modified_utc");
+    std::uint64_t added = 0, notListed = 0, changed = 0;
+    CItem::ChildNameIndex oldNames, newNames;
+    const auto write = [&](const char* status, const CItem* before, const CItem* after)
+    {
+        const auto* item = after ? after : before;
+        const auto path = std::filesystem::path(item->GetPath()).lexically_relative(source);
+        changes.Write(std::format("{},{},{},{},{},{},{}", status, CsvField(Utf8(path.native())),
+            IsDirectory(*item) ? "folder" : "file", before ? std::to_string(before->GetSizeLogical()) : "",
+            after ? std::to_string(after->GetSizeLogical()) : "",
+            before ? Timestamp(before->GetLastChange()) : "", after ? Timestamp(after->GetLastChange()) : ""));
+    };
+    if (!Walk(current, progress, [&](const CItem& item, size_t depth)
+    {
+        if (depth == 0 || !IsInventoryEntry(item)) return true;
+        const auto mask = IsDirectory(item) ? IT_DRIVE | IT_DIRECTORY : IT_FILE;
+        const auto* old = previous->FindItemByPath(item.GetPath(), false, mask, &oldNames);
+        if (!old) { ++added; write("newly-listed", nullptr, &item); }
+        else if (old->GetSizeLogical() != item.GetSizeLogical() || old->GetAttributes() != item.GetAttributes() ||
+            std::bit_cast<std::uint64_t>(old->GetLastChange()) != std::bit_cast<std::uint64_t>(item.GetLastChange()))
+        {
+            ++changed;
+            write("metadata-changed", old, &item);
+        }
+        return true;
+    })) return false;
+    if (!Walk(*previous, progress, [&](const CItem& item, size_t depth)
+    {
+        if (depth == 0 || !IsInventoryEntry(item)) return true;
+        const auto mask = IsDirectory(item) ? IT_DRIVE | IT_DIRECTORY : IT_FILE;
+        if (!current.FindItemByPath(item.GetPath(), false, mask, &newNames))
+        {
+            ++notListed;
+            write("not-listed-in-current", &item, nullptr);
+        }
+        return true;
+    })) return false;
+    changes.Finish();
+    const std::array reports{&changes};
+    PublishManifest(dir, L"Export_Manifest.json", std::format(
+        "{{\n  \"schema\": \"drivetoolkit-snapshot-comparison/1\",\n  \"scope\": {},"
+        "\n  \"newly_listed\": {},\n  \"not_listed_in_current\": {},\n  \"metadata_changed\": {},"
+        "\n  \"scope_limited\": {},\n  \"basis\": \"inventory metadata; content and deletion were not verified\","
+        "\n  \"export_complete\": true,\n  \"reports\": {}\n}}\n",
+        JsonString(Utf8(source)), added, notListed, changed,
+        current.IsTypeOrFlag(ITF_SCANERROR) || previous->IsTypeOrFlag(ITF_SCANERROR) || CFiltering::IsFilterActive(),
+        ReportsJson(reports)));
+    return true;
 }
 
 GeneralAuditPlan PlanGeneralAudit(const CItem& root, const GeneralAuditOptions& options,
