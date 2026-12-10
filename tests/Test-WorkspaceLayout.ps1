@@ -307,6 +307,43 @@ public static class WorkspaceUi {
     }
     Save-WorkspacePreview 'explorer-compact.png'
     Write-Host "Explorer: Details default, pinned Peek, keyboard extraction, exact filing list, pane toggles, 2,048 matches, deep Unicode names, Graph, Gallery and compact layout passed (DPI $([WorkspaceUi]::GetDpiForWindow($window)))."
+    # A 100% General Audit keeps even a singleton stratum and hands off a complete relative filing list.
+    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33004, $audit)
+    Wait-For { [WorkspaceUi]::IsWindowVisible($folderMap) }
+    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]32974, [IntPtr]::Zero)
+    Wait-For { (Get-ControlText ([WorkspaceUi]::GetLastActivePopup($window))) -eq 'General Audit' }
+    $auditSettings = [WorkspaceUi]::GetLastActivePopup($window)
+    [void][WorkspaceUi]::SetText([WorkspaceUi]::GetDlgItem($auditSettings, 1206), 0x000C, [IntPtr]::Zero, '100')
+    [void][WorkspaceUi]::SetText([WorkspaceUi]::GetDlgItem($auditSettings, 1207), 0x000C, [IntPtr]::Zero, '42')
+    $grouping = [WorkspaceUi]::GetDlgItem($auditSettings, 1238)
+    [void][WorkspaceUi]::Message($grouping, 0x014E, [IntPtr]1, [IntPtr]::Zero)
+    [void][WorkspaceUi]::PostMessage($auditSettings, 0x0111, [IntPtr]1, [WorkspaceUi]::GetDlgItem($auditSettings, 1))
+    Wait-For { (Get-ControlText ([WorkspaceUi]::GetLastActivePopup($window))) -eq 'General Audit preview' }
+    $confirmation = [WorkspaceUi]::GetLastActivePopup($window)
+    $yes = if ($Dark) { 1065 } else { 6 }
+    [void][WorkspaceUi]::PostMessage($confirmation, 0x0111, [IntPtr]$yes, [WorkspaceUi]::GetDlgItem($confirmation, $yes))
+    Wait-For {
+        $picker = [WorkspaceUi]::GetLastActivePopup($window)
+        $picker -ne $confirmation -and $picker -ne $window -and
+            [WorkspaceUi]::IsWindowVisible($picker) -and [WorkspaceUi]::IsWindowEnabled([WorkspaceUi]::GetDlgItem($picker, 1))
+    }
+    $auditPicker = [WorkspaceUi]::GetLastActivePopup($window)
+    [void][WorkspaceUi]::PostMessage($auditPicker, 0x0111, [IntPtr]1, [WorkspaceUi]::GetDlgItem($auditPicker, 1))
+    Wait-For { (Get-ControlText ([WorkspaceUi]::GetLastActivePopup($window))) -eq 'General Audit saved' }
+    $savedAudit = [WorkspaceUi]::GetLastActivePopup($window)
+    $no = if ($Dark) { 1066 } else { 7 }
+    [void][WorkspaceUi]::PostMessage($savedAudit, 0x0111, [IntPtr]$no, [WorkspaceUi]::GetDlgItem($savedAudit, $no))
+    $auditOutput = @(Get-ChildItem -LiteralPath $filingDestination -Directory -Filter 'General-Audit-*')
+    if ($auditOutput.Count -ne 1) { throw 'General Audit did not create a single audit package.' }
+    $auditManifest = Get-Content -Raw -LiteralPath (Join-Path $auditOutput[0].FullName 'Export_Manifest.json') | ConvertFrom-Json
+    if (!$auditManifest.export_complete -or $auditManifest.population -ne 2056 -or $auditManifest.sample -ne 2056 -or
+        $auditManifest.seed -ne 42 -or $auditManifest.grouping -ne 'parent-folder') {
+        throw 'General Audit did not preserve the complete population, seed, and strata.'
+    }
+    $auditList = @(Get-Content -Encoding utf8 -LiteralPath (Join-Path $auditOutput[0].FullName 'Sample_Filing_List.tsv'))
+    if ($auditList.Count -ne 2059 -or $auditList[-1] -ne 'DriveToolkit Filing List End' -or
+        !($auditList -match 'Records.pdf$')) { throw 'The audit filing list is incomplete.' }
+    Write-Host 'General Audit exported all 2,056 files, including singleton strata, with seed 42.'
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33001, $analyzer)
     Wait-For { [WorkspaceUi]::IsWindowVisible($scan) -and ![WorkspaceUi]::IsWindowVisible($extra) }
     [void][WorkspaceUi]::PostMessage($window, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)

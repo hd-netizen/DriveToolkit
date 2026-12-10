@@ -15,6 +15,7 @@ try {
         (Join-Path $source 'a,b.JPG') = 'hello'
         (Join-Path $subfolder '報告.txt') = 'world'
         (Join-Path $subfolder 'archive.zip') = 'another file'
+        (Join-Path $subfolder 'valuable.dtspecial') = 'custom recovery rule'
     }
     foreach ($file in $files.Keys) {
         [System.IO.File]::WriteAllText($file, $files[$file])
@@ -31,6 +32,12 @@ try {
     $exitCode = Invoke-Toolkit ('/inventoryto "{0}" "{1}"' -f $destination, $source)
     if ($exitCode -ne 0) { throw "Scan exited with code $exitCode" }
 
+    $rules = Join-Path $fixture 'rules.tsv'
+    "DriveToolkit Recovery Rules v1`nextension`tdtspecial`tuser-selected extension" |
+        Set-Content -Encoding utf8 -LiteralPath $rules
+    $settings = [IO.Path]::ChangeExtension($exe, 'ini')
+    $prior = Get-Content -Raw -LiteralPath $settings
+    "$prior`n[Recovery]`nReviewRulesPath=$rules" | Set-Content -Encoding unicode -LiteralPath $settings
     $review = Join-Path $fixture 'ai-review'
     $reviewExit = Invoke-Toolkit ('/aireviewto "{0}" "{1}"' -f $review, $source)
     if ($reviewExit -ne 0) { throw "AI review export exited with code $reviewExit" }
@@ -42,6 +49,10 @@ try {
     $reviewManifest = Get-Content -LiteralPath (Join-Path $review 'Export_Manifest.json') -Raw | ConvertFrom-Json
     if ($reviewManifest.schema -ne 'drivetoolkit-ai-review/1' -or !$reviewManifest.export_complete) {
         throw 'AI review export metadata is invalid'
+    }
+    $important = @(Import-Csv -Encoding utf8 -LiteralPath (Join-Path $review 'Important_Files.csv'))
+    if (!($important | Where-Object { $_.name -eq 'valuable.dtspecial' -and $_.recovery_reason -match 'user-selected extension' })) {
+        throw 'A custom recovery rule did not classify its matching file.'
     }
     $snapshot = Join-Path $fixture 'inventory.txt'
     $exitCode = Invoke-Toolkit ('/saveto "{0}" "{1}"' -f $snapshot, $source)

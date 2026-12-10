@@ -509,7 +509,7 @@ void CMainFrame::ShowFolderOptions()
         }
         case 16: if (const auto* scope = m_folderGraph.Scope()) CWinDirStatModel::Get()->RunPhotoAudit(*scope); break;
         case 17: ExportFilingList(); break;
-        case 19: RunGeneralAudit(); break;
+        case 19: SendMessage(WM_COMMAND, ID_TOOLKIT_GENERAL_AUDIT, 0); break;
         case 18: m_folderGraph.SetAuditSelectionOnly(false); m_folderGraph.Invalidate(false); RefreshWorkspace(); break;
         case 1: m_folderGraph.FocusSelection(); break;
         case 2: m_folderGraph.ClearFocus(); break;
@@ -826,7 +826,8 @@ void CMainFrame::RunGeneralAudit()
     }
     if (ShowMessageBox(Handle(), detail + L"\n\nExport this population and sample?", L"General Audit preview",
         MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) return;
-    const auto parent = CDialog::PickFolder(this);
+    const auto lastList = std::filesystem::path(COptions::LastFilingList.Obj());
+    const auto parent = CDialog::PickFolder(this, lastList.parent_path().wstring());
     if (!parent) return;
     const auto output = TimestampedPath(*parent, L"General-Audit-", L"");
     bool complete = false;

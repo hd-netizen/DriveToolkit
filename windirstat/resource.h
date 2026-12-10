@@ -45,6 +45,7 @@
 #define IDC_TOOLKIT_REDACT              1208
 #define ID_TOOLKIT_INVENTORY            32972
 #define ID_TOOLKIT_PHOTO_AUDIT          32973
+#define ID_TOOLKIT_GENERAL_AUDIT        32974
 #define IDC_ADD_CLEANUP                 1000
 #define IDC_ADD_FOLDER                  1001
 #define IDC_ASKFORCONFIRMATION          1002
@@ -465,7 +466,7 @@
 #ifdef APSTUDIO_INVOKED
 #ifndef APSTUDIO_READONLY_SYMBOLS
 #define _APS_NEXT_RESOURCE_VALUE        131
-#define _APS_NEXT_COMMAND_VALUE         32974
+#define _APS_NEXT_COMMAND_VALUE         32975
 #define _APS_NEXT_CONTROL_VALUE         1210
 #define _APS_NEXT_SYMED_VALUE           126
 #endif
