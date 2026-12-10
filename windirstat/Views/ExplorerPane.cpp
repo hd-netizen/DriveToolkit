@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "pch.h"
 #include "ExplorerPane.h"
+#include "ProgressDlg.h"
 #include <shlobj.h>
 #include <sstream>
 
@@ -15,7 +16,7 @@ enum Control
 {
     Tree = 33201, MainList, PeekList, Gallery, View, Scope, Search, Address, PeekAddress, PeekMode,
     Back, Up, ToggleTree, TogglePeek, Filter, Columns, PeekBack, PeekUp, Pin, OpenMain, ClosePeek,
-    Review, Clear, Export, Transfer, Audit, SelectResults
+    Review, Clear, Export, Transfer, Audit, SelectResults, PreviewFile
 };
 constexpr UINT_PTR SearchTimer = 1, PeekTimer = 2, GalleryTimer = 3, ColumnsTimer = 4;
 constexpr std::array columns{L"Name", L"Size", L"Modified", L"Files", L"Folders", L"Share", L"Type", L"Recovery", L"Backup", L"Path"};
@@ -106,6 +107,15 @@ std::wstring_view Extension(const CItem& item)
     const auto dot = name.rfind(L'.');
     return dot == name.npos ? std::wstring_view{} : name.substr(dot + 1);
 }
+bool CanPreviewText(const CItem* item)
+{
+    if (!item || !item->SupportsFilesystemApis() ||
+        (item->GetAttributes() & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_OFFLINE |
+            FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS))) return false;
+    constexpr std::array types{L".txt", L".md", L".log", L".ini", L".csv", L".tsv", L".json", L".xml"};
+    return std::ranges::contains(types, item->GetExtension());
+}
+
 std::wstring_view Category(const CItem& item)
 {
     if (IsFolder(&item)) return L"Folder";
@@ -223,6 +233,8 @@ bool CExplorerPane::Create(CWnd* parent, std::function<void(Action)> action)
     m_matches = AddControl(WC_STATICW, L"", SS_LEFT | SS_ENDELLIPSIS, 0);
     m_summary = AddControl(WC_STATICW, L"", SS_LEFT | SS_ENDELLIPSIS, 0);
     m_peekText = AddControl(WC_STATICW, L"", SS_LEFT | SS_NOPREFIX, 0);
+    m_previewText = AddControl(WC_EDITW, L"", WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_READONLY |
+        ES_AUTOVSCROLL, 0, WS_EX_CLIENTEDGE);
     const auto combo = [&](int id, std::initializer_list<const wchar_t*> values)
     {
         const auto control = AddControl(WC_COMBOBOXW, L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, id);
@@ -237,7 +249,7 @@ bool CExplorerPane::Create(CWnd* parent, std::function<void(Action)> action)
         {Back,L"←"}, {Up,L"↑"}, {ToggleTree,L"Folders"}, {TogglePeek,L"Peek"}, {Filter,L"Filters…"},
         {Columns,L"Columns…"}, {PeekBack,L"←"}, {PeekUp,L"↑"}, {Pin,L"Pin"}, {OpenMain,L"Open in main"},
         {ClosePeek,L"×"}, {Review,L"Review"}, {Clear,L"Clear"}, {Export,L"Export list"},
-        {Transfer,L"Transfer"}, {Audit,L"Send to Audit"}, {SelectResults,L"Check items…"}
+        {Transfer,L"Transfer"}, {Audit,L"Send to Audit"}, {SelectResults,L"Check items…"}, {PreviewFile,L"Preview text"}
     };
     for (const auto& [id, title] : buttons) AddControl(WC_BUTTONW, title, WS_TABSTOP | BS_PUSHBUTTON, id);
     if (!m_tree || !m_main.window || !m_peek.window || !m_gallery || !m_view || !m_scope || !m_peekMode)
@@ -369,6 +381,7 @@ void CExplorerPane::ResetInventory()
     ::KillTimer(Handle(), GalleryTimer);
     m_searchStack.clear();
     m_filterGraph = false;
+    m_showText = false;
     m_filteredGraph.clear();
     m_backup.clear();
     m_searching = m_peekDirty = m_searchDebounced = m_reviewing = false;
@@ -460,13 +473,17 @@ void CExplorerPane::Layout()
     place(control(Pin), width - nav - ScaleForDpi(52) - gap, m_body.top, ScaleForDpi(52), row, right != 0);
     place(control(ClosePeek), width - nav, m_body.top, nav, row, right != 0);
     place(m_peekAddress, peekX, m_body.top + row + gap, right, row, right != 0);
-    place(m_peekMode, peekX, m_body.top + 2 * (row + gap), right / 2 - gap, 5 * row, right != 0);
+    const bool previewable = CanPreviewText(m_peekFile);
+    place(m_peekMode, peekX, m_body.top + 2 * (row + gap), right / 2 - gap, 5 * row, right != 0 && !m_peekFile);
+    place(control(PreviewFile), peekX, m_body.top + 2 * (row + gap), right / 2 - gap, row, right != 0 && previewable);
+    SetWindowTextW(control(PreviewFile), m_showText ? L"Metadata" : L"Preview text");
     place(control(OpenMain), peekX + right / 2, m_body.top + 2 * (row + gap), right / 2, row, right != 0);
     const int peekY = m_body.top + 3 * (row + gap);
     const bool contents = m_rightMode == 0 && !m_peekFile;
     const bool structure = m_rightMode == 1 && !m_peekFile && m_peekFolder;
     const int metaHeight = contents ? ScaleForDpi(41) : bottom - peekY;
-    place(m_peekText, peekX + gap, peekY, right - 2 * gap, metaHeight, right != 0 && !structure);
+    place(m_peekText, peekX + gap, peekY, right - 2 * gap, metaHeight, right != 0 && !structure && !m_showText);
+    place(m_previewText, peekX + gap, peekY, right - 2 * gap, bottom - peekY, right != 0 && m_showText);
     place(m_peek.window, peekX, peekY + metaHeight, right, bottom - peekY - metaHeight, right != 0 && contents);
     if (right && contents)
     {
@@ -609,6 +626,7 @@ void CExplorerPane::SetPeek(CItem* folder, CItem* file, bool remember)
 {
     if (remember && m_peekFolder && folder != m_peekFolder) m_peekBack.push_back(m_peekFolder);
     m_peekFolder = folder;
+    if (file != m_peekFile) m_showText = false;
     m_peekFile = file;
     m_peekDirty = true;
     ::SetTimer(Handle(), PeekTimer, 32, nullptr);
@@ -646,6 +664,41 @@ void CExplorerPane::ShowPeekSummary()
     }
     else summary = L"Focus a folder in the main list to peek inside.";
     SetWindowTextW(m_peekText, summary.c_str());
+}
+
+void CExplorerPane::PreviewText()
+{
+    if (m_showText)
+    {
+        m_showText = false;
+        Layout();
+        return;
+    }
+    if (!CanPreviewText(m_peekFile)) return;
+    const auto path = m_peekFile->GetPath();
+    DriveToolkit::TextPreview preview;
+    std::wstring error;
+    CProgressDlg dialog(0, CProgressDlg::Flags::None, this, [&](auto*)
+    {
+        try { preview = DriveToolkit::ReadTextPreview(path); }
+        catch (const std::exception& failure) { error = Localization::ConvertToWideString(failure.what()); }
+    });
+    dialog.ShowModal();
+    if (dialog.WasCancelled()) return;
+    if (!error.empty())
+    {
+        ShowMessageBox(Handle(), error, L"Text preview unavailable", MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+    std::wstring display = preview.truncated ? L"First 64 KiB\r\n\r\n" : L"";
+    for (size_t i = 0; i < preview.text.size(); ++i)
+    {
+        if (preview.text[i] == L'\n' && (i == 0 || preview.text[i - 1] != L'\r')) display += L'\r';
+        display += preview.text[i];
+    }
+    SetWindowTextW(m_previewText, display.c_str());
+    m_showText = true;
+    Layout();
 }
 
 void CExplorerPane::StartSearch()
@@ -1138,6 +1191,7 @@ bool CExplorerPane::OnCommand(WPARAM wParam, LPARAM lParam)
         Layout();
         break;
     case Filter: ShowFilters(); break;
+    case PreviewFile: PreviewText(); break;
     case Columns: ShowColumns(); break;
     case Review: ShowSelection(); break;
     case Clear: m_graph.ClearExtraction(); RefreshSelection(); break;

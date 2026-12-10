@@ -1343,6 +1343,50 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
     return result;
 }
 
+TextPreview ReadTextPreview(const std::wstring& filename)
+{
+    const auto path = LongPath(filename);
+    const auto pins = PinDirectories(path.parent_path());
+    const auto file = OpenJobRecord(path);
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!GetFileInformationByHandle(file, &info)) Error();
+    constexpr DWORD deferred = FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
+    if (info.dwFileAttributes & deferred) Error(ERROR_FILE_OFFLINE);
+    constexpr DWORD limit = 64 * 1024;
+    const auto size = (static_cast<std::uint64_t>(info.nFileSizeHigh) << 32) | info.nFileSizeLow;
+    std::string bytes(static_cast<size_t>(std::min<std::uint64_t>(limit, size)), '\0');
+    DWORD got = 0;
+    if (!bytes.empty() && !ReadFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &got, nullptr)) Error();
+    bytes.resize(got);
+    TextPreview preview{.truncated = size > got};
+    if (bytes.starts_with("\xff\xfe"))
+    {
+        for (size_t i = 2; i + 1 < bytes.size(); i += 2)
+            preview.text.push_back(static_cast<unsigned char>(bytes[i]) |
+                (static_cast<unsigned char>(bytes[i + 1]) << 8));
+    }
+    else
+    {
+        if (bytes.starts_with("\xef\xbb\xbf")) bytes.erase(0, 3);
+        for (int removed = 0; !bytes.empty(); ++removed)
+        {
+            const auto count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, bytes.data(),
+                static_cast<int>(bytes.size()), nullptr, 0);
+            if (count > 0)
+            {
+                preview.text.resize(count);
+                if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, bytes.data(), static_cast<int>(bytes.size()),
+                    preview.text.data(), count) != count) Error();
+                break;
+            }
+            if (!preview.truncated || removed == 3) Error(ERROR_NO_UNICODE_TRANSLATION, "This preview supports UTF-8 or UTF-16 LE text");
+            bytes.pop_back();
+        }
+    }
+    if (preview.text.contains(L'\0')) Error(ERROR_INVALID_DATA, "This file contains binary data");
+    return preview;
+}
+
 std::vector<TransferDestinationResult> CopyFilingListToDestinations(const std::wstring& list, const std::wstring& sourceRoot,
     const std::vector<std::wstring>& destinations, const std::function<bool()>& cancelled,
     const TransferProgress& progress, const std::function<void(const TransferTotals&)>& overall)

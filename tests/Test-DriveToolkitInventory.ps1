@@ -102,5 +102,6 @@ try {
     }
 }
 finally {
+    if ($settings -and $prior) { $prior | Set-Content -Encoding unicode -LiteralPath $settings }
     if (Test-Path -LiteralPath $fixture) { Remove-Item -LiteralPath $fixture -Recurse -Force }
 }

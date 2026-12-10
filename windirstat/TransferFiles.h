@@ -71,6 +71,13 @@ struct TransferOptions
     std::function<void(const TransferTotals&)> overall;
 };
 
+struct TextPreview
+{
+    std::wstring text;
+    bool truncated = false;
+};
+TextPreview ReadTextPreview(const std::wstring& filename);
+
 struct TransferDestinationResult
 {
     std::wstring destination;

@@ -48,7 +48,7 @@ private:
     std::function<void(Action)> m_action;
     HWND m_tree = nullptr, m_address = nullptr, m_search = nullptr, m_scope = nullptr;
     HWND m_peekAddress = nullptr, m_peekText = nullptr, m_peekMode = nullptr, m_summary = nullptr, m_matches = nullptr;
-    HWND m_gallery = nullptr, m_view = nullptr;
+    HWND m_gallery = nullptr, m_view = nullptr, m_previewText = nullptr;
     HIMAGELIST m_icons = nullptr, m_states = nullptr, m_largeIcons = nullptr;
     FileList m_main, m_peek;
     CItem* m_root = nullptr;
@@ -66,7 +66,7 @@ private:
     std::wstring m_query;
     DriveToolkit::BackupStatuses m_backup;
     std::unordered_set<const CItem*> m_filteredGraph;
-    bool m_filterGraph = false;
+    bool m_filterGraph = false, m_showText = false;
     Filters m_filter;
     bool m_active = false, m_pinned = false, m_syncing = false, m_peekDirty = false, m_searching = false;
     bool m_galleryPending = false, m_reviewing = false, m_searchDebounced = false;
@@ -81,6 +81,7 @@ private:
     void SetMain(CItem* folder, bool remember = true);
     void SetPeek(CItem* folder, CItem* file = nullptr, bool remember = false);
     void ShowPeekSummary();
+    void PreviewText();
     void StartSearch();
     void SearchBatch();
     bool Matches(const CItem& item) const;

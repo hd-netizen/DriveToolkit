@@ -512,6 +512,16 @@ void CheckTransfer(const std::wstring& fixture)
             Require(ReadBytes((fs::path(runs[i].transfer.outputFolder) / L"output.txt").wstring()) == bytes &&
                 runs[i].transfer.receiptComplete, "each reachable destination has an independently verified job");
     });
+    Test("text previews are bounded and preserve the original", [&]
+    {
+        const auto path = source / L"preview.txt";
+        const std::string text = "\xef\xbb\xbf" "UTF-8 sample\n" + std::string(70'000, 'a');
+        { std::ofstream output(path, std::ios::binary | std::ios::noreplace); output << text; }
+        const auto preview = DriveToolkit::ReadTextPreview(path.wstring());
+        Require(preview.truncated && preview.text.size() == 65533 && preview.text.starts_with(L"UTF-8 sample\n"),
+            "UTF-8 preview reads at most 64 KiB");
+        Require(fs::file_size(path) == text.size(), "preview leaves input unchanged");
+    });
     Test("external recovery selection accepts relative files and rejects traversal", [&]
     {
         const auto input = base / L"external-selection.tsv";
