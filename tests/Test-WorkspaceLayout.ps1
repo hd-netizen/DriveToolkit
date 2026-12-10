@@ -146,6 +146,8 @@ public static class WorkspaceUi {
     [void][WorkspaceUi]::PostMessage($window, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
     if (!$process.WaitForExit(10000)) { throw 'The empty workspace could not close.' }
 
+    $metrics = [ordered]@{}
+    $timing = [Diagnostics.Stopwatch]::StartNew()
     $process = Start-Process -FilePath $app -ArgumentList ('/loadfrom "{0}"' -f $snapshot) -PassThru
     Wait-For { $process.MainWindowHandle -ne [IntPtr]::Zero }
     $window = $process.MainWindowHandle
@@ -167,6 +169,7 @@ public static class WorkspaceUi {
     }
     if (![WorkspaceUi]::IsWindowVisible($advanced)) { throw 'Advanced is missing.' }
     Wait-For { [WorkspaceUi]::IsWindowVisible($scan) -and [WorkspaceUi]::IsWindowEnabled($export) }
+    $metrics.start_and_open_inventory_ms = $timing.ElapsedMilliseconds
     if ([WorkspaceUi]::IsWindowVisible($extra)) { throw 'Workspace extra action is visible in the analyzer.' }
     # Dispatch the standard button-click notification through the native frame.
     if (![WorkspaceUi]::IsWindowVisible($openInventory)) { throw 'Open inventory is missing.' }
@@ -291,17 +294,21 @@ public static class WorkspaceUi {
     [void][WorkspaceUi]::PostMessage($explorer, 0x0111, [IntPtr]33214, $togglePeek)
     Wait-For { [WorkspaceUi]::IsWindowVisible($tree) -and [WorkspaceUi]::IsWindowVisible($peek) }
     Set-ExplorerCombo $scope 33206 1
+    $timing.Restart()
     [void][WorkspaceUi]::SetText($search, 0x000C, [IntPtr]::Zero, 'ext:dat')
     Wait-For { (Get-RowCount $details) -eq 2048 }
+    $metrics.search_for_2048_matches_ms = $timing.ElapsedMilliseconds
     [void][WorkspaceUi]::SetText($search, 0x000C, [IntPtr]::Zero, '資料')
     Wait-For { (Get-RowCount $details) -eq 2 }
     if ([WorkspaceUi]::IsWindowEnabled($exportList)) { throw 'Search unexpectedly changed the extraction selection.' }
     [void][WorkspaceUi]::SetText($search, 0x000C, [IntPtr]::Zero, '')
     Set-ExplorerCombo $scope 33206 0
     Wait-For { (Get-RowCount $details) -eq 9 }
+    $timing.Restart()
     Set-ExplorerCombo $view 33205 1
     Wait-For { [WorkspaceUi]::IsWindowVisible($folderMap) -and ![WorkspaceUi]::IsWindowVisible($details) }
     Save-WorkspacePreview 'explorer-graph.png'
+    $metrics.switch_to_graph_and_capture_ms = $timing.ElapsedMilliseconds
     Set-ExplorerCombo $view 33205 2
     Wait-For { [WorkspaceUi]::IsWindowVisible($gallery) -and (Get-RowCount $gallery) -eq 9 -and ![WorkspaceUi]::IsWindowVisible($folderMap) }
     Save-WorkspacePreview 'explorer-gallery.png'
@@ -382,6 +389,13 @@ public static class WorkspaceUi {
     if ($auditList.Count -ne 2059 -or $auditList[-1] -ne 'DriveToolkit Filing List End' -or
         !($auditList -match 'Records.pdf$')) { throw 'The audit filing list is incomplete.' }
     Write-Host 'General Audit exported all 2,056 files, including singleton strata, with seed 42.'
+    $process.Refresh()
+    $metrics.observed_peak_working_set_bytes = $process.PeakWorkingSet64
+    $metrics.inventory_files = 2056
+    $metrics.dpi = [WorkspaceUi]::GetDpiForWindow($window)
+    if ($PreviewDirectory) {
+        $metrics | ConvertTo-Json | Set-Content -Encoding utf8 -LiteralPath (Join-Path $PreviewDirectory 'explorer-metrics.json')
+    }
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33001, $analyzer)
     Wait-For { [WorkspaceUi]::IsWindowVisible($scan) -and ![WorkspaceUi]::IsWindowVisible($extra) }
     [void][WorkspaceUi]::PostMessage($window, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)

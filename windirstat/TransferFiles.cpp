@@ -203,6 +203,12 @@ bool SameDirectory(const BY_HANDLE_FILE_INFORMATION& left, const BY_HANDLE_FILE_
         left.nFileIndexHigh == right.nFileIndexHigh && left.nFileIndexLow == right.nFileIndexLow;
 }
 
+bool IndependentFile(const BY_HANDLE_FILE_INFORMATION& source, const BY_HANDLE_FILE_INFORMATION& copy)
+{
+    return (source.nFileIndexHigh || source.nFileIndexLow) && (copy.nFileIndexHigh || copy.nFileIndexLow) &&
+        !SameDirectory(source, copy);
+}
+
 std::string DirectoryIdentity(const BY_HANDLE_FILE_INFORMATION& info)
 {
     return std::format("{:08x}:{:08x}{:08x}", info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow);
@@ -380,7 +386,8 @@ public:
         return {};
     }
 
-    bool CheckPrevious(const fs::path& source, HANDLE current, const std::wstring& layout)
+    bool CheckPrevious(const fs::path& source, HANDLE current, const BY_HANDLE_FILE_INFORMATION& sourceInfo,
+        const std::wstring& layout)
     {
         const auto entry = previous.find(source.native());
         if (entry == previous.end() || std::ranges::none_of(entry->second, [&](const auto& copy)
@@ -396,11 +403,11 @@ public:
             {
                 const auto pins = PinDirectories(path.parent_path());
                 const Handle oldCopy(CloseHandle, CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ,
-                    nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_SEQUENTIAL_SCAN, nullptr));
+                    nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OPEN_NO_RECALL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr));
                 BY_HANDLE_FILE_INFORMATION info{};
                 if (!oldCopy.IsValid() || !GetFileInformationByHandle(oldCopy, &info) ||
                     (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ||
-                    GetFileType(oldCopy) != FILE_TYPE_DISK || HashFile(oldCopy) != digest) continue;
+                    GetFileType(oldCopy) != FILE_TYPE_DISK || !IndependentFile(sourceInfo, info) || HashFile(oldCopy) != digest) continue;
                 ++result.alreadyCopied;
                 receipt << "already_verified," << ReceiptField(source.native()) << ',' << ReceiptField(path.native()) <<
                     ",," << digest << ",,\n";
@@ -432,7 +439,7 @@ public:
                 BY_HANDLE_FILE_INFORMATION info{};
                 if (!GetFileInformationByHandle(copy, &info)) Error();
                 if ((info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ||
-                    GetFileType(copy) != FILE_TYPE_DISK || SameDirectory(sourceInfo, info))
+                    GetFileType(copy) != FILE_TYPE_DISK || !IndependentFile(sourceInfo, info))
                     Error(ERROR_CANT_ACCESS_FILE);
                 if (info.nFileSizeHigh == sourceInfo.nFileSizeHigh && info.nFileSizeLow == sourceInfo.nFileSizeLow)
                 {
@@ -495,7 +502,7 @@ public:
         BY_HANDLE_FILE_INFORMATION info{};
         if (!existing.IsValid() || !GetFileInformationByHandle(existing, &info) ||
             (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ||
-            GetFileType(existing) != FILE_TYPE_DISK || SameDirectory(sourceInfo, info))
+            GetFileType(existing) != FILE_TYPE_DISK || !IndependentFile(sourceInfo, info))
             Error(ERROR_FILE_EXISTS);
         const auto digest = HashFile(input);
         if (cancelled()) return;
@@ -531,7 +538,7 @@ public:
 
         const auto finalName = parent / name;
         if (verifyOnly) { Reconcile(source, input, info, finalName, layout); return; }
-        if (CheckPrevious(source, input, layout.native()) || cancelled()) return;
+        if (CheckPrevious(source, input, info, layout.native()) || cancelled()) return;
         if (GetFileAttributesW(finalName.c_str()) != INVALID_FILE_ATTRIBUTES)
         {
             if (!resuming) Error(ERROR_FILE_EXISTS);

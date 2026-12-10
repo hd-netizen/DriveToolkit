@@ -408,6 +408,24 @@ void CheckTransfer(const std::wstring& fixture)
             csv.find("missing,") != csv.npos && csv.find("failed,") != csv.npos &&
             csv.ends_with("completed_with_errors,,,,,,\n"), "report records all results and completion");
     });
+    Test("a hard link to the original is not an independent verified backup", [&]
+    {
+        const auto destination = target / L"linked-backup";
+        fs::create_directory(destination);
+        const auto linked = destination / L"fake-backup.txt";
+        if (!CreateHardLinkW(linked.c_str(), chosen.c_str(), nullptr))
+        {
+            std::wcout << L"Hard links unavailable on this fixture volume. Independent-backup link check skipped.\n";
+            return;
+        }
+        const auto list = base / L"linked-backup.tsv";
+        DriveToolkit::WriteRelativeFilingList(source.wstring(), list.wstring(), {{chosen.wstring(), linked.filename().wstring()}},
+            [] { return false; });
+        const auto checked = DriveToolkit::CopySelection(list.wstring(), destination.wstring(), true,
+            [] { return false; }, {}, {.sourceScope = source.wstring(), .verifyOnly = true});
+        Require(checked.alreadyCopied == 0 && checked.failed == 1 && fs::exists(linked),
+            "reconciliation refuses the same underlying file");
+    });
     Test("history respects output layout and files can be requested at two paths", [&]
     {
         const auto destination = target / L"layout-history";
