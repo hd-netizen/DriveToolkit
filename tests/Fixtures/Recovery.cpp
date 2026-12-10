@@ -257,6 +257,9 @@ void CheckTransfer(const std::wstring& fixture)
     {
         const auto result = run(source, false);
         Require(result.copied == 2 && result.failed == 0, "two files copied");
+        if (!result.transferPlanPath.empty())
+            Require(result.totals.plannedFiles == 2 && result.totals.bytes == bytes.size() + 2048 &&
+                result.totals.unknownSizes == 0, "preflight reads the persisted plan totals");
         const auto output = fs::path(result.outputFolder) / L"source";
         Require(ReadBytes((output / L"sub" / chosen.filename()).wstring()) == bytes, "nested file preserved");
         Require(fs::is_directory(output / L"empty"), "empty directory preserved");

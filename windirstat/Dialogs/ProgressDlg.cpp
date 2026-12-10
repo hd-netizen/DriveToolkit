@@ -89,6 +89,14 @@ bool CProgressDlg::TransferCheckpoint()
     return m_cancelRequested.load();
 }
 
+void CProgressDlg::SetTransferOverall(ULONGLONG attempted, ULONGLONG files, ULONGLONG bytes)
+{
+    const std::scoped_lock lock(m_progressMutex);
+    m_attemptedFiles = attempted;
+    m_plannedFiles = files;
+    m_plannedBytes = bytes;
+}
+
 void CProgressDlg::OnPause()
 {
     bool paused;
@@ -126,7 +134,7 @@ void CProgressDlg::NextBatch(const ULONGLONG estimate)
 
 void CProgressDlg::UpdateDisplay()
 {
-    ULONGLONG current, total, started, paused;
+    ULONGLONG current, total, started, paused, attempted, files, bytes;
     std::optional<bool> verifying;
     {
         // Count earlier and queued batches around the current one, whose estimate can run short
@@ -134,6 +142,9 @@ void CProgressDlg::UpdateDisplay()
         verifying = m_verifying;
         started = m_fileStarted;
         paused = m_pauseStarted;
+        attempted = m_attemptedFiles;
+        files = m_plannedFiles;
+        bytes = m_plannedBytes;
         total = m_total == 0 ? 0 : m_done + m_total + m_queued;
         current = m_done + std::min(m_current.load(), m_total);
     }
@@ -176,6 +187,13 @@ void CProgressDlg::UpdateDisplay()
             const auto seconds = static_cast<ULONGLONG>(std::ceil((total - current) / speed));
             progressText += std::format(L" · {}/s · {} s", FormatBytes(static_cast<ULONGLONG>(speed)), seconds);
         }
+    }
+    if (HasFlag(Flags::Pausable) && files)
+    {
+        const auto overall = std::format(L"{} / {} file rows checked · {} planned", FormatCount(attempted),
+            FormatCount(files), FormatBytes(bytes));
+        const auto caption = GetDlgItem(IDC_TOOLKIT_TRANSFER_OVERALL);
+        if (caption.GetText() != overall) caption.SetText(overall);
     }
     if (m_messageCtrl.GetText() == progressText) return;
     m_messageCtrl.SetRedraw(false);

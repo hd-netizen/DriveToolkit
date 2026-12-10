@@ -1004,7 +1004,9 @@ void CMainFrame::RunTransfer(bool verifyOnly, const std::wstring& resumeJob)
                 [progress] { return progress->TransferCheckpoint(); },
                 [progress](bool verifying, std::uint64_t done, std::uint64_t size)
                 { progress->SetFileProgress(verifying, done, size); },
-                {fromFilingList ? folder : std::wstring{}, resuming ? 0u : m_randomPercent, nullptr, verifyOnly, reconciliation, resumeJob});
+                {fromFilingList ? folder : std::wstring{}, resuming ? 0u : m_randomPercent, nullptr, verifyOnly, reconciliation, resumeJob,
+                    [progress](const DriveToolkit::TransferTotals& totals)
+                    { progress->SetTransferOverall(totals.scannedFiles, totals.plannedFiles, totals.bytes); }});
         }
         catch (const std::exception& failure) { error = Localization::ConvertToWideString(failure.what()); }
     }).ShowModal();
@@ -1045,10 +1047,15 @@ void CMainFrame::RunTransfer(bool verifyOnly, const std::wstring& resumeJob)
         report.receiptComplete ? L"Transfer receipt: " + report.receiptPath :
             report.outputFolder.empty() ? L"No job folder created." : L"Incomplete receipt in " + report.outputFolder,
         report.details);
+    if (report.totals.plannedFiles)
+        text += std::format(L"\n\nPlan: {} file rows · {} known size · {} unavailable sizes.",
+            FormatCount(report.totals.plannedFiles), FormatBytes(report.totals.bytes), FormatCount(report.totals.unknownSizes));
+    if (report.capacityBlocked)
+        text += L"\nThe destination lacked space for the plan, so file copying did not start. Free space and resume the job.";
     if (report.alreadyCopied)
         text += std::format(L"\n\nSkipped {} verified copies with the same destination layout.", report.alreadyCopied);
     if (!report.samplePlanPath.empty()) text += L"\n\nSaved sample plan: " + report.samplePlanPath;
-    if (report.cancelled && !report.transferPlanPath.empty())
+    if ((report.cancelled || report.capacityBlocked) && !report.transferPlanPath.empty())
         text += L"\n\nResume from Transfer → Copy method → Resume a saved transfer job.\n" + report.outputFolder;
     text += L"\n\nVerification covers the main file stream. Copies preserve file creation and modification times. "
         L"Other streams, security permissions and attributes are outside this copy mode.";

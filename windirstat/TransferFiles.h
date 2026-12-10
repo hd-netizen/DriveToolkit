@@ -26,6 +26,12 @@ void VisitRecoverySelection(const std::wstring& filename, const std::wstring& ro
 
 using TransferProgress = std::function<void(bool verifying, std::uint64_t done, std::uint64_t size)>;
 
+struct TransferTotals
+{
+    std::uint64_t plannedFiles = 0, bytes = 0, unknownSizes = 0;
+    std::uint64_t scannedFiles = 0, available = UINT64_MAX;
+};
+
 struct TransferResult
 {
     std::wstring outputFolder;
@@ -44,6 +50,8 @@ struct TransferResult
     std::wstring samplePlanPath;
     bool retryListComplete = false;
     bool cancelled = false;
+    bool capacityBlocked = false;
+    TransferTotals totals;
 };
 
 struct PlannedCopy
@@ -60,6 +68,7 @@ struct TransferOptions
     bool verifyOnly = false;
     std::wstring reconciliationReport;
     std::wstring resumeJob;
+    std::function<void(const TransferTotals&)> overall;
 };
 
 void WriteRelativeFilingList(const std::wstring& root, const std::wstring& output,

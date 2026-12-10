@@ -885,6 +885,60 @@ void WritePlanRow(std::ostream& plan, std::wstring_view source, std::wstring_vie
     plan << (directory ? "D\t" : "F\t") << EncodeFilingPath(source) << '\t' << EncodeFilingPath(layout) << '\n';
 }
 
+struct RelativePlanEntry
+{
+    std::wstring source, layout;
+    bool directory;
+};
+
+RelativePlanEntry ParsePlanEntry(std::string_view line)
+{
+    if (!line.starts_with("F\t") && !line.starts_with("D\t")) Error(ERROR_INVALID_DATA);
+    const auto split = line.find('\t', 2);
+    auto relative = DecodeLine(line.substr(2, split == line.npos ? line.npos : split - 2));
+    auto layout = split == line.npos ? relative : DecodeLine(line.substr(split + 1));
+    if (!IsRelativeEntry(relative) || !IsRelativeEntry(layout)) Error(ERROR_INVALID_NAME);
+    return {std::move(relative), std::move(layout), line.front() == 'D'};
+}
+
+bool SampleMetadata(std::string_view line)
+{
+    return line.starts_with("sample\tfnv1a-path-v1\t");
+}
+
+TransferTotals MeasurePlan(std::istream& plan, const fs::path& root, const fs::path& destination,
+    std::wstring_view scope, const std::function<bool()>& cancelled)
+{
+    TransferTotals totals;
+    ULARGE_INTEGER free{};
+    if (GetDiskFreeSpaceExW(destination.c_str(), &free, nullptr, nullptr)) totals.available = free.QuadPart;
+    const auto start = plan.tellg();
+    std::string line;
+    while (!cancelled() && ReadListLine(plan, line) && line != FilingListFooter)
+    {
+        if (line.empty() || SampleMetadata(line)) continue;
+        try
+        {
+            const auto entry = ParsePlanEntry(line);
+            if (entry.directory) continue;
+            ++totals.plannedFiles;
+            const auto input = root / entry.source;
+            const auto pins = PinDirectories(input.parent_path());
+            if (!WithinPath(Canonical(pins.back()), scope, false)) Error(ERROR_BAD_PATHNAME);
+            WIN32_FILE_ATTRIBUTE_DATA metadata{};
+            if (!GetFileAttributesExW(input.c_str(), GetFileExInfoStandard, &metadata)) Error();
+            if (metadata.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) Error(ERROR_DIRECTORY);
+            const auto bytes = (static_cast<std::uint64_t>(metadata.nFileSizeHigh) << 32) | metadata.nFileSizeLow;
+            totals.bytes += std::min(bytes, UINT64_MAX - totals.bytes);
+        }
+        catch (const std::system_error&) { ++totals.unknownSizes; }
+    }
+    plan.clear();
+    plan.seekg(start);
+    if (!plan) Error(ERROR_READ_FAULT);
+    return totals;
+}
+
 void ReadJobLine(std::istream& file, std::string& line, std::string_view name)
 {
     if (!ReadListLine(file, line) || !line.starts_with(name)) Error(ERROR_INVALID_DATA, "The saved transfer job is incomplete");
@@ -1195,10 +1249,19 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
                 scope = Canonical(rootPins.back());
             }
         }
-        if (!container.empty() && !cancelled()) MakeDirectory(job / container);
+        if (relativeList && !cancelled())
+        {
+            result.totals = MeasurePlan(list, listRoot, destination, scope, cancelled);
+            if (options.overall) options.overall(result.totals);
+            if (!cancelled() && !fromFilingList && !transfer.resuming && result.totals.bytes > result.totals.available)
+            {
+                result.capacityBlocked = true;
+                transfer.Failure(destination.native(), ERROR_DISK_FULL);
+            }
+        }
+        if (!result.capacityBlocked && !container.empty() && !cancelled()) MakeDirectory(job / container);
     }
-
-    if ((fromFilingList || !result.transferPlanPath.empty() || sample) && !cancelled())
+    if (!result.capacityBlocked && (fromFilingList || !result.transferPlanPath.empty() || sample) && !cancelled())
     {
         bool reachedEnd = false;
         while (!cancelled() && ReadListLine(list, line))
@@ -1208,7 +1271,7 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
                 reachedEnd = true;
                 break;
             }
-            if (line.empty() || (relativeList && line.starts_with("sample\tfnv1a-path-v1\t"))) continue;
+            if (line.empty() || (relativeList && SampleMetadata(line))) continue;
             std::wstring path;
             try
             {
@@ -1216,13 +1279,10 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
                 bool directory = false;
                 if (relativeList)
                 {
-                    if (!line.starts_with("F\t") && !line.starts_with("D\t")) Error(ERROR_INVALID_DATA);
-                    directory = line.front() == 'D';
-                    const auto layoutAt = line.find('\t', 2);
-                    const auto relative = DecodeLine(std::string_view(line).substr(2, layoutAt == line.npos ? line.npos : layoutAt - 2));
-                    layout = layoutAt == line.npos ? relative : DecodeLine(std::string_view(line).substr(layoutAt + 1));
-                    if (!IsRelativeEntry(relative) || !IsRelativeEntry(layout)) Error(ERROR_INVALID_NAME);
-                    path = (listRoot / relative).native();
+                    auto entry = ParsePlanEntry(line);
+                    directory = entry.directory;
+                    path = (listRoot / entry.source).native();
+                    layout = std::move(entry.layout);
                 }
                 else path = DecodeLine(line);
                 if (!IsFilingListPath(path) || path.ends_with(L'\\')) Error(ERROR_INVALID_NAME);
@@ -1238,10 +1298,15 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
             {
                 transfer.Failure(path.empty() ? L"Invalid filing list row" : path, failure.code().value());
             }
+            if (!options.verifyOnly && options.overall && !line.starts_with("D\t"))
+            {
+                ++result.totals.scannedFiles;
+                options.overall(result.totals);
+            }
         }
         if (!reachedEnd && !cancelled()) transfer.Failure(source.native(), ERROR_READ_FAULT);
     }
-    else if (options.plan)
+    else if (!result.capacityBlocked && options.plan)
     {
         for (const auto& entry : *options.plan)
         {
@@ -1254,7 +1319,7 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
             }
         }
     }
-    else if (!cancelled())
+    else if (!result.capacityBlocked && !cancelled())
     {
         try { transfer.CopyFolder(source, job, folderName(), *jobPin); }
         catch (const std::system_error& failure) { transfer.Failure(source.native(), failure.code().value()); }
