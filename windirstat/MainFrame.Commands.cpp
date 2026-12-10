@@ -347,7 +347,7 @@ void CMainFrame::LayoutClient(const CRect& client)
     m_explorer.Activate(explorer);
     if (explorer)
         m_explorer.SetWindowPos(nullptr, x, actionsY, available,
-            std::max(0, client.bottom - actionsY - pad), position | SWP_SHOWWINDOW);
+            std::max(0, static_cast<int>(client.bottom) - actionsY - pad), position | SWP_SHOWWINDOW);
     else
     {
         m_explorer.ShowWindow(SW_HIDE);
