@@ -144,6 +144,31 @@ public static class WorkspaceUi {
     $scan = [WorkspaceUi]::GetDlgItem($window, 33010)
     $export = [WorkspaceUi]::GetDlgItem($window, 33011)
     Wait-For { [WorkspaceUi]::IsWindowVisible($scan) -and ![WorkspaceUi]::IsWindowEnabled($export) }
+    [void][WorkspaceUi]::SetWindowPos($window, [IntPtr]::Zero, 20, 20, 940, 725, 0x0014)
+    Save-WorkspacePreview 'first-launch.png'
+    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33002, [IntPtr]::Zero)
+    $live = [WorkspaceUi]::GetDlgItem($window, 33024)
+    $liveList = [WorkspaceUi]::GetDlgItem($live, 33202)
+    $livePeek = [WorkspaceUi]::GetDlgItem($live, 33203)
+    $liveAddress = [WorkspaceUi]::GetDlgItem($live, 33208)
+    $liveEdit = [WorkspaceUi]::GetDlgItem($live, 33230)
+    $liveMode = [WorkspaceUi]::GetDlgItem($live, 33205)
+    Wait-For {
+        [WorkspaceUi]::IsWindowVisible($liveList) -and
+        [int][WorkspaceUi]::Message($liveMode, 0x0147, [IntPtr]::Zero, [IntPtr]::Zero) -eq 3 -and
+        [int][WorkspaceUi]::Message($liveList, 0x1004, [IntPtr]::Zero, [IntPtr]::Zero) -gt 0
+    }
+    [void][WorkspaceUi]::PostMessage($live, 0x0111, [IntPtr]33208, $liveAddress)
+    Wait-For { [WorkspaceUi]::IsWindowVisible($liveEdit) }
+    [void][WorkspaceUi]::SetText($liveEdit, 0x000C, [IntPtr]::Zero, $source)
+    [void][WorkspaceUi]::PostMessage($liveEdit, 0x0100, [IntPtr]13, [IntPtr]1)
+    Wait-For {
+        (Get-ControlText $liveAddress) -eq $source -and
+        [int][WorkspaceUi]::Message($liveList, 0x1004, [IntPtr]::Zero, [IntPtr]::Zero) -eq 9 -and
+        [int][WorkspaceUi]::Message($livePeek, 0x1004, [IntPtr]::Zero, [IntPtr]::Zero) -eq 9
+    }
+    if ([WorkspaceUi]::IsWindowVisible([WorkspaceUi]::GetDlgItem($live, 33224))) { throw 'Live browsing unexpectedly exposes extraction.' }
+    Save-WorkspacePreview 'explorer-live.png'
     [void][WorkspaceUi]::PostMessage($window, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
     if (!$process.WaitForExit(10000)) { throw 'The empty workspace could not close.' }
 

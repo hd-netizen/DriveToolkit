@@ -371,6 +371,7 @@ public:
     inline static Setting<std::wstring> ReviewRulesPath{ L"Recovery", L"ReviewRulesPath", L"" };
     inline static Setting<std::wstring> LastFilingList{ L"Transfer", L"LastFilingList", L"" };
     inline static Setting<std::wstring> LastFilingRoot{ L"Transfer", L"LastFilingRoot", L"" };
+    inline static Setting<bool> CompactWorkspaceNav{ L"Appearance", L"CompactWorkspaceNav", false };
     inline static Setting<std::vector<std::wstring>> ExplorerRecent{ L"Explorer", L"RecentLocations" };
     inline static Setting<std::vector<std::wstring>> ExplorerBookmarks{ L"Explorer", L"Bookmarks" };
     inline static Setting<int> ExplorerTreeWidth{ L"Explorer", L"TreePercent", 18, 10, 45 };

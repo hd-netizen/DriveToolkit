@@ -5,7 +5,8 @@
 - Add Explorer forward navigation, editable in-inventory paths, bookmarks, recent folders and clearer selection terminology; retain one Explorer workspace without tabs.
 - Consolidate duplicated AI, random sampling and transfer verification menu entries when direct workspace shortcuts are available.
 - Save and reopen named selection baskets with exact path checks, undo the previous selection change and retain recent single-destination transfer jobs.
-- Show last transfer outcome and explicit verification scope.
+- Show last transfer outcome, destination capacity at copy confirmation and explicit verification scope.
+- Add compact navigation, a revise-sample loop, and live browsing smoke-test coverage.
 - Pending: Windows CI, manual Windows/USB validation, direct extraction selection in live mode, multi-root transfer, full job history and remaining UI refinements.
 
 ## DriveToolkit 2.6.1 prerelease

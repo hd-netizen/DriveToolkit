@@ -2003,6 +2003,7 @@ MessageResult CExplorerPane::LiveNotify(const NMHDR* info, LPARAM lParam)
                     ++m_liveGeneration[1]; m_livePending[1].reset(); m_liveFinished[1].reset();
                 }
                 m_liveRows[1].clear(); SetCount(m_peek.window, 0);
+                m_liveFolders[1] = entry.folder ? entry.path : std::filesystem::path(entry.path).parent_path().wstring();
                 SetWindowTextW(m_peekAddress, entry.name.c_str());
                 SetWindowTextW(m_peekText, entry.folder ? L"Linked or offline folder. Open explicitly to inspect." : FormatBytes(entry.bytes).c_str());
             }

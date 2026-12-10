@@ -78,6 +78,7 @@ class GeneralAuditDialog final : public CDialog
 {
 public:
     explicit GeneralAuditDialog(WindowRef parent) : CDialog(IDD_TOOLKIT_GENERAL_AUDIT, parent) {}
+    bool editing = false;
     DriveToolkit::GeneralAuditOptions options;
 
 protected:
@@ -92,7 +93,16 @@ protected:
         };
         add(IDC_TOOLKIT_AUDIT_METHOD, {L"Random percentage", L"Random fixed count", L"Systematic percentage", L"Systematic fixed count"});
         add(IDC_TOOLKIT_AUDIT_GROUP, {L"No grouping", L"Parent folder", L"Modification year", L"File extension", L"Custom folders"});
-        GetDlgItem(IDC_TOOLKIT_PARAMETER).SetText(L"20");
+        GetDlgItem(IDC_TOOLKIT_PARAMETER).SetText(editing ? std::to_wstring(options.amount) : L"20");
+        if (editing)
+        {
+            ::SendMessageW(GetDlgItem(IDC_TOOLKIT_AUDIT_METHOD).Handle(), CB_SETCURSEL, static_cast<WPARAM>(options.method), 0);
+            ::SendMessageW(GetDlgItem(IDC_TOOLKIT_AUDIT_GROUP).Handle(), CB_SETCURSEL, static_cast<WPARAM>(options.grouping), 0);
+            GetDlgItem(IDC_TOOLKIT_SEED).SetText(std::to_wstring(options.seed));
+            std::wstring folders;
+            for (const auto& folder : options.folders) { if (!folders.empty()) folders += L"|"; folders += folder; }
+            GetDlgItem(IDC_TOOLKIT_AUDIT_FOLDERS).SetText(folders);
+        }
         return CDialog::OnInitDialog();
     }
 
@@ -130,6 +140,7 @@ protected:
         options.grouping = static_cast<DriveToolkit::AuditGrouping>(grouping);
         options.amount = amount;
         options.seed = value;
+        options.folders.clear();
         if (options.grouping == DriveToolkit::AuditGrouping::CustomFolders)
         {
             const auto paths = GetDlgItem(IDC_TOOLKIT_AUDIT_FOLDERS).GetText();
@@ -273,7 +284,7 @@ void CMainFrame::LayoutClient(const CRect& client)
 {
     if (!m_advancedButton.Handle()) return CFrameWnd::LayoutClient(client);
     m_workspace = client;
-    const int gutter = ScaleForDpi(18), rail = std::min(ScaleForDpi(168), client.Width() / 3);
+    const int gutter = ScaleForDpi(18), rail = std::min(ScaleForDpi(COptions::CompactWorkspaceNav ? 76 : 168), client.Width() / 3);
     const int x = rail + gutter, top = client.top;
     const int height = client.Height();
     const int buttonHeight = std::clamp((height - ScaleForDpi(56)) / static_cast<int>(Workspaces.size()),
@@ -282,6 +293,9 @@ void CMainFrame::LayoutClient(const CRect& client)
 
     for (size_t i = 0; i < m_navigation.size(); ++i)
     {
+        const wchar_t* shortLabel = Workspaces[i].id == Analyzer ? L"Disk" : Workspaces[i].id == Explorer ? L"Files" : Workspaces[i].id == Transfer ? L"Copy" : L"Audit";
+        const auto title = COptions::CompactWorkspaceNav ? shortLabel : Workspaces[i].title;
+        if (m_navigation[i].GetText() != title) m_navigation[i].SetText(title);
         const int stackedY = top + ScaleForDpi(38) + static_cast<int>(i) * buttonHeight;
         const int y = Workspaces[i].id == Transfer ?
             std::max(stackedY, static_cast<int>(client.bottom) - gutter - buttonHeight) : stackedY;
@@ -509,7 +523,7 @@ void CMainFrame::ShowAdvancedMenu()
     auto resource = CMenu::LoadResource(IDR_WORKSPACE_ADVANCED);
     const auto menu = resource.GetSubMenu(0);
     if (menu == nullptr) return;
-    constexpr UINT exportReview = 33401, importReview = 33402, chooseRules = 33403, clearRules = 33404, backupStatus = 33406;
+    constexpr UINT exportReview = 33401, importReview = 33402, chooseRules = 33403, clearRules = 33404, backupStatus = 33406, compactNav = 33407;
     Localization::UpdateMenu(menu);
     const auto update = [this](this const auto& walk, MenuRef node) -> void
     {
@@ -530,9 +544,17 @@ void CMainFrame::ShowAdvancedMenu()
     if (!COptions::ReviewRulesPath.Obj().empty()) menu.Append(MF_STRING, clearRules, L"AI review · Use built-in rules");
     menu.Append(enabled, ID_TOOLKIT_COMPARE_SNAPSHOT, L"Compare with a saved snapshot…");
     menu.Append(enabled, backupStatus, L"Explorer · Load backup status report…");
+    menu.Append(MF_STRING | (COptions::CompactWorkspaceNav ? MF_CHECKED : 0), compactNav, L"Compact navigation");
     const auto anchor = m_advancedButton.GetWindowRect();
     const auto command = menu.ShowPopup(TPM_RETURNCMD | TPM_RIGHTALIGN | TPM_TOPALIGN | TPM_LEFTBUTTON,
         POINT{ anchor.right, anchor.bottom }, this);
+    if (command == compactNav)
+    {
+        COptions::CompactWorkspaceNav = !static_cast<bool>(COptions::CompactWorkspaceNav);
+        COptions::CompactWorkspaceNav.WritePersistedProperty();
+        UpdateLayout();
+        return;
+    }
     if (command == backupStatus)
     {
         const auto report = CDialog::PickFile(CDialog::FilePickerMode::Open, L"Backup reports (*.csv)|*.csv||", this);
@@ -990,9 +1012,13 @@ void CMainFrame::RunGeneralAudit()
         return;
     }
     GeneralAuditDialog dialog(this);
-    if (dialog.ShowModal() != IDOK) return;
     DriveToolkit::GeneralAuditPlan audit;
     std::wstring error;
+    for (;;)
+    {
+    if (dialog.ShowModal() != IDOK) return;
+    dialog.editing = true;
+    error.clear();
     CProgressDlg preview(0, CProgressDlg::Flags::None, this, [&](auto* progress)
     {
         try
@@ -1014,11 +1040,15 @@ void CMainFrame::RunGeneralAudit()
         FormatCount(audit.groups.size()), FormatCount(audit.excluded), dialog.options.seed, audit.examples);
     if (audit.selected == 0)
     {
-        ShowMessageBox(Handle(), detail, L"General Audit preview", MB_OK | MB_ICONINFORMATION);
+        if (ShowMessageBox(Handle(), detail + L"\n\nAdjust sampling settings?", L"General Audit preview", MB_YESNO | MB_ICONINFORMATION) == IDYES) continue;
         return;
     }
-    if (ShowMessageBox(Handle(), detail + L"\n\nExport this population and sample?", L"General Audit preview",
-        MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) return;
+    const auto answer = ShowMessageBox(Handle(), detail + L"\n\nYes: export sample. No: adjust settings. Cancel: exit.", L"General Audit preview",
+        MB_YESNOCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2);
+    if (answer == IDYES) break;
+    if (answer == IDNO) continue;
+    return;
+    }
     const auto lastList = std::filesystem::path(COptions::LastFilingList.Obj());
     const auto parent = CDialog::PickFolder(this, lastList.parent_path().wstring());
     if (!parent) return;
@@ -1196,10 +1226,20 @@ void CMainFrame::RunTransfer(bool verifyOnly, const std::wstring& resumeJob)
     const auto& source = fromFilingList ? m_filingList : folder;
     const auto method = resuming ? L"Resume job: " + resumeJob : fromFilingList ? L"Filing list: " + m_filingList :
         m_randomPercent ? std::format(L"Random sampling, about {}%", m_randomPercent) : L"Copy all";
-    const auto confirm = std::format(L"Source folder: {}\nMethod: {}\nDestination: {}\n\n{}", folder, method, destination,
+    auto confirm = std::format(L"Source folder: {}\nMethod: {}\nDestination: {}\n\n{}", folder, method, destination,
         resuming ? L"Resume this job and reverify existing output with SHA-256?" :
         L"Copy into a new folder here and verify files with SHA-256?");
-    if (!verifyOnly && ShowMessageBox(Handle(), confirm, L"Confirm copy", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
+    if (!verifyOnly)
+    {
+        ULARGE_INTEGER available{}, capacity{};
+        bool spaceKnown = false;
+        CProgressDlg(0, CProgressDlg::Flags::None, this, [&](auto*)
+        { spaceKnown = GetDiskFreeSpaceExW(destination.c_str(), &available, &capacity, nullptr) != FALSE; }).ShowModal();
+        if (spaceKnown) confirm += std::format(L"\n\nDestination: {} free of {}.", FormatBytes(available.QuadPart), FormatBytes(capacity.QuadPart));
+        else confirm += L"\n\nDestination free space could not be read; the copy engine will check again.";
+        confirm += L"\nThe engine checks the transfer plan and available capacity before copying. Original files are preserved.";
+        if (ShowMessageBox(Handle(), confirm, L"Confirm verified copy", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
+    }
     std::wstring reconciliation;
     if (verifyOnly)
     {
@@ -1427,7 +1467,7 @@ void CMainFrame::OnWorkspacePaint()
     CPaintDC dc(this);
     if (!m_scanButton.Handle()) return;
     const auto bounds = m_workspace;
-    const int rail = std::min(ScaleForDpi(168), bounds.Width() / 3);
+    const int rail = std::min(ScaleForDpi(COptions::CompactWorkspaceNav ? 76 : 168), bounds.Width() / 3);
     const int gap = ScaleForDpi(8), top = bounds.top, x = rail + ScaleForDpi(18);
     const int right = bounds.right - ScaleForDpi(18);
     dc.FillSolidRect(bounds, Surface(false));
@@ -1436,7 +1476,7 @@ void CMainFrame::OnWorkspacePaint()
 
     const HDC hdc = dc;
     const GdiObjectSelection navigationFont(hdc, GetAppFont(Handle()));
-    DrawWorkspaceText(hdc, CRect(ScaleForDpi(16), top + gap, rail - gap, top + ScaleForDpi(34)), L"DriveToolkit",
+    DrawWorkspaceText(hdc, CRect(ScaleForDpi(16), top + gap, rail - gap, top + ScaleForDpi(34)), COptions::CompactWorkspaceNav ? L"DT" : L"DriveToolkit",
         DarkMode::Color(DarkMode::ColorRole::WindowText));
     const GdiObjectSelection font(hdc, GetAppFont(Handle()));
     const auto text = DarkMode::Color(DarkMode::ColorRole::WindowText);
