@@ -282,7 +282,8 @@ void CExplorerPane::ResetInventory()
     ::KillTimer(Handle(), PeekTimer);
     ::KillTimer(Handle(), GalleryTimer);
     m_searchStack.clear();
-    m_searching = m_peekDirty = m_searchDebounced = false;
+    m_searching = m_peekDirty = m_searchDebounced = m_reviewing = false;
+    m_filter = {};
     m_main.rows.clear();
     m_peek.rows.clear();
     m_main.folder = m_peek.folder = nullptr;
@@ -302,6 +303,10 @@ void CExplorerPane::ResetInventory()
     if (m_main.window) DisplayRows(m_main);
     if (m_peek.window) DisplayRows(m_peek);
     m_peekGraph.Reset();
+    SetWindowTextW(m_address, Location(nullptr).c_str());
+    SetWindowTextW(m_matches, L"0 files");
+    ShowPeekSummary();
+    RefreshSelection();
 }
 
 void CExplorerPane::Layout()

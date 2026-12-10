@@ -61,6 +61,25 @@ public static class WorkspaceUi {
         IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll", EntryPoint = "SendMessageW", CharSet = CharSet.Unicode)] public static extern IntPtr SetText(
         IntPtr window, uint message, IntPtr wParam, string text);
+    private delegate bool EnumWindowsCallback(IntPtr window, IntPtr data);
+    [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent, EnumWindowsCallback visit, IntPtr data);
+    [DllImport("user32.dll")] private static extern IntPtr GetParent(IntPtr window);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(
+        IntPtr window, System.Text.StringBuilder name, int max);
+    public static IntPtr FolderNameEdit(IntPtr dialog) {
+        var found = IntPtr.Zero;
+        var name = new System.Text.StringBuilder(128);
+        EnumChildWindows(dialog, (window, data) => {
+            if (!IsWindowVisible(window) || !IsWindowEnabled(window)) return true;
+            GetClassName(window, name, name.Capacity);
+            if (name.ToString() != "Edit") return true;
+            GetClassName(GetParent(window), name, name.Capacity);
+            if (name.ToString() != "ComboBox") return true;
+            found = window;
+            return false;
+        }, IntPtr.Zero);
+        return found;
+    }
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
 }
 '@
@@ -230,6 +249,35 @@ public static class WorkspaceUi {
     Wait-For { [WorkspaceUi]::IsWindowVisible($gallery) -and [WorkspaceUi]::IsWindowEnabled($exportList) }
     Set-ExplorerCombo $view 33205 0
     Wait-For { [WorkspaceUi]::IsWindowVisible($details) -and [WorkspaceUi]::IsWindowEnabled($exportList) }
+    Send-ListKey $details 0x24
+    Wait-For { (Get-RowCount $peek) -eq 0 }
+    Send-ListKey $details 0x20
+    $filingDestination = Join-Path $fixture 'lists'
+    New-Item -ItemType Directory -Path $filingDestination | Out-Null
+    [void][WorkspaceUi]::PostMessage($explorer, 0x0111, [IntPtr]33224, $exportList)
+    Wait-For {
+        $picker = [WorkspaceUi]::FindWindowEx([IntPtr]::Zero, [IntPtr]::Zero, '#32770', 'WinDirStat')
+        $picker -ne [IntPtr]::Zero -and [WorkspaceUi]::FolderNameEdit($picker) -ne [IntPtr]::Zero
+    }
+    $picker = [WorkspaceUi]::FindWindowEx([IntPtr]::Zero, [IntPtr]::Zero, '#32770', 'WinDirStat')
+    [void][WorkspaceUi]::SetText([WorkspaceUi]::FolderNameEdit($picker), 0x000C, [IntPtr]::Zero, $filingDestination)
+    [void][WorkspaceUi]::PostMessage($picker, 0x0111, [IntPtr]1, [WorkspaceUi]::GetDlgItem($picker, 1))
+    Wait-For {
+        [WorkspaceUi]::FindWindowEx([IntPtr]::Zero, [IntPtr]::Zero, '#32770', 'Filing list saved') -ne [IntPtr]::Zero
+    }
+    $saved = [WorkspaceUi]::FindWindowEx([IntPtr]::Zero, [IntPtr]::Zero, '#32770', 'Filing list saved')
+    [void][WorkspaceUi]::PostMessage($saved, 0x0111, [IntPtr]1, [WorkspaceUi]::GetDlgItem($saved, 1))
+    $list = @(Get-ChildItem -LiteralPath $filingDestination -Filter 'Filing_List_*.tsv')
+    if ($list.Count -ne 1) { throw 'Explorer did not save exactly one timestamped filing list.' }
+    $records = @(Get-Content -LiteralPath $list[0].FullName -Encoding utf8)
+    if ($records[0] -cne 'DriveToolkit Filing List v3' -or !$records[1].StartsWith("root`tsource`t") -or
+        $records[-1] -cne 'DriveToolkit Filing List End') {
+        throw 'The Explorer filing list header, root metadata, or completion record is invalid.'
+    }
+    $expected = @("D`tEmpty folder", "D`tLarge folder") + @(1..2048 | ForEach-Object { "F`tLarge folder\Entry-{0:D4}.dat" -f $_ })
+    if (Compare-Object $expected $records[2..($records.Count - 2)] -CaseSensitive) {
+        throw 'The Explorer filing list did not match the exact checked folders and files.'
+    }
     [void][WorkspaceUi]::PostMessage($explorer, 0x0111, [IntPtr]33223, $clear)
     Wait-For { ![WorkspaceUi]::IsWindowEnabled($exportList) }
     [void][WorkspaceUi]::PostMessage($explorer, 0x0111, [IntPtr]33213, $toggleTree)
@@ -258,7 +306,7 @@ public static class WorkspaceUi {
     [void][WorkspaceUi]::SetWindowPos($window, [IntPtr]::Zero, 20, 20, 680, 530, 0x0014)
     Wait-For { [WorkspaceUi]::IsWindowVisible($details) -and ![WorkspaceUi]::IsWindowEnabled($exportList) }
     Save-WorkspacePreview 'explorer-compact.png'
-    Write-Host "Explorer: Details default, pinned Peek, keyboard extraction, pane toggles, 2,048 matches, deep Unicode names, Graph, Gallery and compact layout passed (DPI $([WorkspaceUi]::GetDpiForWindow($window)))."
+    Write-Host "Explorer: Details default, pinned Peek, keyboard extraction, exact filing list, pane toggles, 2,048 matches, deep Unicode names, Graph, Gallery and compact layout passed (DPI $([WorkspaceUi]::GetDpiForWindow($window)))."
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33001, $analyzer)
     Wait-For { [WorkspaceUi]::IsWindowVisible($scan) -and ![WorkspaceUi]::IsWindowVisible($extra) }
     [void][WorkspaceUi]::PostMessage($window, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
