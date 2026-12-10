@@ -19,7 +19,7 @@ enum Control
 };
 constexpr UINT_PTR SearchTimer = 1, PeekTimer = 2, GalleryTimer = 3, ColumnsTimer = 4;
 constexpr std::array columns{L"Name", L"Size", L"Modified", L"Files", L"Folders", L"Share", L"Type", L"Recovery", L"Backup", L"Path"};
-constexpr std::array initialWidths{235, 93, 145, 0, 0, 0, 0, 0, 0, 0};
+constexpr std::array initialWidths{170, 79, 119, 0, 0, 0, 0, 0, 0, 0};
 bool IsFolder(const CItem* item) { return item && item->IsTypeOrFlag(IT_DIRECTORY, IT_DRIVE, IT_MYCOMPUTER); }
 bool IsEntry(const CItem* item) { return IsFolder(item) || (item && item->IsTypeOrFlag(IT_FILE)); }
 std::wstring Location(const CItem* item)
@@ -209,7 +209,7 @@ void CExplorerPane::AddColumns(HWND window, bool peek)
     {
         LVCOLUMNW column{LVCF_TEXT | LVCF_WIDTH | LVCF_FMT};
         column.pszText = const_cast<wchar_t*>(columns[i]);
-        column.cx = ScaleForDpi(peek ? (i ? 84 : 160) : widths.size() == columns.size() ? widths[i] : initialWidths[i]);
+        column.cx = ScaleForDpi(peek ? (i ? 81 : 128) : widths.size() == columns.size() ? widths[i] : initialWidths[i]);
         column.fmt = i == 1 || (i >= 3 && i <= 5) ? LVCFMT_RIGHT : LVCFMT_LEFT;
         ListView_InsertColumn(window, i, &column);
     }
@@ -253,6 +253,7 @@ void CExplorerPane::Activate(bool active)
     if (!active)
     {
         ::KillTimer(Handle(), GalleryTimer);
+        m_peekGraph.CancelQueuedThumbnails();
         return;
     }
     RefreshInventory();
@@ -293,6 +294,7 @@ void CExplorerPane::ResetInventory()
     if (m_largeIcons) ImageList_SetImageCount(m_largeIcons, 2);
     m_galleryImages.clear();
     m_galleryRequests.clear();
+    m_galleryOrder.clear();
     m_treeItems.clear();
     m_pinned = false;
     SetWindowTextW(::GetDlgItem(Handle(), Pin), L"Pin");
@@ -341,7 +343,7 @@ void CExplorerPane::Layout()
     place(m_view, toolbarEnd + gap, 0, view, 6 * row);
     place(control(ToggleTree), toolbarEnd + view + 2 * gap, 0, toggle, row);
     place(control(TogglePeek), toolbarEnd + view + toggle + 3 * gap, 0, toggle, row);
-    const int filter = ScaleForDpi(63), scope = ScaleForDpi(105), counts = width > ScaleForDpi(620) ? ScaleForDpi(108) : 0;
+    const int filter = ScaleForDpi(63), scope = ScaleForDpi(105), counts = width > ScaleForDpi(410) ? ScaleForDpi(90) : 0;
     const int search = std::max(40, width - scope - 2 * filter - counts - 4 * gap);
     place(m_search, 0, row + gap, search, row);
     place(m_scope, search + gap, row + gap, scope, 6 * row);
@@ -479,6 +481,11 @@ void CExplorerPane::SetMain(CItem* folder, bool remember)
 {
     if (folder && !IsFolder(folder)) return;
     if (remember && m_mainFolder && m_mainFolder != folder) m_mainBack.push_back(m_mainFolder);
+    if (m_mainFolder != folder)
+    {
+        m_peekGraph.CancelQueuedThumbnails();
+        m_galleryRequests.clear();
+    }
     m_mainFolder = folder;
     m_reviewing = false;
     SyncTree();
@@ -809,19 +816,36 @@ int CExplorerPane::GalleryImage(const CItem& item)
         return generic;
     const auto path = item.GetPath();
     if (const auto found = m_galleryImages.find(path); found != m_galleryImages.end()) return found->second;
-    if (m_galleryImages.size() >= 128) return generic;
     if (const auto image = m_peekGraph.Thumbnail(path))
     {
         HBITMAP bitmap = nullptr;
         if (image->GetHBITMAP(Gdiplus::Color(255, 255, 255), &bitmap) == Gdiplus::Ok)
         {
-            const int index = ImageList_Add(m_largeIcons, bitmap, nullptr);
+            int index = -1;
+            if (m_galleryImages.size() < 128)
+                index = ImageList_Add(m_largeIcons, bitmap, nullptr);
+            else
+            {
+                const auto previous = m_galleryImages.find(m_galleryOrder.front());
+                if (ImageList_Replace(m_largeIcons, previous->second, bitmap, nullptr))
+                {
+                    index = previous->second;
+                    m_galleryImages.erase(previous);
+                    m_galleryOrder.pop_front();
+                }
+            }
             DeleteObject(bitmap);
-            if (index >= 0) { m_galleryImages.emplace(path, index); return index; }
+            if (index >= 0)
+            {
+                m_galleryImages.emplace(path, index);
+                m_galleryOrder.push_back(path);
+                return index;
+            }
         }
     }
-    if (m_galleryRequests.size() < 512 || m_galleryRequests.contains(path))
-        if (++m_galleryRequests[path] <= 8) m_galleryPending = true;
+    if (m_galleryRequests.size() >= 512 && !m_galleryRequests.contains(path))
+        m_galleryRequests.erase(m_galleryRequests.begin());
+    if (++m_galleryRequests[path] <= 8) m_galleryPending = true;
     if (m_galleryPending) ::SetTimer(Handle(), GalleryTimer, 180, nullptr);
     return generic;
 }
@@ -975,6 +999,7 @@ bool CExplorerPane::OnCommand(WPARAM wParam, LPARAM lParam)
         break;
     case SelectResults:
     {
+        if (m_searching || m_searchDebounced) break;
         auto menu = CMenu::CreatePopup();
         menu.Append(IsGraph() ? MF_STRING | MF_GRAYED : MF_STRING, 1, L"Check rows in the viewport");
         menu.Append(MF_STRING, 2, L"Check all matching rows");

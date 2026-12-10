@@ -190,6 +190,8 @@ public static class WorkspaceUi {
     $search = [WorkspaceUi]::GetDlgItem($explorer, 33207)
     $toggleTree = [WorkspaceUi]::GetDlgItem($explorer, 33213)
     $togglePeek = [WorkspaceUi]::GetDlgItem($explorer, 33214)
+    $pin = [WorkspaceUi]::GetDlgItem($explorer, 33219)
+    $clear = [WorkspaceUi]::GetDlgItem($explorer, 33223)
     $exportList = [WorkspaceUi]::GetDlgItem($explorer, 33224)
     function Get-RowCount([IntPtr]$list) {
         return [int][WorkspaceUi]::Message($list, 0x1004, [IntPtr]::Zero, [IntPtr]::Zero)
@@ -207,6 +209,29 @@ public static class WorkspaceUi {
         throw 'An empty extraction selection must not enable export.'
     }
     Save-WorkspacePreview 'explorer-details.png'
+    function Send-ListKey([IntPtr]$list, [int]$key) {
+        [void][WorkspaceUi]::PostMessage($list, 0x0100, [IntPtr]$key, [IntPtr]1)
+        [void][WorkspaceUi]::PostMessage($list, 0x0101, [IntPtr]$key, [IntPtr]1)
+    }
+    Send-ListKey $details 0x24
+    Wait-For { (Get-RowCount $peek) -eq 0 }
+    [void][WorkspaceUi]::PostMessage($explorer, 0x0111, [IntPtr]33219, $pin)
+    Wait-For { (Get-ControlText $pin) -eq 'Unpin' }
+    Send-ListKey $details 0x28
+    Wait-For { [int][WorkspaceUi]::Message($details, 0x100C, [IntPtr](-1), [IntPtr]1) -eq 1 }
+    if ((Get-RowCount $peek) -ne 0 -or [WorkspaceUi]::IsWindowEnabled($exportList)) {
+        throw 'Pinned Peek moved or browsing changed the extraction selection.'
+    }
+    [void][WorkspaceUi]::PostMessage($explorer, 0x0111, [IntPtr]33219, $pin)
+    Wait-For { (Get-RowCount $peek) -eq 2048 }
+    Send-ListKey $details 0x20
+    Wait-For { [WorkspaceUi]::IsWindowEnabled($exportList) }
+    Set-ExplorerCombo $view 33205 2
+    Wait-For { [WorkspaceUi]::IsWindowVisible($gallery) -and [WorkspaceUi]::IsWindowEnabled($exportList) }
+    Set-ExplorerCombo $view 33205 0
+    Wait-For { [WorkspaceUi]::IsWindowVisible($details) -and [WorkspaceUi]::IsWindowEnabled($exportList) }
+    [void][WorkspaceUi]::PostMessage($explorer, 0x0111, [IntPtr]33223, $clear)
+    Wait-For { ![WorkspaceUi]::IsWindowEnabled($exportList) }
     [void][WorkspaceUi]::PostMessage($explorer, 0x0111, [IntPtr]33213, $toggleTree)
     Wait-For { ![WorkspaceUi]::IsWindowVisible($tree) -and [WorkspaceUi]::IsWindowVisible($peek) }
     [void][WorkspaceUi]::PostMessage($explorer, 0x0111, [IntPtr]33214, $togglePeek)
@@ -233,7 +258,7 @@ public static class WorkspaceUi {
     [void][WorkspaceUi]::SetWindowPos($window, [IntPtr]::Zero, 20, 20, 680, 530, 0x0014)
     Wait-For { [WorkspaceUi]::IsWindowVisible($details) -and ![WorkspaceUi]::IsWindowEnabled($exportList) }
     Save-WorkspacePreview 'explorer-compact.png'
-    Write-Host "Explorer: Details default, Peek, pane toggles, 2,048 matches, deep Unicode names, Graph, Gallery and compact layout passed (DPI $([WorkspaceUi]::GetDpiForWindow($window)))."
+    Write-Host "Explorer: Details default, pinned Peek, keyboard extraction, pane toggles, 2,048 matches, deep Unicode names, Graph, Gallery and compact layout passed (DPI $([WorkspaceUi]::GetDpiForWindow($window)))."
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33001, $analyzer)
     Wait-For { [WorkspaceUi]::IsWindowVisible($scan) -and ![WorkspaceUi]::IsWindowVisible($extra) }
     [void][WorkspaceUi]::PostMessage($window, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)

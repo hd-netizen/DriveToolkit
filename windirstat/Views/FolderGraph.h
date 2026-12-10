@@ -39,6 +39,7 @@ public:
     std::function<void()> onExtractionChanged;
     std::function<void(const std::wstring&)> onFocus;
     std::shared_ptr<Gdiplus::Bitmap> Thumbnail(const std::wstring& path) { return GetThumbnail(path); }
+    void CancelQueuedThumbnails();
     bool HasFocusedFolder() const { return !m_scope.empty(); }
     static std::span<const RouteEntry> Routes();
 
@@ -60,11 +61,13 @@ private:
     CFolderGraph* m_sharedExtraction = nullptr;
     bool m_explorerInput = false;
     std::wstring m_focusedPath;
-    std::unordered_set<std::wstring> m_selection, m_excluded, m_hidden;
+    using SelectionPaths = std::unordered_set<std::wstring>;
+    SelectionPaths m_selection, m_excluded, m_otherSelection, m_otherExcluded, m_hidden;
     std::wstring m_selectionAnchor;
     std::optional<CRect> m_selectionBox;
     bool m_boxSelecting = false, m_subtractBox = false, m_moved = false;
     bool IsSelected(std::wstring_view path) const;
+    static bool MatchesSelection(std::wstring_view path, const SelectionPaths& included, const SelectionPaths& excluded);
     void SelectNode(const std::wstring& path, bool include);
     std::unordered_map<std::wstring, size_t> m_pageOffsets;
     std::vector<Node> m_nodes;
@@ -106,6 +109,7 @@ private:
     std::mutex m_thumbnailMutex;
     std::condition_variable_any m_thumbnailReady;
     std::deque<std::wstring> m_thumbnailQueue;
+    std::deque<std::wstring> m_thumbnailOrder;
     std::unordered_map<std::wstring, std::shared_ptr<Gdiplus::Bitmap>> m_thumbnails;
     std::jthread m_thumbnailWorker;
     bool OnMouseWheel(UINT keys, short delta, CPoint point);

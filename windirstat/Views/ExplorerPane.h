@@ -60,6 +60,7 @@ private:
     std::vector<SearchFrame> m_searchStack;
     std::unordered_map<CItem*, HTREEITEM> m_treeItems;
     std::unordered_map<std::wstring, int> m_galleryImages, m_galleryRequests;
+    std::deque<std::wstring> m_galleryOrder;
     std::wstring m_query;
     Filters m_filter;
     bool m_active = false, m_pinned = false, m_syncing = false, m_peekDirty = false, m_searching = false;

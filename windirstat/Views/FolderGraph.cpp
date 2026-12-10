@@ -53,12 +53,15 @@ void CFolderGraph::Reset()
     {
         const std::scoped_lock lock(m_thumbnailMutex);
         m_thumbnailQueue.clear();
+        m_thumbnailOrder.clear();
         m_thumbnails.clear();
     }
     m_scope.clear();
     m_focusedPath.clear();
     m_selection.clear();
     m_excluded.clear();
+    m_otherSelection.clear();
+    m_otherExcluded.clear();
     m_selectionAnchor.clear();
     m_hidden.clear();
     m_pageOffsets.clear();
@@ -88,6 +91,9 @@ void CFolderGraph::SetPhotoMode(bool photos)
 {
     if (m_photoMode == photos) return;
     m_photoMode = photos;
+    m_selection.swap(m_otherSelection);
+    m_excluded.swap(m_otherExcluded);
+    m_selectionAnchor.clear();
     m_contents.clear();
     ResetViewport();
 }
@@ -118,7 +124,7 @@ std::vector<const CItem*> CFolderGraph::AuditImages(const CItem& folder, unsigne
     std::vector<const CItem*> files;
     for (const auto* item : folder.GetChildren())
         if (IsPicture(*item) && !(item->GetAttributes() & FILE_ATTRIBUTE_REPARSE_POINT) &&
-            (!m_auditSelectionOnly || IsSelected(item->GetPath()))) files.push_back(item);
+            (!m_auditSelectionOnly || MatchesSelection(item->GetPath(), m_otherSelection, m_otherExcluded))) files.push_back(item);
     if (percentage < 100)
     {
         const auto count = (files.size() * percentage + 50) / 100;
@@ -143,18 +149,22 @@ CItem* CFolderGraph::Scope() const
 
 bool CFolderGraph::IsSelected(std::wstring_view path) const
 {
-    if (m_sharedExtraction) return m_sharedExtraction->IsSelected(path);
+    return m_sharedExtraction ? m_sharedExtraction->IsSelected(path) : MatchesSelection(path, m_selection, m_excluded);
+}
+
+bool CFolderGraph::MatchesSelection(std::wstring_view path, const SelectionPaths& included, const SelectionPaths& excluded)
+{
     while (!path.empty())
     {
-        if (m_selection.contains(std::wstring(path))) return true;
-        if (m_excluded.contains(std::wstring(path))) return false;
+        if (included.contains(std::wstring(path))) return true;
+        if (excluded.contains(std::wstring(path))) return false;
         const auto slash = path.find_last_of(L"\\/");
         if (slash == path.npos) break;
         const auto parent = path.substr(0, slash);
         if (parent.size() == 2 && path[1] == L':')
         {
             const auto drive = std::wstring(path.substr(0, 3));
-            return m_selection.contains(drive);
+            return included.contains(drive);
         }
         path = parent;
     }
@@ -338,7 +348,7 @@ int CFolderGraph::AddBranch(const CItem& item, int parent, int column, int& row,
             {
                 const auto kind = Kind(*child);
                 ++kinds[kind];
-                if (!m_photoMode || (kind == Pictures && (!m_auditSelectionOnly || IsSelected(child->GetPath())))) ranked.push_back(child);
+                if (!m_photoMode || (kind == Pictures && (!m_auditSelectionOnly || MatchesSelection(child->GetPath(), m_otherSelection, m_otherExcluded)))) ranked.push_back(child);
             }
         }
         const auto dominant = std::ranges::max_element(kinds);
@@ -557,13 +567,26 @@ std::shared_ptr<Gdiplus::Bitmap> CFolderGraph::GetThumbnail(const std::wstring& 
     const std::scoped_lock lock(m_thumbnailMutex);
     if (const auto it = m_thumbnails.find(path); it != m_thumbnails.end()) return it->second;
     if (m_thumbnailQueue.size() >= 64) return {};
-    if (m_thumbnails.size() >= 512) return {};
+    if (m_thumbnails.size() >= 512)
+    {
+        m_thumbnails.erase(m_thumbnailOrder.front());
+        m_thumbnailOrder.pop_front();
+    }
+    m_thumbnailOrder.push_back(path);
     m_thumbnails.emplace(path, nullptr);
     m_thumbnailQueue.push_back(path);
     if (!m_thumbnailWorker.joinable())
         m_thumbnailWorker = std::jthread([this, window = Handle()](std::stop_token stop) { LoadThumbnails(stop, window); });
     m_thumbnailReady.notify_one();
     return {};
+}
+
+void CFolderGraph::CancelQueuedThumbnails()
+{
+    const std::scoped_lock lock(m_thumbnailMutex);
+    for (const auto& path : m_thumbnailQueue) m_thumbnails.erase(path);
+    std::erase_if(m_thumbnailOrder, [this](const auto& path) { return !m_thumbnails.contains(path); });
+    m_thumbnailQueue.clear();
 }
 
 void CFolderGraph::LoadThumbnails(std::stop_token stop, HWND window)

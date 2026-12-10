@@ -2,7 +2,7 @@
 
 ## Inventory and selection
 
-WinDirStat's native window, Finder implementations and CItem tree provide the scan inventory. CWinDirStatModel owns the tree and labels opened snapshots in the workspace. Changing workspaces does not start a scan. Explorer's folder map keeps selection across workspace switches within one inventory. The detailed file list still has its own selection.
+WinDirStat's native window, Finder implementations and CItem tree provide the scan inventory. CWinDirStatModel owns the tree and labels opened snapshots in the workspace. Changing workspaces does not start a scan. Explorer uses virtual list controls for Details, Gallery, and Folder Peek. They share extraction rules with the folder map. A checked folder includes its descendants, and per-path exceptions preserve unchecked children. Browsing focus and native multi-row focus are independent of those rules. Search and Peek process inventory entries in bounded UI batches. Folder sizes and descendant counts come directly from the inventory. Gallery queues thumbnails only when its list requests them and checks live file attributes in the thumbnail worker before reading. Audit can sample the Explorer extraction population and has separate selection controls.
 
 Inventory reports and filing-list exports consume the settled tree on a worker. The report walker retains one frame per depth. Split CSV writers buffer rows, while the largest-file report uses a bounded heap. Exact relative paths within a stated root identify files in the AI Review Package. These identifiers can change when a file moves.
 
