@@ -236,6 +236,7 @@ public static class WorkspaceUi {
     Wait-For { (Get-RowCount $peek) -eq 2048 }
     Send-ListKey $details 0x20
     Wait-For { [WorkspaceUi]::IsWindowEnabled($exportList) }
+    Save-WorkspacePreview 'explorer-selection.png'
     Set-ExplorerCombo $view 33205 2
     Wait-For { [WorkspaceUi]::IsWindowVisible($gallery) -and [WorkspaceUi]::IsWindowEnabled($exportList) }
     Set-ExplorerCombo $view 33205 0

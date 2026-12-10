@@ -133,6 +133,44 @@ void PutIcon(HIMAGELIST images, SHSTOCKICONID id, UINT size)
         DestroyIcon(stock.hIcon);
     }
 }
+
+void PutExtractionIcon(HIMAGELIST images, int size, int state)
+{
+    const BITMAPINFO format{ .bmiHeader = { sizeof(BITMAPINFOHEADER), size, -size, 1, 32, BI_RGB } };
+    void* pixels = nullptr;
+    GdiObject color(CreateDIBSection(nullptr, &format, DIB_RGB_COLORS, &pixels, nullptr, 0));
+    if (!color) return;
+    auto* rgba = static_cast<std::uint32_t*>(pixels);
+    const int inset = std::max(2, size / 8);
+    const int end = size - inset - 1;
+    const int stride = (size + 15) / 16 * 2;
+    std::vector<BYTE> mask(static_cast<size_t>(size) * stride, 0xff);
+    for (int y = inset; y <= end; ++y)
+        for (int x = inset; x <= end; ++x)
+        {
+            if (!state && x > inset && x < end && y > inset && y < end) continue;
+            rgba[y * size + x] = state ? 0xff275a99 : 0xff707d8d;
+            mask[y * stride + x / 8] &= static_cast<BYTE>(~(0x80 >> (x % 8)));
+        }
+    if (state != 0)
+    {
+        const int left = size * 5 / 16, middle = size * 7 / 16, right = size * 11 / 16;
+        const int height = std::max(1, size / 9);
+        for (int x = left; x <= right; ++x)
+        {
+            const int y = state == 2 ? size / 2 : size * 10 / 16 - std::abs(x - middle);
+            for (int offset = 0; offset < height; ++offset) rgba[(y + offset) * size + x] = 0xffffffff;
+        }
+    }
+    GdiObject monochrome(CreateBitmap(size, size, 1, 1, mask.data()));
+    if (!monochrome) return;
+    ICONINFO info{TRUE, 0, 0, static_cast<HBITMAP>(monochrome.Handle()), static_cast<HBITMAP>(color.Handle())};
+    if (const auto icon = CreateIconIndirect(&info))
+    {
+        ImageList_AddIcon(images, icon);
+        DestroyIcon(icon);
+    }
+}
 }
 
 std::span<const RouteEntry> CExplorerPane::Routes()
@@ -179,7 +217,7 @@ bool CExplorerPane::Create(CWnd* parent, std::function<void(Action)> action)
     m_address = AddControl(WC_BUTTONW, L"Location", WS_TABSTOP | BS_PUSHBUTTON, Address);
     m_peekAddress = AddControl(WC_BUTTONW, L"Peek location", WS_TABSTOP | BS_PUSHBUTTON, PeekAddress);
     m_search = AddControl(WC_EDITW, L"", WS_TABSTOP | ES_AUTOHSCROLL, Search, WS_EX_CLIENTEDGE);
-    ::SendMessageW(m_search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Search names or paths"));
+    ::SendMessageW(m_search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Search files"));
     m_matches = AddControl(WC_STATICW, L"", SS_LEFT | SS_ENDELLIPSIS, 0);
     m_summary = AddControl(WC_STATICW, L"", SS_LEFT | SS_ENDELLIPSIS, 0);
     m_peekText = AddControl(WC_STATICW, L"", SS_LEFT | SS_NOPREFIX, 0);
@@ -211,42 +249,8 @@ bool CExplorerPane::Create(CWnd* parent, std::function<void(Action)> action)
         PutIcon(m_icons, id, SHGSI_SMALLICON);
         PutIcon(m_largeIcons, id, SHGSI_LARGEICON);
     }
-    m_states = ImageList_Create(iconSize, iconSize, ILC_COLOR24 | ILC_MASK, 3, 0);
-    HDC dc = CreateCompatibleDC(nullptr);
-    const BITMAPINFO format{ .bmiHeader = { sizeof(BITMAPINFOHEADER), iconSize, -iconSize, 1, 24, BI_RGB } };
-    void* pixels = nullptr;
-    const HBITMAP bitmap = CreateDIBSection(dc, &format, DIB_RGB_COLORS, &pixels, nullptr, 0);
-    const auto previous = SelectObject(dc, bitmap);
-    constexpr auto maskColor = RGB(255, 0, 255);
-    const CBrush mask(maskColor), accent(RGB(39, 90, 153));
-    const int inset = std::max(2, ScaleForDpi(2));
-    for (int state = 0; state < 3; ++state)
-    {
-        RECT rect{0, 0, iconSize, iconSize};
-        FillRect(dc, &rect, mask);
-        const auto outline = CreatePen(PS_SOLID, 1, state == 0 ? RGB(112, 125, 141) : RGB(39, 90, 153));
-        {
-            const GdiObjectSelection pen(dc, outline);
-            const GdiObjectSelection brush(dc, state == 0 ? GetStockObject(NULL_BRUSH) : static_cast<HBRUSH>(accent));
-            RoundRect(dc, inset, inset, iconSize - inset, iconSize - inset, inset + 1, inset + 1);
-        }
-        DeleteObject(outline);
-        if (state != 0)
-        {
-            const auto mark = CreatePen(PS_SOLID, std::max(1, ScaleForDpi(2)), RGB(255, 255, 255));
-            {
-                const GdiObjectSelection pen(dc, mark);
-                MoveToEx(dc, iconSize * 5 / 16, iconSize * 8 / 16, nullptr);
-                if (state == 1) LineTo(dc, iconSize * 7 / 16, iconSize * 10 / 16);
-                LineTo(dc, iconSize * 11 / 16, iconSize * (state == 1 ? 6 : 8) / 16);
-            }
-            DeleteObject(mark);
-        }
-        ImageList_AddMasked(m_states, bitmap, maskColor);
-    }
-    SelectObject(dc, previous);
-    DeleteObject(bitmap);
-    DeleteDC(dc);
+    m_states = ImageList_Create(iconSize, iconSize, ILC_COLOR32 | ILC_MASK, 3, 0);
+    for (int state = 0; state < 3; ++state) PutExtractionIcon(m_states, iconSize, state);
     TreeView_SetImageList(m_tree, m_icons, TVSIL_NORMAL);
     for (auto window : {m_main.window, m_peek.window, m_gallery})
     {
