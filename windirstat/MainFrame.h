@@ -261,7 +261,9 @@ public:
     bool ShowsExplorer() const;
     void SelectWorkspace(UINT page);
     void ShowAdvancedMenu();
-    void RunRetirementAssistant(bool importSelection);
+    enum class RetirementAction { ImportSelection, ExportTemplate, ExportReports };
+    void RunRetirementAssistant(RetirementAction action);
+    void ExportRecoveryTemplate() { RunRetirementAssistant(RetirementAction::ExportTemplate); }
     void ShowExplorerTab(FileTab tab);
     void OnUpdateWorkspaceTreemap(CCmdUI* action) const;
     void LayoutClient(const CRect& client) override;
@@ -468,6 +470,7 @@ inline std::span<const RouteEntry> CMainFrame::Routes()
         Route::Command<&OpenWorkspaceSearch>(ID_SEARCH),
         Route::Command<&RunGeneralAudit>(ID_TOOLKIT_GENERAL_AUDIT),
         Route::Command<&RunSnapshotComparison>(ID_TOOLKIT_COMPARE_SNAPSHOT),
+        Route::Command<&ExportRecoveryTemplate>(ID_TOOLKIT_RECOVERY_TEMPLATE),
         Route::Command<&OnWatcherStart>(ID_WATCHER_START),
         Route::Update<&OnUpdateWatcherStart>(ID_WATCHER_START),
         Route::Command<&OnWatcherPause>(ID_WATCHER_PAUSE),

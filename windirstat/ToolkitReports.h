@@ -79,6 +79,7 @@ struct RecoveryPreview
     SourceMetadataCheck live;
 };
 
+void ExportRecoveryTemplate(const std::wstring& root, const std::wstring& destination);
 RecoveryPreview PreviewRecoverySelection(const CItem& root, const std::wstring& filename, CProgressDlg* progress);
 
 enum class ReportResult { Complete, Partial, Cancelled };

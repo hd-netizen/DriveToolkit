@@ -390,8 +390,9 @@ void CMainFrame::ShowAdvancedMenu()
     update(menu);
     const UINT enabled = CWinDirStatModel::Get()->IsScanSettled() ? MF_STRING : MF_STRING | MF_GRAYED;
     menu.Append(MF_SEPARATOR, 0, nullptr);
-    menu.Append(enabled, exportReview, L"PC Retirement · Export AI Review Package…");
-    menu.Append(enabled, importReview, L"PC Retirement · Import recovery selection…");
+    menu.Append(enabled, ID_TOOLKIT_RECOVERY_TEMPLATE, L"Export recovery selection template…");
+    menu.Append(enabled, importReview, L"Import recovery selection…");
+    menu.Append(enabled, exportReview, L"PC Retirement · Export optional review reports…");
     menu.Append(MF_STRING, chooseRules, L"PC Retirement · Choose classification rules…");
     if (!COptions::ReviewRulesPath.Obj().empty()) menu.Append(MF_STRING, clearRules, L"PC Retirement · Use built-in rules");
     menu.Append(enabled, ID_TOOLKIT_COMPARE_SNAPSHOT, L"Compare with a saved snapshot…");
@@ -420,7 +421,7 @@ void CMainFrame::ShowAdvancedMenu()
     }
     if (command == exportReview || command == importReview)
     {
-        RunRetirementAssistant(command == importReview);
+        RunRetirementAssistant(command == importReview ? RetirementAction::ImportSelection : RetirementAction::ExportReports);
         return;
     }
     if (command == ID_FILE_SELECT || command == ID_LOAD_RESULTS || command == ID_REFRESH_ALL)
@@ -623,7 +624,7 @@ void CMainFrame::ExportFilingList(bool transfer)
     }
 }
 
-void CMainFrame::RunRetirementAssistant(bool importSelection)
+void CMainFrame::RunRetirementAssistant(RetirementAction action)
 {
     const auto* model = CWinDirStatModel::Get();
     if (!model->IsScanSettled()) return;
@@ -636,7 +637,25 @@ void CMainFrame::RunRetirementAssistant(bool importSelection)
     }
     const auto scope = root->GetPath();
     std::wstring error;
-    if (!importSelection)
+    if (action == RetirementAction::ExportTemplate)
+    {
+        const auto lastList = std::filesystem::path(COptions::LastFilingList.Obj());
+        const auto folder = CDialog::PickFolder(this, lastList.parent_path().wstring());
+        if (!folder) return;
+        const auto output = TimestampedPath(*folder, L"Recovery_Selection_Template_", L".tsv");
+        CProgressDlg(0, CProgressDlg::Flags::None, this, [&](auto*)
+        {
+            try { DriveToolkit::ExportRecoveryTemplate(scope, output); }
+            catch (const std::exception& failure) { error = Localization::ConvertToWideString(failure.what()); }
+        }).ShowModal();
+        if (!error.empty())
+            ShowMessageBox(Handle(), error, L"Recovery template failed", MB_OK | MB_ICONERROR);
+        else
+            ShowMessageBox(Handle(), output + L"\n\nSend this template with your saved inventory. Add the selected relative file paths before importing it here.",
+                L"Recovery template saved", MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+    if (action == RetirementAction::ExportReports)
     {
         const auto prompt = std::format(L"Inventory folder\n{}\n\nExport a review package with file and folder paths. "
             L"The package contains suggestions based on inventory metadata. Review it before sharing.", scope);

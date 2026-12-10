@@ -488,8 +488,7 @@ ReportResult ExportInventory(const CItem& root, const std::wstring& destination,
             "Retain the original storage until the backup has been independently checked.\n",
             JsonString(Utf8(root.GetPath())), Now(), incomplete ? "limited or incomplete" : "enumerated inventory",
             all.Rows(), recovery.Rows(), unclassified->Rows()));
-        WriteText(dir / L"Recovery_Selection.template.tsv", std::format("{}\nroot\t{}\n{}\n",
-            RecoverySelectionHeader, Utf8(root.GetPath()), RecoverySelectionFooter));
+        ExportRecoveryTemplate(root.GetPath(), (dir / L"Recovery_Selection.template.tsv").native());
     }
     if (Cancelled(progress)) return ReportResult::Cancelled;
 
@@ -500,6 +499,13 @@ ReportResult ExportInventory(const CItem& root, const std::wstring& destination,
         JsonString(options.aiReview ? "drivetoolkit-ai-review/1" : "drivetoolkit-inventory/1"),
         JsonString(Now()), incomplete, filtered, redact, limit, ReportsJson(reports)));
     return incomplete ? ReportResult::Partial : ReportResult::Complete;
+}
+
+void ExportRecoveryTemplate(const std::wstring& root, const std::wstring& destination)
+{
+    if (!IsFilingListPath(root)) throw std::invalid_argument("Choose a filesystem folder for the recovery selection.");
+    WriteText(Finder::MakeLongPathCompatible(destination), std::format("{}\nroot\t{}\n{}\n",
+        RecoverySelectionHeader, Utf8(root), RecoverySelectionFooter));
 }
 
 RecoveryPreview PreviewRecoverySelection(const CItem& root, const std::wstring& filename, CProgressDlg* progress)

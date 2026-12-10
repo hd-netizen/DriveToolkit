@@ -1,3 +1,8 @@
+## DriveToolkit 2.6.1 prerelease
+
+- Export a standalone recovery selection template and import AI-selected paths using a saved inventory.
+- Document the snapshot-first workflow for reviewing the directory on another computer.
+
 ## DriveToolkit 2.6.0 prerelease
 
 - Seal and resume scoped transfer plans. Add capacity checks, pause, progress, independent multi-destination jobs, and reconciliation reports.

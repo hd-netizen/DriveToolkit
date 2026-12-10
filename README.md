@@ -1,4 +1,4 @@
-# DriveToolkit 2.6
+# DriveToolkit 2.6.1
 
 DriveToolkit is a portable Windows disk inventory and data-discovery application based on WinDirStat. It uses the native scanner, treemap, directory tree, file statistics and search.
 
@@ -49,13 +49,24 @@ Open **Audit → Folder options → General Audit sampling**. Choose a fixed cou
 
 The preview reports population and sample counts and representative paths. The export saves the population, selected rows, stratum totals, seed, parameters, and the exact sample as a filing list. Open it in Transfer to verify the copied files and keep the transfer receipt with the audit package.
 
-## PC Retirement
+## Review an inventory on another computer
 
-1. Scan the old drive or open its saved inventory. For a scan with several roots, focus one filesystem folder in Explorer.
-2. Open **Advanced → PC Retirement · Export AI Review Package**. Start with `AI_Summary.md`. The complete inventory and heuristic suggestions contain real paths, so review them before sharing.
-3. Copy `Recovery_Selection.template.tsv` and insert exact relative file paths from the package. Under **Advanced → PC Retirement · Import recovery selection**, review match counts, live metadata differences, and examples, then save the matched filing list and open Transfer. Pick the destination and confirm the copy there.
+1. On the source computer, scan the whole drive or folder you want to review. In Disk Analyzer, choose **Save inventory**. The default TXT snapshot includes the recorded directory tree and file metadata. Choose CSV if the analysis tool expects a CSV extension.
+2. Send the snapshot to the analysis computer. It contains filenames, paths, sizes and modification times. File contents stay on the source computer. If the scan covered several roots, make one selection per root.
+3. Ask the analysis tool to return a UTF-8 recovery selection TSV. Optionally use **Advanced → Export recovery selection template** to supply the exact root and format. Keep the header, root line and footer below, with literal tabs as separators. Every `F` row must use a file path from the snapshot relative to the selected root.
+4. On the source computer, keep the same inventory open or reopen it. Use **Advanced → Import recovery selection**. Review the inventory matches and live metadata differences, then save the matched filing list and open **Transfer** to copy it.
 
-Use UTF-8 TSV. Preserve the first line, the `root` line and the last line of the template. Insert each selected file on a row starting with `F`, followed by a tab and the exact, unquoted `relative_path` from the package. Use Windows backslashes. Keep the original until an independent backup check confirms the data you need.
+For a source folder of `D:\Old PC`, a recovery selection could contain:
+
+```tsv
+DriveToolkit Recovery Selection v1
+root	D:\Old PC
+F	Documents\Tax\2024.pdf
+F	Photos\Family\IMG_0001.jpg
+DriveToolkit Recovery Selection End
+```
+
+The importer checks the returned paths against the open inventory and creates the transfer-ready filing list with the source folder’s identity. The **PC Retirement · Export optional review reports** command adds heuristic suggestions, summaries, and split tables for workflows that need them.
 
 Use **Advanced → PC Retirement · Choose classification rules** to add your own suggestions. Save a UTF-8 text file with the header `DriveToolkit Recovery Rules v1` and up to 128 tab-separated rules. Each row has a field, pattern, and reason. The fields are `extension` for an exact extension, `filename` for a filename substring, and `folder` for a relative parent-path substring. Matching ignores letter case. Rules add review suggestions based on inventory metadata.
 
