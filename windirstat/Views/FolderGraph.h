@@ -42,6 +42,7 @@ public:
     void SetExplorerInteractions(bool enabled) { m_explorerInput = enabled; }
     std::function<void()> onExtractionChanged;
     std::function<void(const std::wstring&)> onFocus;
+    std::function<bool(const CItem*)> isVisibleInExplorer;
     std::shared_ptr<Gdiplus::Bitmap> Thumbnail(const std::wstring& path) { return GetThumbnail(path); }
     void CancelQueuedThumbnails();
     bool HasFocusedFolder() const { return !m_scope.empty(); }

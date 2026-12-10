@@ -379,7 +379,7 @@ void CMainFrame::ShowAdvancedMenu()
     auto resource = CMenu::LoadResource(IDR_WORKSPACE_ADVANCED);
     const auto menu = resource.GetSubMenu(0);
     if (menu == nullptr) return;
-    constexpr UINT exportReview = 33401, importReview = 33402, chooseRules = 33403, clearRules = 33404, compare = 33405;
+    constexpr UINT exportReview = 33401, importReview = 33402, chooseRules = 33403, clearRules = 33404, compare = 33405, backupStatus = 33406;
     Localization::UpdateMenu(menu);
     const auto update = [this](this const auto& walk, MenuRef node) -> void
     {
@@ -395,10 +395,17 @@ void CMainFrame::ShowAdvancedMenu()
     menu.Append(MF_STRING, chooseRules, L"PC Retirement · Choose classification rules…");
     if (!COptions::ReviewRulesPath.Obj().empty()) menu.Append(MF_STRING, clearRules, L"PC Retirement · Use built-in rules");
     menu.Append(enabled, compare, L"Compare with a saved snapshot…");
+    menu.Append(enabled, backupStatus, L"Explorer · Load backup status report…");
     const auto anchor = m_advancedButton.GetWindowRect();
     const auto command = menu.ShowPopup(TPM_RETURNCMD | TPM_RIGHTALIGN | TPM_TOPALIGN | TPM_LEFTBUTTON,
         POINT{ anchor.right, anchor.bottom }, this);
     if (command == compare) { RunSnapshotComparison(); return; }
+    if (command == backupStatus)
+    {
+        const auto report = CDialog::PickFile(CDialog::FilePickerMode::Open, L"Backup reports (*.csv)|*.csv||", this);
+        if (report) LoadExplorerBackupStatus(*report);
+        return;
+    }
     if (command == chooseRules || command == clearRules)
     {
         if (command == clearRules) COptions::ReviewRulesPath = std::wstring{};
@@ -754,6 +761,28 @@ void CMainFrame::ChooseTransferMethod()
         m_randomPercent = percentage;
     }
     RefreshWorkspace();
+}
+
+void CMainFrame::LoadExplorerBackupStatus(const std::wstring& report)
+{
+    DriveToolkit::BackupStatuses statuses;
+    std::wstring error;
+    CProgressDlg read(0, CProgressDlg::Flags::None, this, [&](auto* progress)
+    {
+        try { statuses = DriveToolkit::ReadBackupStatuses(report, progress); }
+        catch (const std::exception& failure) { error = Localization::ConvertToWideString(failure.what()); }
+    });
+    read.ShowModal();
+    if (read.WasCancelled()) return;
+    if (!error.empty())
+        ShowMessageBox(Handle(), error, L"Load backup status failed", MB_OK | MB_ICONERROR);
+    else
+    {
+        SelectWorkspace(Explorer);
+        m_explorer.SetBackupStatuses(std::move(statuses));
+        ShowMessageBox(Handle(), L"Use the Backup column or the backup: filter to see the recorded results.",
+            L"Backup status loaded", MB_OK | MB_ICONINFORMATION);
+    }
 }
 
 void CMainFrame::RunSnapshotComparison()

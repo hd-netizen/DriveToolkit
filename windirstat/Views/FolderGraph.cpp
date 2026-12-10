@@ -395,6 +395,7 @@ int CFolderGraph::AddBranch(const CItem& item, int parent, int column, int& row,
     const std::unordered_set<const CItem*> visibleSamples(sampled.begin(), sampled.end());
     for (const auto* child : ranked)
     {
+        if (m_explorerInput && isVisibleInExplorer && !isVisibleInExplorer(child)) continue;
         if (!m_hidden.empty() && IsFolder(*child) && m_hidden.contains(child->GetPath())) continue;
         if (m_photoMode && m_preview && !IsFolder(*child) && !visibleSamples.contains(child)) continue;
         if (m_nodes.size() >= 10000) break;

@@ -3,6 +3,7 @@
 #pragma once
 
 #include "FolderGraph.h"
+#include "ToolkitReports.h"
 #include <map>
 
 class CExplorerPane final : public MessageTarget<CExplorerPane, CWnd>
@@ -16,6 +17,7 @@ public:
     void ResetInventory();
     void RefreshInventory();
     void RefreshTheme();
+    void SetBackupStatuses(DriveToolkit::BackupStatuses statuses);
     void FocusSearch();
     bool IsGraph() const { return m_mode == 1; }
     CItem* Folder() const { return m_mainFolder; }
@@ -34,7 +36,7 @@ private:
     struct SearchFrame { CItem* folder; size_t next = 0; };
     struct Filters
     {
-        std::wstring name, extension, category;
+        std::wstring name, extension, category, folder, backup;
         std::uint64_t minBytes = 0, maxBytes = UINT64_MAX;
         std::wstring modifiedAfter, modifiedBefore;
         int selected = 0;
@@ -62,6 +64,9 @@ private:
     std::unordered_map<std::wstring, int> m_galleryImages, m_galleryRequests;
     std::deque<std::wstring> m_galleryOrder;
     std::wstring m_query;
+    DriveToolkit::BackupStatuses m_backup;
+    std::unordered_set<const CItem*> m_filteredGraph;
+    bool m_filterGraph = false;
     Filters m_filter;
     bool m_active = false, m_pinned = false, m_syncing = false, m_peekDirty = false, m_searching = false;
     bool m_galleryPending = false, m_reviewing = false, m_searchDebounced = false;
@@ -79,6 +84,8 @@ private:
     void StartSearch();
     void SearchBatch();
     bool Matches(const CItem& item) const;
+    DriveToolkit::BackupStatus Backup(const CItem& item) const;
+    void RefreshGraphScope();
     void DisplayRows(FileList& list, bool preserveFocus = false);
     void Sort(FileList& list);
     void BrowseBreadcrumb(bool right);

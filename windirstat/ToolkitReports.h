@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <map>
+#include <unordered_map>
 #include <string>
 #include <vector>
 #include "TransferFiles.h"
@@ -65,6 +66,10 @@ struct PhotoAuditCounts
     std::uint64_t selected = 0;
     std::uint64_t singletonFolders = 0;
 };
+
+enum class BackupStatus { Unknown, Verified, Changed, Missing, Failed, Mixed };
+using BackupStatuses = std::unordered_map<std::wstring, BackupStatus>;
+BackupStatuses ReadBackupStatuses(const std::wstring& report, CProgressDlg* progress);
 
 struct RecoveryPreview
 {

@@ -245,6 +245,7 @@ public:
     void ExportPhotoFilingList();
     void RunGeneralAudit();
     void RunSnapshotComparison();
+    void LoadExplorerBackupStatus(const std::wstring& report);
     void RememberFilingList(const std::wstring& root, const std::wstring& path);
     void ChooseTransferMethod();
     std::wstring m_transferSource, m_transferTarget, m_filingList;

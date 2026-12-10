@@ -556,6 +556,43 @@ ReportResult ExportFilingList(std::vector<CItem*> roots, const std::wstring& sco
     return limited ? ReportResult::Partial : ReportResult::Complete;
 }
 
+BackupStatuses ReadBackupStatuses(const std::wstring& report, CProgressDlg* progress)
+{
+    std::ifstream input(report, std::ios::binary);
+    std::string row;
+    if (!std::getline(input, row) || row != "status,source,destination,bytes,sha256,windows_error,reason")
+        throw std::runtime_error("Choose a DriveToolkit reconciliation or transfer CSV report.");
+    BackupStatuses result;
+    bool completed = false;
+    while (!Cancelled(progress) && std::getline(input, row))
+    {
+        if (row.size() > 262144 || completed) throw std::runtime_error("The backup report contains invalid rows.");
+        if (row == "completed,,,,,," || row == "completed_with_errors,,,,,,") { completed = true; continue; }
+        const auto comma = row.find(',');
+        if (comma == row.npos) throw std::runtime_error("The backup report contains an incomplete row.");
+        const auto status = std::string_view(row).substr(0, comma);
+        BackupStatus value;
+        if (status == "verified" || status == "already_verified") value = BackupStatus::Verified;
+        else if (status == "changed") value = BackupStatus::Changed;
+        else if (status == "missing") value = BackupStatus::Missing;
+        else if (status == "failed") value = BackupStatus::Failed;
+        else continue;
+        if (comma + 1 >= row.size() || row[comma + 1] != '"')
+            throw std::runtime_error("The backup report has an invalid source field.");
+        // Windows filesystem paths cannot contain quotation marks, so the next quote ends a path field.
+        const auto end = row.find('"', comma + 2);
+        if (end == row.npos || end + 1 == row.size() || row[end + 1] != ',')
+            throw std::runtime_error("The backup report has an invalid source field.");
+        const auto path = Localization::ConvertToWideString(row.substr(comma + 2, end - comma - 2));
+        if (!IsFilingListPath(path)) continue;
+        auto [entry, inserted] = result.try_emplace(Finder::MakeLongPathCompatible(path), value);
+        if (!inserted && entry->second != value) entry->second = BackupStatus::Mixed;
+    }
+    if (Cancelled(progress)) return {};
+    if (input.bad() || !completed) throw std::runtime_error("The backup report is incomplete or was cancelled.");
+    return result;
+}
+
 bool ExportSnapshotComparison(const CItem& current, const std::wstring& baseline, const std::wstring& destination,
     CProgressDlg* progress)
 {

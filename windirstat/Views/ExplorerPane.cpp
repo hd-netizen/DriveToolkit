@@ -22,6 +22,8 @@ constexpr std::array columns{L"Name", L"Size", L"Modified", L"Files", L"Folders"
 constexpr std::array initialWidths{170, 79, 119, 0, 0, 0, 0, 0, 0, 0};
 bool IsFolder(const CItem* item) { return item && item->IsTypeOrFlag(IT_DIRECTORY, IT_DRIVE, IT_MYCOMPUTER); }
 bool IsEntry(const CItem* item) { return IsFolder(item) || (item && item->IsTypeOrFlag(IT_FILE)); }
+constexpr std::array backupLabels{L"Unknown", L"Verified", L"Changed", L"Missing", L"Failed", L"Mixed"};
+
 std::wstring Location(const CItem* item)
 {
     if (!item) return L"Open or scan an inventory";
@@ -271,6 +273,7 @@ bool CExplorerPane::Create(CWnd* parent, std::function<void(Action)> action)
     m_peekGraph.SetExplorerInteractions(true);
     m_peekGraph.onExtractionChanged = [this] { RefreshSelection(); };
     m_graph.onExtractionChanged = [this] { if (m_active) RefreshSelection(); };
+    m_graph.isVisibleInExplorer = [this](const CItem* item) { return !m_filterGraph || m_filteredGraph.contains(item); };
     m_graph.onFocus = [this](const std::wstring& path)
     {
         if (!m_active || m_pinned || !m_root) return;
@@ -336,7 +339,7 @@ void CExplorerPane::Activate(bool active)
         return;
     }
     RefreshInventory();
-    if (IsGraph()) m_graph.SetScope(m_mainFolder);
+    RefreshGraphScope();
     RefreshSelection();
     Layout();
 }
@@ -365,6 +368,9 @@ void CExplorerPane::ResetInventory()
     ::KillTimer(Handle(), PeekTimer);
     ::KillTimer(Handle(), GalleryTimer);
     m_searchStack.clear();
+    m_filterGraph = false;
+    m_filteredGraph.clear();
+    m_backup.clear();
     m_searching = m_peekDirty = m_searchDebounced = m_reviewing = false;
     m_filter = {};
     m_main.rows.clear();
@@ -595,7 +601,7 @@ void CExplorerPane::SetMain(CItem* folder, bool remember)
     SyncTree();
     SetWindowTextW(m_address, Breadcrumb(folder).c_str());
     if (!m_pinned) SetPeek(folder);
-    if (IsGraph()) m_graph.SetScope(folder);
+    RefreshGraphScope();
     StartSearch();
 }
 
@@ -672,6 +678,8 @@ void CExplorerPane::StartSearch()
         if (value.empty()) { m_filter.name += (m_filter.name.empty() ? L"" : L" ") + word; continue; }
         if (key == L"ext") m_filter.extension = value.starts_with(L'.') ? value.substr(1) : value;
         else if (key == L"type") m_filter.category = value;
+        else if (key == L"folder") m_filter.folder = value;
+        else if (key == L"backup") m_filter.backup = value;
         else if (key == L"min") m_filter.minBytes = bytes(value).value_or(0);
         else if (key == L"max") m_filter.maxBytes = bytes(value).value_or(UINT64_MAX);
         else if (key == L"after") m_filter.modifiedAfter = value;
@@ -698,6 +706,12 @@ bool CExplorerPane::Matches(const CItem& item) const
     const auto size = item.GetSizeLogical();
     if (size < m_filter.minBytes || size > m_filter.maxBytes) return false;
     if (!m_filter.category.empty() && TextOrder(Category(item), m_filter.category)) return false;
+    if (!m_filter.folder.empty())
+    {
+        const auto* folder = IsFolder(&item) ? &item : item.GetParent();
+        if (!folder || !MakeLower(folder->GetPath()).contains(m_filter.folder)) return false;
+    }
+    if (!m_filter.backup.empty() && TextOrder(backupLabels[static_cast<size_t>(Backup(item))], m_filter.backup)) return false;
     if (m_filter.selected)
     {
         const bool selected = m_graph.ExtractionState(item) != 1;
@@ -711,6 +725,24 @@ bool CExplorerPane::Matches(const CItem& item) const
             (!m_filter.modifiedBefore.empty() && date > m_filter.modifiedBefore)) return false;
     }
     return true;
+}
+
+DriveToolkit::BackupStatus CExplorerPane::Backup(const CItem& item) const
+{
+    if (m_backup.empty() || !item.IsTypeOrFlag(IT_FILE)) return DriveToolkit::BackupStatus::Unknown;
+    const auto found = m_backup.find(Finder::MakeLongPathCompatible(item.GetPath()));
+    return found == m_backup.end() ? DriveToolkit::BackupStatus::Unknown : found->second;
+}
+
+void CExplorerPane::SetBackupStatuses(DriveToolkit::BackupStatuses statuses)
+{
+    m_backup = std::move(statuses);
+    if (m_active) StartSearch();
+}
+
+void CExplorerPane::RefreshGraphScope()
+{
+    if (IsGraph()) m_graph.SetScope(m_filterGraph && m_searchScope == 2 ? m_root : m_mainFolder);
 }
 
 void CExplorerPane::SearchBatch()
@@ -735,6 +767,13 @@ void CExplorerPane::SearchBatch()
     m_searching = false;
     Sort(m_main);
     DisplayRows(m_main);
+    m_filterGraph = !m_query.empty();
+    m_filteredGraph.clear();
+    if (m_filterGraph)
+        for (const auto* item : m_main.rows)
+            for (auto* node = item; node && m_filteredGraph.insert(node).second; node = node->GetParent()) {}
+    RefreshGraphScope();
+    m_graph.Invalidate(false);
     const auto files = std::ranges::count_if(m_main.rows, [](const CItem* item) { return !IsFolder(item); });
     SetWindowTextW(m_matches, std::format(L"{} files", FormatCount(files)).c_str());
 }
@@ -768,6 +807,7 @@ void CExplorerPane::Sort(FileList& list)
         case 3: order = compare(left->GetFilesCount(), right->GetFilesCount()); break;
         case 4: order = compare(left->GetFoldersCount(), right->GetFoldersCount()); break;
         case 6: case 7: order = TextOrder(Category(*left), Category(*right)); break;
+        case 8: order = compare(Backup(*left), Backup(*right)); break;
         case 9: order = left->ComparePath(right); break;
         }
         if (!order) order = TextOrder(left->GetNameView(), right->GetNameView());
@@ -817,8 +857,9 @@ void CExplorerPane::ShowFilters()
         L"Add filters separated by spaces. Examples\n"
         L"ext:pdf    type:document    min:1024    max:5000000\n"
         L"after:2025-01-01    before:2026-01-01\n"
-        L"checked:yes    checked:no    recovery:suggested\n\n"
-        L"Sizes are bytes. Recovery suggestions use file types. Backup status needs a reconciliation report.",
+        L"checked:yes    checked:no    recovery:suggested\n"
+        L"folder:Archive    backup:verified    backup:missing\n\n"
+        L"Sizes are bytes. Backup states come from a loaded reconciliation or transfer report.",
         L"Explorer search filters", MB_OK | MB_ICONINFORMATION);
     FocusSearch();
 }
@@ -1038,7 +1079,7 @@ bool CExplorerPane::OnCommand(WPARAM wParam, LPARAM lParam)
         {
             m_mode = static_cast<int>(::SendMessageW(m_view, CB_GETCURSEL, 0, 0));
             if (m_reviewing) { m_reviewing = false; SetMain(m_mainFolder, false); }
-            if (IsGraph()) m_graph.SetScope(m_mainFolder);
+            RefreshGraphScope();
             if (m_action) m_action(Action::Layout);
             Layout();
             return true;
@@ -1209,7 +1250,7 @@ MessageResult CExplorerPane::OnNotify(WPARAM wParam, LPARAM lParam)
                 break;
             case 6: value = Category(item); break;
             case 7: if (!IsFolder(&item) && Category(item) != L"Other") value = L"Suggested"; break;
-            case 8: value = L"—"; break;
+            case 8: if (!IsFolder(&item)) value = backupLabels[static_cast<size_t>(Backup(item))]; break;
             case 9: value = item.GetPath(); break;
             }
             wcsncpy_s(cell.pszText, static_cast<size_t>(cell.cchTextMax), value.c_str(), _TRUNCATE);
