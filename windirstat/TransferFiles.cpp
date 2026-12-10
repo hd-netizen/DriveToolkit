@@ -1343,6 +1343,56 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
     return result;
 }
 
+SourceMetadataCheck CompareSourceMetadata(const std::wstring& root, const std::vector<ExpectedSourceFile>& files,
+    const std::function<bool()>& cancelled)
+{
+    SourceMetadataCheck result;
+    if (files.empty() || cancelled()) return result;
+    std::vector<Handle> rootPins;
+    std::wstring scope;
+    try
+    {
+        rootPins = OpenTransferFolder(root, "source");
+        scope = Canonical(rootPins.back());
+    }
+    catch (const std::system_error&)
+    {
+        result.unavailable = files.size();
+        return result;
+    }
+    for (const auto& expected : files)
+    {
+        if (cancelled()) break;
+        try
+        {
+            const auto path = LongPath(expected.path);
+            const auto pins = PinDirectories(path.parent_path());
+            if (!WithinPath(Canonical(pins.back()), scope, false)) Error(ERROR_BAD_PATHNAME);
+            WIN32_FILE_ATTRIBUTE_DATA current{};
+            if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &current)) Error();
+            constexpr DWORD deferred = FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
+            if (current.dwFileAttributes & (deferred | FILE_ATTRIBUTE_REPARSE_POINT))
+            {
+                ++result.unavailable;
+                continue;
+            }
+            const auto size = (static_cast<std::uint64_t>(current.nFileSizeHigh) << 32) | current.nFileSizeLow;
+            const auto time = std::bit_cast<std::uint64_t>(current.ftLastWriteTime);
+            if ((current.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || size != expected.logicalBytes ||
+                (expected.modifiedTicks && time / 10'000'000 != expected.modifiedTicks / 10'000'000))
+                ++result.changed;
+            else ++result.unchanged;
+        }
+        catch (const std::system_error& failure)
+        {
+            if (failure.code().value() == ERROR_FILE_NOT_FOUND || failure.code().value() == ERROR_PATH_NOT_FOUND)
+                ++result.missing;
+            else ++result.unavailable;
+        }
+    }
+    return result;
+}
+
 TextPreview ReadTextPreview(const std::wstring& filename)
 {
     const auto path = LongPath(filename);

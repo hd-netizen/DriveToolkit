@@ -522,6 +522,16 @@ void CheckTransfer(const std::wstring& fixture)
             "UTF-8 preview reads at most 64 KiB");
         Require(fs::file_size(path) == text.size(), "preview leaves input unchanged");
     });
+    Test("recovery preview separates changed, missing and unreachable live entries", [&]
+    {
+        const auto original = ReadFileTimes(OpenFixture(chosen.wstring(), "fixture metadata", FILE_READ_ATTRIBUTES));
+        const auto checked = DriveToolkit::CompareSourceMetadata(source.wstring(),
+            {{chosen.wstring(), bytes.size(), std::bit_cast<std::uint64_t>(original[1])}, {omitted.wstring(), 1, 0},
+             {(source / L"not-present.txt").wstring(), 1, 0}, {(base / L"outside.jpg").wstring(), bytes.size(), 0}},
+            [] { return false; });
+        Require(checked.unchanged == 1 && checked.changed == 1 && checked.missing == 1 && checked.unavailable == 1,
+            "live preflight respects source containment and compares metadata");
+    });
     Test("external recovery selection accepts relative files and rejects traversal", [&]
     {
         const auto input = base / L"external-selection.tsv";

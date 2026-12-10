@@ -53,7 +53,7 @@ The preview reports population and sample counts and representative paths. The e
 
 1. Scan the old drive or open its saved inventory. For a scan with several roots, focus one filesystem folder in Explorer.
 2. Open **Advanced → PC Retirement · Export AI Review Package**. Start with `AI_Summary.md`. The complete inventory and heuristic suggestions contain real paths, so review them before sharing.
-3. Copy `Recovery_Selection.template.tsv` and insert exact relative file paths from the package. Under **Advanced → PC Retirement · Import recovery selection**, review match counts and examples, then save the matched filing list and open Transfer. Pick the destination and confirm the copy there.
+3. Copy `Recovery_Selection.template.tsv` and insert exact relative file paths from the package. Under **Advanced → PC Retirement · Import recovery selection**, review match counts, live metadata differences, and examples, then save the matched filing list and open Transfer. Pick the destination and confirm the copy there.
 
 Use UTF-8 TSV. Preserve the first line, the `root` line and the last line of the template. Insert each selected file on a row starting with `F`, followed by a tab and the exact, unquoted `relative_path` from the package. Use Windows backslashes. Keep the original until an independent backup check confirms the data you need.
 

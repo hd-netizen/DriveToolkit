@@ -508,6 +508,7 @@ RecoveryPreview PreviewRecoverySelection(const CItem& root, const std::wstring& 
     const auto scope = std::filesystem::path(root.GetPath());
     CItem::ChildNameIndex index;
     std::unordered_set<const CItem*> seen;
+    std::vector<ExpectedSourceFile> expected;
     VisitRecoverySelection(filename, scope.native(), [&](std::wstring relative)
     {
         const auto path = (scope / relative).native();
@@ -522,7 +523,9 @@ RecoveryPreview PreviewRecoverySelection(const CItem& root, const std::wstring& 
         if (result.matched.size() < 5) result.matchedExamples += L"\n" + relative;
         result.bytes += item->GetSizeLogical();
         result.matched.push_back({path, {}});
+        expected.push_back({path, item->GetSizeLogical(), std::bit_cast<std::uint64_t>(item->GetLastChange())});
     }, [progress] { return Cancelled(progress); });
+    result.live = CompareSourceMetadata(scope.native(), expected, [progress] { return Cancelled(progress); });
     return result;
 }
 

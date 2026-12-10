@@ -680,8 +680,10 @@ void CMainFrame::RunRetirementAssistant(bool importSelection)
         return;
     }
     const auto review = std::format(L"Inventory folder\n{}\n\nMatched {} files ({} logical bytes)\n"
-        L"Unmatched {}\nDuplicate rows {}{}{}{}{}", scope, preview.matched.size(), preview.bytes,
-        preview.unmatched, preview.duplicates, preview.matchedExamples.empty() ? L"" : L"\n\nMatched examples",
+        L"Unmatched {}\nDuplicate rows {}\n\nLive metadata · {} unchanged · {} changed · {} missing · {} unavailable{}{}{}{}",
+        scope, preview.matched.size(), preview.bytes, preview.unmatched, preview.duplicates,
+        preview.live.unchanged, preview.live.changed, preview.live.missing, preview.live.unavailable,
+        preview.matchedExamples.empty() ? L"" : L"\n\nMatched examples",
         preview.matchedExamples, preview.unmatchedExamples.empty() ? L"" : L"\n\nUnmatched examples",
         preview.unmatchedExamples);
     if (preview.matched.empty())

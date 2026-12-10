@@ -76,6 +76,7 @@ struct RecoveryPreview
     std::vector<PlannedCopy> matched;
     std::uint64_t bytes = 0, unmatched = 0, duplicates = 0;
     std::wstring matchedExamples, unmatchedExamples;
+    SourceMetadataCheck live;
 };
 
 RecoveryPreview PreviewRecoverySelection(const CItem& root, const std::wstring& filename, CProgressDlg* progress);

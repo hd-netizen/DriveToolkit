@@ -71,6 +71,18 @@ struct TransferOptions
     std::function<void(const TransferTotals&)> overall;
 };
 
+struct ExpectedSourceFile
+{
+    std::wstring path;
+    std::uint64_t logicalBytes, modifiedTicks;
+};
+struct SourceMetadataCheck
+{
+    std::uint64_t unchanged = 0, missing = 0, changed = 0, unavailable = 0;
+};
+SourceMetadataCheck CompareSourceMetadata(const std::wstring& root, const std::vector<ExpectedSourceFile>& files,
+    const std::function<bool()>& cancelled);
+
 struct TextPreview
 {
     std::wstring text;
