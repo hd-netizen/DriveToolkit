@@ -25,3 +25,8 @@ The Windows workflow by default uses 100,000 empty files in folders of 1,000 ent
 Keep publishing passing builds as prereleases. Before declaring a stable release, validate on clean Windows 10 and 11 systems and physical USB and SD media. Test disconnect and reconnection, NTFS, FAT32, exFAT, OneDrive hydrated and online-only files, restricted SMB shares, long paths, Unicode, access-denied directories, junctions, symlinks and hard links. Exercise keyboard navigation and verify controls at 100%, 125%, 150% and 200% DPI, in light and dark, and in small and large windows. The runner's screenshot check does not substitute for those visual checks.
 
 Use synthetic data to measure scan, load, export, graph, search, memory, transfer and history throughput before major optimization. Run at 100,000 and 1,000,000 records, then 5,000,000 where the environment permits. Record fixture size, hardware and enabled options with results. Physical media throughput, large interactive inventories and an end-to-end backup reconciliation test remain open.
+
+
+## 2.7 first-use gate
+
+Exercise the empty Analyzer, native drive chooser, direct AI review menu, clipboard prompt, Random files action, Recent job action and Explorer Back/Forward. Confirm that no operation starts without the intended source and that the selection basket remains unchanged when navigating. Validate the actual screenshots at compact and regular widths. No Explorer tabs are required. CI-only builds are prereleases until the manual Windows 10/11 and physical removable-storage gates pass.

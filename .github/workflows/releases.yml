@@ -9,6 +9,13 @@ on:
       run_id:
         description: Successful portable workflow run ID
         required: true
+      stable:
+        description: Publish a formal stable release only after manual Windows 10/11 and physical USB gates are documented
+        type: boolean
+        default: false
+      validation_evidence:
+        description: URL or reference to completed manual release validation (required for stable)
+        required: false
 
 permissions:
   actions: read
@@ -22,6 +29,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       BUILD_RUN: ${{ inputs.run_id || github.event.workflow_run.id }}
+      STABLE: ${{ inputs.stable || false }}
+      VALIDATION_EVIDENCE: ${{ inputs.validation_evidence || '' }}
     steps:
       - name: Verify build provenance
         id: build
@@ -46,12 +55,20 @@ jobs:
           version=$(awk '/^#define PRD_MAJVER /{a=$3} /^#define PRD_MINVER /{b=$3} /^#define PRD_PATCH /{c=$3} END{print a "." b "." c}' <<< "$header")
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           tag="v$version-build.$BUILD_RUN"
+          release_args=(--prerelease)
+          validation="Windows x64 CI passed. Manual Windows and physical USB validation gates remain open."
+          if [[ "$STABLE" == "true" ]]; then
+            [[ -n "$VALIDATION_EVIDENCE" ]] || { echo "Manual validation evidence is required"; exit 1; }
+            tag="v$version"
+            release_args=(--latest)
+            validation="Windows x64 CI passed. Manual validation evidence: $VALIDATION_EVIDENCE"
+          fi
           if gh release view "$tag" >/dev/null 2>&1; then exit 0; fi
           cat > release-notes.md <<NOTES
           Download **DriveToolkit-portable-x64.zip** under **Assets**, extract it, and run **DriveToolkit-portable.exe**.
-          Windows x64 CI passed. Manual Windows and physical USB validation gates remain open.
+          $validation
           [View the build and tests](https://github.com/$GH_REPO/actions/runs/$BUILD_RUN).
           NOTES
           gh release create "$tag" DriveToolkit-portable-x64.zip DriveToolkit-portable-x64.zip.sha256 \
             --target "$BUILD_SHA" --title "DriveToolkit $version · Windows x64 · build $BUILD_RUN" \
-            --notes-file release-notes.md --prerelease
+            --notes-file release-notes.md "${release_args[@]}"

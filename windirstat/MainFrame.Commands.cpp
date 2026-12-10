@@ -17,6 +17,8 @@
 #include "ToolkitReports.h"
 #include "TransferFiles.h"
 #include <random>
+#include <shellapi.h>
+#include <cstring>
 
 
 namespace
@@ -32,6 +34,7 @@ constexpr UINT ScanButton = NavFirst + 10;
 constexpr UINT ExportButton = ScanButton + 1;
 constexpr UINT ExtraButton = ExportButton + 1;
 constexpr UINT RunCopy = 33020, ImportInventory = 33021, FitGraph = 33022;
+constexpr UINT QuickActions = 33023;
 constexpr UINT LayoutButton = 33015, FolderOptions = 33016, ExpandLayer = 33017, CollapseLayer = 33018;
 
 class NumberOptionDialog final : public CDialog
@@ -227,14 +230,15 @@ bool CMainFrame::CreateWorkspace()
     return m_scanButton.Create(L"Scan", style, CRect(), this, ScanButton) &&
         m_exportButton.Create(L"Export", style | WS_DISABLED, CRect(), this, ExportButton) &&
         m_extraButton.Create(L"Extra action", style & ~WS_VISIBLE, CRect(), this, ExtraButton) &&
-        m_importButton.Create(L"Open inventory", style & ~WS_VISIBLE, CRect(), this, ImportInventory) &&
-        m_copyButton.Create(L"Start copy", style & ~WS_VISIBLE, CRect(), this, RunCopy) &&
-        m_layoutButton.Create(L"View layout", style, CRect(), this, LayoutButton) &&
-        m_folderOptions.Create(L"Folder options", style, CRect(), this, FolderOptions) &&
+        m_importButton.Create(L"Open saved scan", style & ~WS_VISIBLE, CRect(), this, ImportInventory) &&
+        m_copyButton.Create(L"Start verified copy", style & ~WS_VISIBLE, CRect(), this, RunCopy) &&
+        m_layoutButton.Create(L"View", style, CRect(), this, LayoutButton) &&
+        m_folderOptions.Create(L"Folder actions", style, CRect(), this, FolderOptions) &&
         m_expandLayer.Create(L"More depth", style, CRect(), this, ExpandLayer) &&
         m_collapseLayer.Create(L"Less depth", style, CRect(), this, CollapseLayer) &&
         m_fitGraph.Create(L"Fit graph", style, CRect(), this, FitGraph) &&
         m_advancedButton.Create(L"Advanced  ▾", style, CRect(), this, ID_WORKSPACE_ADVANCED) &&
+        m_quickButton.Create(L"Actions", style & ~WS_VISIBLE, CRect(), this, QuickActions) &&
         m_folderGraph.Create(nullptr, L"Folder map", WS_CHILD | WS_CLIPSIBLINGS,
             CRect(), this, 33019) &&
         m_explorer.Create(this, [this](CExplorerPane::Action action)
@@ -284,13 +288,19 @@ void CMainFrame::LayoutClient(const CRect& client)
         primaryWidth, actionHeight, position);
     m_importButton.SetWindowPos(nullptr, x + (primaryWidth + actionGap) * 2, actionsY, primaryWidth, actionHeight, position);
     m_extraButton.SetWindowPos(nullptr, x + ScaleForDpi(m_workspacePage == Audit ? 138 : 276), actionsY, ScaleForDpi(142), actionHeight, position);
-    m_copyButton.SetWindowPos(nullptr, x, top + ScaleForDpi(181), ScaleForDpi(145), actionHeight, position);
+    m_copyButton.SetWindowPos(nullptr, x, top + ScaleForDpi(181), ScaleForDpi(176), actionHeight, position);
     m_advancedButton.SetWindowPos(nullptr, std::max(x, right - ScaleForDpi(106)),
         top + ScaleForDpi(16), ScaleForDpi(106), actionHeight, position);
     m_layoutButton.SetWindowPos(nullptr, right - (analyzer ? primaryWidth : ScaleForDpi(106)),
         actionsY, analyzer ? primaryWidth : ScaleForDpi(106), actionHeight, position);
 
     const bool transfer = m_workspacePage == Transfer;
+    const bool explorerPage = m_workspacePage == Explorer;
+    const bool quickVisible = available >= ScaleForDpi(280) && (m_workspacePage == Analyzer || explorerPage || transfer || m_workspacePage == Audit);
+    const int quickWidth = ScaleForDpi(116);
+    m_quickButton.SetWindowPos(nullptr, std::max(x, right - ScaleForDpi(106) - actionGap - quickWidth),
+        top + ScaleForDpi(16), quickWidth, actionHeight, position);
+    m_quickButton.ShowWindow(quickVisible ? SW_SHOWNA : SW_HIDE);
     if (transfer)
     {
         const int column = std::max(1, (right - x + ScaleForDpi(8)) / 3);
@@ -374,6 +384,87 @@ void CMainFrame::SelectWorkspace(UINT page)
     UpdateLayout();
 }
 
+void CMainFrame::ShowQuickActions()
+{
+    const auto* model = CWinDirStatModel::Get();
+    const bool ready = model && model->IsScanSettled();
+    const bool running = model && model->IsScanRunning();
+    if (m_workspacePage == Audit)
+    {
+        if (ready) RunGeneralAudit();
+        else if (!running)
+        {
+            SelectWorkspace(Analyzer);
+            SendMessage(WM_COMMAND, ID_FILE_SELECT, 0);
+        }
+        return;
+    }
+    auto menu = CMenu::CreatePopup();
+    const UINT enabled = ready ? MF_STRING : MF_STRING | MF_GRAYED;
+    if (m_workspacePage == Transfer)
+    {
+        const auto history = COptions::LastTransferHistory.Obj();
+        menu.Append(history.empty() ? MF_STRING | MF_GRAYED : MF_STRING, 1, L"Resume last saved job…");
+        menu.Append(m_filingList.empty() || m_transferSource.empty() || m_transferTarget.empty() ?
+            MF_STRING | MF_GRAYED : MF_STRING, 2, L"Verify backup…");
+        menu.Append(MF_STRING, 3, L"Open transfer log");
+        menu.Append(m_transferTarget.empty() ? MF_STRING | MF_GRAYED : MF_STRING, 4, L"Open destination folder");
+        const auto anchor = m_quickButton.GetWindowRect();
+        const auto command = menu.ShowPopup(TPM_RETURNCMD | TPM_RIGHTALIGN, POINT{anchor.right, anchor.bottom}, this);
+        if (command == 1 && !history.empty())
+        {
+            if (m_transferSource.empty() || m_transferTarget.empty())
+                ShowMessageBox(Handle(), L"Choose the original source and destination first.", L"Resume copy", MB_OK | MB_ICONINFORMATION);
+            else RunTransfer(false, std::filesystem::path(history).parent_path().wstring());
+        }
+        else if (command == 2) RunTransfer(true);
+        else if (command == 3 || command == 4)
+        {
+            const auto path = command == 3 ? GetAppFileName(L"log") : m_transferTarget;
+            const auto opened = reinterpret_cast<INT_PTR>(ShellExecuteW(Handle(), L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL));
+            if (opened <= 32) ShowMessageBox(Handle(), L"The selected location could not be opened.", L"Transfer", MB_OK | MB_ICONWARNING);
+        }
+        return;
+    }
+    menu.Append(running ? MF_STRING | MF_GRAYED : MF_STRING, 10, L"Scan a drive or folder…");
+    menu.Append(running ? MF_STRING | MF_GRAYED : MF_STRING, 11, L"Open saved scan…");
+    menu.Append(MF_SEPARATOR);
+    menu.Append(enabled, 12, L"Save scan for AI review…");
+    menu.Append(enabled, 13, L"Export AI selection template…");
+    menu.Append(enabled, 14, L"Import AI-selected files…");
+    menu.Append(enabled, 15, L"Export detailed review reports…");
+    menu.Append(MF_STRING, 16, L"Copy AI review instructions");
+    const auto anchor = m_quickButton.GetWindowRect();
+    const auto command = menu.ShowPopup(TPM_RETURNCMD | TPM_RIGHTALIGN, POINT{anchor.right, anchor.bottom}, this);
+    if (command == 10 || command == 11 || command == 12)
+    {
+        SelectWorkspace(Analyzer);
+        SendMessage(WM_COMMAND, command == 10 ? ID_FILE_SELECT : command == 11 ? ID_LOAD_RESULTS : ID_SAVE_RESULTS, 0);
+    }
+    else if (command == 13) RunRetirementAssistant(RetirementAction::ExportTemplate);
+    else if (command == 14) RunRetirementAssistant(RetirementAction::ImportSelection);
+    else if (command == 15) RunRetirementAssistant(RetirementAction::ExportReports);
+    else if (command == 16)
+    {
+        constexpr wchar_t prompt[] = L"Review this inventory for files worth keeping. Return a DriveToolkit Recovery Selection v1 UTF-8 TSV. Keep the template header, root line and footer unchanged. Use exact relative file paths from the scan, one F row per file. Do not invent paths. List uncertain choices separately.";
+        if (!OpenClipboard(Handle())) return;
+        if (EmptyClipboard())
+        {
+            if (const auto memory = GlobalAlloc(GMEM_MOVEABLE, sizeof(prompt)))
+            {
+                if (auto* data = GlobalLock(memory))
+                {
+                    std::memcpy(data, prompt, sizeof(prompt));
+                    GlobalUnlock(memory);
+                    if (!SetClipboardData(CF_UNICODETEXT, memory)) GlobalFree(memory);
+                }
+                else GlobalFree(memory);
+            }
+        }
+        CloseClipboard();
+    }
+}
+
 void CMainFrame::ShowAdvancedMenu()
 {
     auto resource = CMenu::LoadResource(IDR_WORKSPACE_ADVANCED);
@@ -392,9 +483,9 @@ void CMainFrame::ShowAdvancedMenu()
     menu.Append(MF_SEPARATOR, 0, nullptr);
     menu.Append(enabled, ID_TOOLKIT_RECOVERY_TEMPLATE, L"Export recovery selection template…");
     menu.Append(enabled, importReview, L"Import recovery selection…");
-    menu.Append(enabled, exportReview, L"PC Retirement · Export optional review reports…");
-    menu.Append(MF_STRING, chooseRules, L"PC Retirement · Choose classification rules…");
-    if (!COptions::ReviewRulesPath.Obj().empty()) menu.Append(MF_STRING, clearRules, L"PC Retirement · Use built-in rules");
+    menu.Append(enabled, exportReview, L"AI review · Export detailed reports…");
+    menu.Append(MF_STRING, chooseRules, L"AI review · Choose classification rules…");
+    if (!COptions::ReviewRulesPath.Obj().empty()) menu.Append(MF_STRING, clearRules, L"AI review · Use built-in rules");
     menu.Append(enabled, ID_TOOLKIT_COMPARE_SNAPSHOT, L"Compare with a saved snapshot…");
     menu.Append(enabled, backupStatus, L"Explorer · Load backup status report…");
     const auto anchor = m_advancedButton.GetWindowRect();
@@ -492,7 +583,7 @@ void CMainFrame::ShowFolderOptions()
             m_flattenDepth >= 0 ? std::format(L"Keep {} folder layers when copying…", m_flattenDepth) :
                 L"Choose how many folder layers to keep…");
         menu.Append(MF_SEPARATOR);
-        menu.Append(MF_STRING, 19, L"General Audit sampling…");
+        menu.Append(MF_STRING, 19, L"Random file sampling…");
         if (!m_folderGraph.IsAuditSelectionOnly())
             menu.Append(MF_STRING, 16, L"Export photo audit registers (JPEG sampling)");
         else
@@ -741,17 +832,17 @@ void CMainFrame::ChooseTransferMethod()
 {
     auto menu = CMenu::CreatePopup();
     menu.Append(MF_STRING, 1, L"Copy all");
-    menu.Append(MF_STRING, 2, L"Import a filing list…");
+    menu.Append(MF_STRING, 2, L"Import a file list…");
     menu.Append(MF_STRING, 10, L"Random sampling · about 10%");
     menu.Append(MF_STRING, 20, L"Random sampling · about 20%");
     menu.Append(MF_STRING, 50, L"Random sampling · about 50%");
     menu.Append(MF_STRING, 101, L"Random sampling · choose percentage…");
     menu.Append(m_filingList.empty() || m_transferSource.empty() || m_transferTarget.empty() ?
-        MF_STRING | MF_GRAYED : MF_STRING, 102, L"Export backup reconciliation report…");
+        MF_STRING | MF_GRAYED : MF_STRING, 102, L"Verify backup and export report…");
     menu.Append(m_transferSource.empty() || m_transferTarget.empty() ? MF_STRING | MF_GRAYED : MF_STRING,
         103, L"Resume a saved transfer job…");
     menu.Append(m_transferSource.empty() || m_filingList.empty() ? MF_STRING | MF_GRAYED : MF_STRING,
-        104, L"Copy the filing list to several destinations…");
+        104, L"Copy the file list to several destinations…");
     const auto bounds = m_exportButton.GetWindowRect();
     const auto method = menu.ShowPopup(TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN,
         POINT{bounds.left, bounds.bottom}, this);
@@ -1170,6 +1261,7 @@ void CMainFrame::OnWorkspaceCommand(UINT id)
 
     switch (id)
     {
+        case QuickActions: ShowQuickActions(); return;
         case LayoutButton: ShowAnalyzerLayout(); return;
         case FolderOptions: ShowFolderOptions(); return;
         case FitGraph: m_folderGraph.ResetViewport(); return;
@@ -1210,7 +1302,7 @@ void CMainFrame::OnWorkspaceCommand(UINT id)
     {
         case Analyzer:
             if (model->IsScanRunning()) SendMessage(WM_COMMAND, ID_SCAN_STOP, 0);
-            else if (const auto folder = CDialog::PickFolder(this)) CWinDirStatModel::Get()->StartScan(*folder);
+            else SendMessage(WM_COMMAND, ID_FILE_SELECT, 0);
             break;
         case Explorer:
             m_explorerDetails = true;
@@ -1247,12 +1339,13 @@ void CMainFrame::RefreshWorkspace()
         case Analyzer: primary = running ? L"Stop scan" : L"Scan drive or folder"; break;
         case Explorer: primary = L"Find files"; break;
         case Audit: break;
-        case Transfer: primary = L"A  Source folder"; break;
+        case Transfer: primary = L"Source folder"; break;
     }
     label(m_scanButton, primary);
-    label(m_exportButton, m_workspacePage == Transfer ? L"B  Copy method" :
-        m_workspacePage == Analyzer ? L"Save inventory" : m_workspacePage == Audit ? L"Export photo list" : L"Export filing list");
-    label(m_extraButton, m_workspacePage == Transfer ? L"C  Destination" :
+    label(m_quickButton, m_workspacePage == Audit ? L"Random files" : m_workspacePage == Transfer ? L"Recent job" : L"AI review / open");
+    label(m_exportButton, m_workspacePage == Transfer ? L"Copy method" :
+        m_workspacePage == Analyzer ? L"Save scan" : m_workspacePage == Audit ? L"Export photo list" : L"Export selection");
+    label(m_extraButton, m_workspacePage == Transfer ? L"Destination" :
         m_folderGraph.IsPreviewEnabled() ? L"Show all images" : L"Preview sample");
     m_scanButton.EnableWindow(m_workspacePage != Explorer || settled);
     m_exportButton.EnableWindow(m_workspacePage == Transfer || (m_workspacePage == Audit ? IsAuditReady() : settled));
@@ -1305,7 +1398,7 @@ void CMainFrame::OnWorkspacePaint()
     {
         const GdiObjectSelection titleFont(hdc, headingFont);
         const auto page = std::ranges::find(Workspaces, m_workspacePage, &WorkspaceLabel::id);
-        DrawWorkspaceText(hdc, CRect(x, top + gap, right - ScaleForDpi(118), top + ScaleForDpi(48)),
+        DrawWorkspaceText(hdc, CRect(x, top + gap, right - ScaleForDpi(234), top + ScaleForDpi(48)),
             m_workspacePage == Transfer ? L"Transfer Manager" : page->title, text);
     }
     DeleteObject(headingFont);
@@ -1340,6 +1433,11 @@ void CMainFrame::OnWorkspacePaint()
             !m_filingList.empty() ? std::filesystem::path(m_filingList).filename().wstring() :
             m_randomPercent ? std::format(L"Random sample · {}%", m_randomPercent) : L"All files");
         card(2, L"Copy to", m_transferTarget.empty() ? L"Choose a destination" : m_transferTarget);
+        DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(225), right, top + ScaleForDpi(253)),
+            L"Original files are preserved. Copied file contents are SHA-256 verified.", text);
+        const auto last = COptions::LastTransferSummary.Obj();
+        if (!last.empty())
+            DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(258), right, top + ScaleForDpi(286)), L"Last copy: " + last, text);
         return;
     }
     if (ShowsFolderGraph())
@@ -1361,12 +1459,27 @@ void CMainFrame::OnWorkspacePaint()
     if (!root)
     {
         DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(106), right, top + ScaleForDpi(134)),
-            L"Start a scan to see what is using your storage.", text);
+            L"Scan a drive or folder, or open a saved scan. Originals are preserved.", text);
+        std::wstring drives = L"Connected drives: ";
+        const DWORD mask = GetLogicalDrives();
+        bool first = true;
+        for (unsigned i = 0; i < 26; ++i)
+            if (mask & (DWORD{1} << i))
+            {
+                if (!first) drives += L"   ";
+                drives += static_cast<wchar_t>(L'A' + i);
+                drives += L":";
+                first = false;
+            }
+        if (first) drives += L"None reported";
+        DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(140), right, top + ScaleForDpi(168)), drives, text);
+        DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(174), right, top + ScaleForDpi(202)),
+            L"Choose Scan to see drive capacities and select a source.", text);
         return;
     }
     if (m_workspacePage == Analyzer)
         DrawWorkspaceText(hdc, CRect(x + ScaleForDpi(162), top + gap,
-            right - ScaleForDpi(118), top + ScaleForDpi(48)), source, text);
+            right - ScaleForDpi(234), top + ScaleForDpi(48)), source, text);
     else if (!m_fileTabbedView->IsActive(FileTab::Watcher))
         DrawWorkspaceText(hdc, CRect(x + ScaleForDpi(276), top + ScaleForDpi(56), right, top + ScaleForDpi(88)),
             source, text);

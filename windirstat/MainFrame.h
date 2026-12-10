@@ -231,7 +231,7 @@ public:
     CWdsSplitterWnd m_subSplitter{ COptions::SubSplitterPos.Ptr() }; // Nested splitter holding two of the panes
     std::array<CWorkspaceButton, 4> m_navigation;
     CWorkspaceButton m_scanButton, m_exportButton, m_extraButton, m_copyButton, m_importButton, m_advancedButton, m_layoutButton,
-        m_folderOptions, m_expandLayer, m_collapseLayer, m_fitGraph;
+        m_folderOptions, m_expandLayer, m_collapseLayer, m_fitGraph, m_quickButton;
     CFolderGraph m_folderGraph;
     CExplorerPane m_explorer{m_folderGraph};
     bool m_explorerDetails = false;
@@ -261,6 +261,7 @@ public:
     bool ShowsExplorer() const;
     void SelectWorkspace(UINT page);
     void ShowAdvancedMenu();
+    void ShowQuickActions();
     enum class RetirementAction { ImportSelection, ExportTemplate, ExportReports };
     void RunRetirementAssistant(RetirementAction action);
     void ExportRecoveryTemplate() { RunRetirementAssistant(RetirementAction::ExportTemplate); }

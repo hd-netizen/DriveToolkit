@@ -13,3 +13,8 @@ The 2.6 prerelease series ships earlier Explorer work alongside the staged recov
 | 3.0 stable release | Automated Windows x64 prereleases and screenshot artifacts. | Manual Windows 10/11, DPI and physical-media gates, plus larger performance baselines in TESTING.md. |
 
 Explorer was delivered early in 2.5.1. Phase 1 covers Details, the folder tree, pinning, and extraction. Phase 2 covers filters, configurable columns, Summary, and keyboard browsing. Phase 3 covers Structure, Gallery, Graph and the first content preview. TESTING.md records which checks are exercised automatically.
+
+
+## 2.7 usability consolidation (no Explorer tabs)
+
+First pass: direct drive selection, workflow shortcuts, Explorer forward navigation, terminology and last-job access. Remaining work: true lazy live filesystem browsing; editable address and bookmarks/recent locations; persistent named selection with safe multi-root handling and undo; complete job registry, preflight dashboard and retry controls; continuous audit form; global tasks and non-blocking notifications. Keep existing formats and safety checks. Promote a formal stable release only after validation gates are evidenced.

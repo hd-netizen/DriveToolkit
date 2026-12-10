@@ -198,10 +198,13 @@ public static class WorkspaceUi {
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33013, [IntPtr]::Zero)
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33013, [IntPtr]::Zero)
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33003, $transfer)
-    Wait-For { [WorkspaceUi]::IsWindowVisible($extra) -and (Get-ControlText $extra) -eq 'C  Destination' -and (Get-ControlText $scan) -eq 'A  Source folder' -and (Get-ControlText $export) -eq 'B  Copy method' }
+    Wait-For { [WorkspaceUi]::IsWindowVisible($extra) -and (Get-ControlText $extra) -eq 'Destination' -and (Get-ControlText $scan) -eq 'Source folder' -and (Get-ControlText $export) -eq 'Copy method' }
+    $quick = [WorkspaceUi]::GetDlgItem($window, 33023)
+    Wait-For { [WorkspaceUi]::IsWindowVisible($quick) -and (Get-ControlText $quick) -eq 'Recent job' }
     Save-WorkspacePreview 'transfer.png'
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33004, $audit)
     Wait-For { ![WorkspaceUi]::IsWindowVisible($scan) -and (Get-ControlText $export) -eq 'Export photo list' -and [WorkspaceUi]::IsWindowVisible($folderMap) }
+    Wait-For { [WorkspaceUi]::IsWindowVisible($quick) -and (Get-ControlText $quick) -eq 'Random files' }
     Save-WorkspacePreview 'audit.png'
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33002, [IntPtr]::Zero)
     $explorer = [WorkspaceUi]::GetDlgItem($window, 33024)
@@ -233,6 +236,8 @@ public static class WorkspaceUi {
     if ($exportList -eq [IntPtr]::Zero -or [WorkspaceUi]::IsWindowEnabled($exportList)) {
         throw 'An empty extraction selection must not enable export.'
     }
+    $forward = [WorkspaceUi]::GetDlgItem($explorer, 33229)
+    if ($forward -eq [IntPtr]::Zero) { throw 'Explorer forward navigation is missing.' }
     Save-WorkspacePreview 'explorer-details.png'
     function Send-ListKey([IntPtr]$list, [int]$key) {
         [void][WorkspaceUi]::PostMessage($list, 0x0100, [IntPtr]$key, [IntPtr]1)

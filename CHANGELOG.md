@@ -1,3 +1,11 @@
+## DriveToolkit 2.7.0 — first-use consolidation
+
+- Surface the native drive chooser and connected drive letters in the empty Analyzer.
+- Expose AI handoff, random file sampling and recent transfer actions from workspace headers.
+- Add Explorer forward navigation and clearer selection terminology; retain one Explorer workspace without tabs.
+- Show last transfer outcome and explicit verification scope.
+- Pending: Windows CI, manual Windows/USB validation, independent live folder enumeration, persistent named selection and full job history.
+
 ## DriveToolkit 2.6.1 prerelease
 
 - Export a standalone recovery selection template and import AI-selected paths using a saved inventory.

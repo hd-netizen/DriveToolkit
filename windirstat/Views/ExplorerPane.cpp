@@ -16,11 +16,11 @@ enum Control
 {
     Tree = 33201, MainList, PeekList, Gallery, View, Scope, Search, Address, PeekAddress, PeekMode,
     Back, Up, ToggleTree, TogglePeek, Filter, Columns, PeekBack, PeekUp, Pin, OpenMain, ClosePeek,
-    Review, Clear, Export, Transfer, Audit, SelectResults, PreviewFile
+    Review, Clear, Export, Transfer, Audit, SelectResults, PreviewFile, Forward
 };
 constexpr UINT_PTR SearchTimer = 1, PeekTimer = 2, GalleryTimer = 3, ColumnsTimer = 4, ImagePreviewTimer = 5;
 constexpr std::array columns{L"Name", L"Size", L"Modified", L"Files", L"Folders", L"Share", L"Type", L"Recovery", L"Backup", L"Path"};
-constexpr std::array initialWidths{170, 79, 119, 0, 0, 0, 0, 0, 0, 0};
+constexpr std::array initialWidths{170, 79, 119, 65, 0, 65, 0, 0, 0, 0};
 bool IsFolder(const CItem* item) { return item && item->IsTypeOrFlag(IT_DIRECTORY, IT_DRIVE, IT_MYCOMPUTER); }
 bool IsEntry(const CItem* item) { return IsFolder(item) || (item && item->IsTypeOrFlag(IT_FILE)); }
 constexpr std::array backupLabels{L"Unknown", L"Verified", L"Changed", L"Missing", L"Failed", L"Mixed"};
@@ -254,10 +254,10 @@ bool CExplorerPane::Create(CWnd* parent, std::function<void(Action)> action)
     m_scope = combo(Scope, {L"This folder", L"Subfolders", L"All scanned"});
     m_peekMode = combo(PeekMode, {L"Contents", L"Structure", L"Summary"});
     const std::pair<int, const wchar_t*> buttons[]{
-        {Back,L"←"}, {Up,L"↑"}, {ToggleTree,L"Folders"}, {TogglePeek,L"Peek"}, {Filter,L"Filters…"},
+        {Back,L"←"}, {Forward,L"→"}, {Up,L"↑"}, {ToggleTree,L"Folders"}, {TogglePeek,L"Peek"}, {Filter,L"Filters…"},
         {Columns,L"Columns…"}, {PeekBack,L"←"}, {PeekUp,L"↑"}, {Pin,L"Pin"}, {OpenMain,L"Open in main"},
-        {ClosePeek,L"×"}, {Review,L"Review"}, {Clear,L"Clear"}, {Export,L"Export list"},
-        {Transfer,L"Transfer"}, {Audit,L"Send to Audit"}, {SelectResults,L"Check items…"}, {PreviewFile,L"Preview text"}
+        {ClosePeek,L"×"}, {Review,L"Review selection"}, {Clear,L"Clear"}, {Export,L"Export selection"},
+        {Transfer,L"Transfer"}, {Audit,L"Send to Audit"}, {SelectResults,L"Select files…"}, {PreviewFile,L"Preview text"}
     };
     for (const auto& [id, title] : buttons) AddControl(WC_BUTTONW, title, WS_TABSTOP | BS_PUSHBUTTON, id);
     if (!m_tree || !m_main.window || !m_peek.window || !m_gallery || !m_view || !m_scope || !m_peekMode)
@@ -406,6 +406,7 @@ void CExplorerPane::ResetInventory()
     m_peekNext = 0;
     m_peekBreakdown.clear();
     m_mainBack.clear();
+    m_mainForward.clear();
     m_peekBack.clear();
     if (m_largeIcons) ImageList_SetImageCount(m_largeIcons, 2);
     m_galleryImages.clear();
@@ -457,9 +458,13 @@ void CExplorerPane::Layout()
 
     const int nav = ScaleForDpi(30), view = ScaleForDpi(78), toggle = ScaleForDpi(57);
     place(control(Back), 0, 0, nav, row);
-    place(control(Up), nav + gap, 0, nav, row);
-    const int toolbarEnd = std::max(2 * nav + 3 * gap, width - view - 2 * toggle - 3 * gap);
-    place(m_address, 2 * (nav + gap), 0, toolbarEnd - 2 * (nav + gap), row);
+    place(control(Forward), nav + gap, 0, nav, row);
+    place(control(Up), 2 * (nav + gap), 0, nav, row);
+    const int toolbarEnd = std::max(3 * nav + 4 * gap, width - view - 2 * toggle - 3 * gap);
+    place(m_address, 3 * (nav + gap), 0, toolbarEnd - 3 * (nav + gap), row);
+    ::EnableWindow(control(Back), !m_mainBack.empty());
+    ::EnableWindow(control(Forward), !m_mainForward.empty());
+    ::EnableWindow(control(Up), m_mainFolder && m_mainFolder->GetParent());
     place(m_view, toolbarEnd + gap, 0, view, 6 * row);
     place(control(ToggleTree), toolbarEnd + view + 2 * gap, 0, toggle, row);
     place(control(TogglePeek), toolbarEnd + view + toggle + 3 * gap, 0, toggle, row);
@@ -512,7 +517,9 @@ void CExplorerPane::Layout()
     place(m_peekGraph.Handle(), peekX, peekY, right, bottom - peekY, right != 0 && structure);
     place(m_summary, 0, bottom + ScaleForDpi(5), width, row);
     const bool compact = width < ScaleForDpi(540);
-    SetWindowTextW(control(SelectResults), compact ? L"Check…" : L"Check items…");
+    SetWindowTextW(control(SelectResults), compact ? L"Select…" : L"Select files…");
+    SetWindowTextW(control(Review), compact ? L"Review" : L"Review selection");
+    SetWindowTextW(control(Export), compact ? L"Export" : L"Export selection");
     SetWindowTextW(control(Audit), compact ? L"Audit" : L"Send to Audit");
     constexpr std::array commands{SelectResults, Review, Clear, Export, Transfer, Audit};
     int index = 0;
@@ -643,7 +650,11 @@ void CExplorerPane::SyncTree()
 void CExplorerPane::SetMain(CItem* folder, bool remember)
 {
     if (folder && !IsFolder(folder)) return;
-    if (remember && m_mainFolder && m_mainFolder != folder) m_mainBack.push_back(m_mainFolder);
+    if (remember && m_mainFolder && m_mainFolder != folder)
+    {
+        m_mainBack.push_back(m_mainFolder);
+        m_mainForward.clear();
+    }
     if (m_mainFolder != folder)
     {
         m_peekGraph.CancelQueuedThumbnails();
@@ -656,6 +667,7 @@ void CExplorerPane::SetMain(CItem* folder, bool remember)
     if (!m_pinned) SetPeek(folder);
     RefreshGraphScope();
     StartSearch();
+    Layout();
 }
 
 void CExplorerPane::SetPeek(CItem* folder, CItem* file, bool remember)
@@ -1026,7 +1038,7 @@ void CExplorerPane::ShowSelection()
     m_mode = 0;
     ::SendMessageW(m_view, CB_SETCURSEL, 0, 0);
     m_main.rows = m_graph.Selection();
-    SetWindowTextW(m_address, L"Extraction selection · browse to return");
+    SetWindowTextW(m_address, L"Selection basket · browse to return");
     SetWindowTextW(m_matches, L"Selection");
     Sort(m_main);
     DisplayRows(m_main);
@@ -1048,7 +1060,7 @@ void CExplorerPane::RefreshSelection()
         else ++files;
         bytes += entry->GetSizeLogical();
     }
-    SetWindowTextW(m_summary, std::format(L"Extraction   {} {}   ·   {} {}   ·   {}",
+    SetWindowTextW(m_summary, std::format(L"Selected for copy: {} {}   ·   {} {}   ·   {}",
         FormatCount(files), files == 1 ? L"file" : L"files", FormatCount(folders), folders == 1 ? L"folder" : L"folders",
         FormatBytes(bytes)).c_str());
     for (const auto id : {Review, Clear, Export, Transfer, Audit})
@@ -1216,6 +1228,16 @@ bool CExplorerPane::OnCommand(WPARAM wParam, LPARAM lParam)
         {
             auto* folder = m_mainBack.back();
             m_mainBack.pop_back();
+            if (m_mainFolder) m_mainForward.push_back(m_mainFolder);
+            SetMain(folder, false);
+        }
+        break;
+    case Forward:
+        if (!m_mainForward.empty())
+        {
+            auto* folder = m_mainForward.back();
+            m_mainForward.pop_back();
+            if (m_mainFolder) m_mainBack.push_back(m_mainFolder);
             SetMain(folder, false);
         }
         break;
@@ -1265,10 +1287,10 @@ bool CExplorerPane::OnCommand(WPARAM wParam, LPARAM lParam)
     {
         if (m_searching || m_searchDebounced) break;
         auto menu = CMenu::CreatePopup();
-        menu.Append(IsGraph() ? MF_STRING | MF_GRAYED : MF_STRING, 1, L"Check rows in the viewport");
-        menu.Append(MF_STRING, 2, L"Check all matching rows");
+        menu.Append(IsGraph() ? MF_STRING | MF_GRAYED : MF_STRING, 1, L"Select visible rows");
+        menu.Append(MF_STRING, 2, L"Select all matching rows");
         menu.Append(m_mainFolder && !m_mainFolder->IsTypeOrFlag(IT_MYCOMPUTER) ? MF_STRING : MF_STRING | MF_GRAYED,
-            3, L"Check this folder and all descendants");
+            3, L"Select this folder and all descendants");
         const auto anchor = CRect(::GetDlgItem(Handle(), SelectResults));
         const auto action = menu.ShowPopup(TPM_RETURNCMD | TPM_BOTTOMALIGN, POINT{anchor.left, anchor.top}, this);
         auto window = m_mode == 2 ? m_gallery : m_main.window;

@@ -58,7 +58,7 @@ private:
     CItem* m_peekBuilding = nullptr;
     size_t m_peekNext = 0;
     std::map<std::wstring_view, size_t> m_peekBreakdown;
-    std::vector<CItem*> m_mainBack, m_peekBack;
+    std::vector<CItem*> m_mainBack, m_mainForward, m_peekBack;
     std::vector<SearchFrame> m_searchStack;
     std::unordered_map<CItem*, HTREEITEM> m_treeItems;
     std::unordered_map<std::wstring, int> m_galleryImages, m_galleryRequests;
