@@ -15,7 +15,11 @@ Inventory reports and filing-list exports consume the settled tree on a worker. 
 | Filing list v3 | UTF-8 TSV with folder name, creation time, volume serial and directory file index. Relative F and D rows can specify an output layout. Footer required. Transfer also reads v1 absolute paths and v2 relative lists. |
 | Recovery selection v1 | UTF-8 TSV with one declared inventory root, exact relative file rows and a footer. Advance to Transfer after matching against the open inventory and confirming the preview. |
 | AI Review Package v1 | Metadata-based suggestions and the complete recorded inventory. Export manifest is the completion marker. |
-| Transfer job v1 | Directory name is the job ID. Job.tsv records available filesystem identities and preservation scope. The receipt reports outcomes. The history records the verified primary stream hash and the output layout. |
+| Transfer job v2 | The job directory is the ID. Job.tsv binds the source, destination and job identities to the SHA-256 of a complete relative plan. The job lock serializes attempts. Each attempt writes a new receipt and history. Legacy jobs and lists remain readable. |
+| General Audit package v1 | Split CSV population, sample and strata, complete manifest with method and seed, and a relative filing list for Transfer. |
+| Snapshot comparison v1 | Relative path and before/after size and modification metadata, with a completed manifest and scope limitations. |
+| Backup reconciliation CSV | Each selected file receives a recorded verification outcome and the report ends with a completion record. Explorer can display these recorded states. |
+| Recovery rules v1 | Bounded UTF-8 TSV of field, pattern and reason for extending AI Review suggestions. |
 | Sample plan | Filing list v3 plus an algorithm, seed and percentage record. The completed plan is published before copy begins. |
 
 ## Transfer boundary
@@ -24,7 +28,7 @@ Transfer pins directory handles and opens source files read-only. Component-awar
 
 A new file is written under a unique partial name, flushed, read back and compared by SHA-256 before it is renamed without replacement. Cancellation can leave a partial file in the job directory. A verified copy is recorded only after publication. Reuse of prior copies requires the requested output layout and matching source and output digests. The copy mode preserves the primary data stream and file creation and modification times. Alternate streams, ACLs, ownership, extended attributes and other file or directory metadata are outside its guarantee.
 
-The current job files use exclusive creation, completion markers and append-only verified history per job. This preserves portability and allows audit and recovery output to enter the same pipeline. Persistent resume, per-file transactional state, multi-drive assignments and history indexing belong to the next transfer milestone. Evaluate a versioned append journal with atomic checkpoints before adopting SQLite. If recovery or indexed queries require a database, prefer a single portable store with crash-recovery tests.
+A sealed relative plan is reused on resume. Every existing final output is rehashed before it is accepted. This covers interruption after a file is published and before the history is written. A mismatched output is reported and preserved. Attempts create exclusive receipt and history files and leave partial files for inspection. An interrupted plan has no sealed job metadata and cannot be resumed. This design uses portable files and requires no database. Partitioning a selection across drive capacities and integrated job indexing remain separate work.
 
 ## Safety surface
 

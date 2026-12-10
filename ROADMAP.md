@@ -1,13 +1,15 @@
 # DriveToolkit roadmap
 
-2.3.4 established portable Windows x64 publishing, Analyzer and snapshot reuse, the Explorer graph, Photo Audit and copy-only Transfer. The v2.4 changes prioritize transfer safety and make the report, selection and job boundaries explicit. The first v2.5 workflow builds on these changes and reuses the current scanner and report engine.
+The 2.6 prerelease series ships earlier Explorer work alongside the staged recovery, transfer, audit, and snapshot improvements. The version stays on the 2.6 line while these workflows are verified together. The stable release remains gated by TESTING.md.
 
-| Version | Scope and status |
-| --- | --- |
-| 2.4 | Transfer checks, layout-aware history, reproducible saved sample plans, saved inventory labeling and documentation consolidation. |
-| 2.5 | Initial PC Retirement commands under Advanced, AI Review Package, recovery selection preview and Transfer handoff. Next add configurable rules, per-entry live comparison and formal backup reconciliation. |
-| 2.6 | Persistent transfer plans and per-file status, preflight totals, speed, pause, restart and removable drive resume, and multiple destinations. |
-| 2.7 | General Audit with all file types, fixed count, stratified and systematic sampling, date and custom strata, and population and extraction records. Retain Photo Audit. |
-| 2.8 | Tree, table and gallery views over shared Explorer selection. Add richer filters, complete selection summaries, keyboard and DPI refinement. |
-| 2.9 | Snapshot comparison, backup reconciliation and richer discovery. |
-| 3.0 | Stable integrated toolkit after the required manual Windows and removable storage gates in TESTING.md. |
+| Proposal stage | Capability delivered | Work still open |
+| --- | --- | --- |
+| 2.4 technical consolidation | Component-aware containment, root validation, layout-aware verification history, retained partials, fixed sampling plans, saved inventory labels, and safety tests. | Physical media, OneDrive and restricted-share coverage. |
+| 2.5 PC Retirement | AI Review Package, configurable metadata rules, relative recovery selection preview and Transfer handoff. | A dedicated per-entry live preflight in the retirement preview. Transfer already checks live paths before copying. |
+| 2.6 Transfer | Sealed plans, same-job restart, reconnect by identity, pause/cancel, estimates, per-attempt receipts and retries, reconciliation, and the same filing list copied to several destinations. | Physical reconnect validation, automatic partitioning across destinations, and indexed history at very large scale. |
+| 2.7 General Audit | All-file random and systematic samples, count and percentage, folder/date/extension/custom strata, singleton and 100% support, and published population, sample and transfer handoff. | The audit package references the separate Transfer receipt. Automatic receipt collection and larger audit benchmarks remain open. |
+| 2.8 Explorer | Details, Graph, Gallery, Folder Peek, shared extraction, column and pane settings, scoped filters, recorded backup states and on-demand text previews. | PDF and in-panel image previews, creation-date filtering when the inventory stores those timestamps, and higher DPI and hardware validation. |
+| 2.9 Comparison and discovery | Offline TXT snapshot comparison, backup reconciliation and reporting, backup filters and configurable recovery discovery. | Hash-aware rename detection and broader discovery. |
+| 3.0 stable release | Automated Windows x64 prereleases and screenshot artifacts. | Manual Windows 10/11, DPI and physical-media gates, plus larger performance baselines in TESTING.md. |
+
+Explorer was delivered early in 2.5.1. Phase 1 covers Details, the folder tree, pinning, and extraction. Phase 2 covers filters, configurable columns, Summary, and keyboard browsing. Phase 3 covers Structure, Gallery, Graph and the first content preview. TESTING.md records which checks are exercised automatically.

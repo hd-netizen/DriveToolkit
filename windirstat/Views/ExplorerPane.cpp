@@ -112,7 +112,7 @@ bool CanPreviewText(const CItem* item)
     if (!item || !item->SupportsFilesystemApis() ||
         (item->GetAttributes() & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_OFFLINE |
             FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS))) return false;
-    constexpr std::array types{L".txt", L".md", L".log", L".ini", L".csv", L".tsv", L".json", L".xml"};
+    constexpr std::array<std::wstring_view, 8> types{L".txt", L".md", L".log", L".ini", L".csv", L".tsv", L".json", L".xml"};
     return std::ranges::contains(types, item->GetExtension());
 }
 

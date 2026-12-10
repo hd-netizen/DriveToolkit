@@ -1,4 +1,4 @@
-# DriveToolkit 2.5.1
+# DriveToolkit 2.6
 
 DriveToolkit is a portable Windows disk inventory and data-discovery application based on WinDirStat. It uses the native scanner, treemap, directory tree, file statistics and search.
 
@@ -14,30 +14,40 @@ The sidebar opens **Disk Analyzer**, **Explorer**, **Transfer**, and **Audit**. 
 
 - **Disk Analyzer** opens the Flame graph by default on a fresh setup. Scroll to zoom around the pointer and use Shift+wheel to scroll vertically. **View layout** also offers the file treemap, category map, sunburst, and pane arrangement.
 - **Explorer** opens in Details. Browse with the folder tree, breadcrumbs, double-click, or Enter. Click or use the arrow keys to focus an item and update Folder Peek. Click its checkbox or press Space to include it for extraction. Ctrl and Shift build a row selection that you can check together. Checked folders include their descendants, and folders with exceptions show a mixed checkbox. Details, Graph, Gallery, and Peek share the same extraction selection.
-- **Folder Peek** shows the focused folder’s contents, a compact structure, or a metadata summary. Its back and parent buttons browse independently. Pin keeps the current Peek location while you use the main list. A focused file shows inventory metadata. Drag the panel dividers to resize or use **Folders** and **Peek** to hide either side. Panel sizes and visibility are restored on restart.
-- **Search** searches names and paths in the current folder, its subfolders, or all scanned locations. Open **Filters** for extension, category, size in bytes, modification date, checked state and recovery-suggestion syntax. Columns can be sorted, resized, reordered, and hidden. The extraction bar includes checked items outside the current view. **Check items** distinguishes the visible viewport, all matching rows, and the entire current folder. Use **Review**, **Export list**, **Transfer**, or **Send to Audit** to act on that selection.
-- **Graph** keeps zoom, panning, branch expansion, and manual node positioning. Double-click a folder or use its +/− control to open or close a branch. **Graph…** controls depth, fit, and hidden branches. Select **…** to reveal 47 more entries at a time. Scroll to zoom, drag empty space to pan, drag a node to move it, and right-click a node to add a session note. Gallery loads visible image thumbnails on demand for eligible local files. Recovery suggestions are based on file types. Backup status appears as unavailable until an inventory reconciliation source is connected.
-- Click a node to toggle it. Shift-click selects the visible range. Drag a box from empty space to add nodes, or Shift-drag to remove them. Ctrl-drag from empty space pans. Selecting a folder includes its descendants. Deselecting it clears selections below it. Use **Export filing list** when the selection is ready.
+- **Folder Peek** shows the focused folder’s contents, a compact structure, or a metadata summary. Its back and parent buttons browse independently. Pin keeps the current Peek location while you use the main list. A focused file shows inventory metadata. **Preview text** explicitly reads up to 64 KiB of an eligible UTF-8 or UTF-16 LE text file. Drag the panel dividers to resize or use **Folders** and **Peek** to hide either side. Panel sizes and visibility are restored on restart.
+- **Search** searches names and paths in the current folder, its subfolders, or all scanned locations. Open **Filters** for extension, category, size in bytes, modification date, checked state, parent-folder path, recovery suggestions, and backup status. Columns can be sorted, resized, reordered, and hidden. The extraction bar includes checked items outside the current view. **Check items** distinguishes the visible viewport, all matching rows, and the entire current folder. Use **Review**, **Export list**, **Transfer**, or **Send to Audit** to act on that selection.
+- **Graph** keeps zoom, panning, branch expansion, and manual node positioning. Double-click a folder or use its +/− control to open or close a branch. **Graph…** controls depth, fit, and hidden branches. Select **…** to reveal 47 more entries at a time. Scroll to zoom, drag empty space to pan, drag a node to move it, and right-click a node to add a session note. Gallery loads visible image thumbnails on demand for eligible local files. Recovery suggestions are based on file types. Use **Advanced → Explorer · Load backup status report** to show recorded outcomes in the Backup column and search with `backup:verified`, `backup:changed`, `backup:missing`, `backup:failed`, or `backup:mixed`.
+- Click a node to focus it. Ctrl-click toggles its extraction checkbox state. Shift-click checks the visible range. Drag a box from empty space to add nodes, or Shift-drag to remove them. Ctrl-drag from empty space pans. Selecting a folder includes its descendants. Deselecting it clears selections below it. Use **Export filing list** when the selection is ready.
 
 ## Filing lists and Transfer
 
 Transfer accepts Windows filesystem paths on local disks, removable drives, mounted sync folders, mapped network drives, and direct network shares. Shell-only items such as phone MTP folders and ZIP contents need to be copied or extracted to a filesystem folder first. Cloud files marked online-only need to be downloaded before transfer.
 
-Explorer and Photo Audit export timestamped UTF-8 TSV lists. Current filing lists record the source folder name, creation time, volume serial and directory file index. Entries store relative paths, with an optional relative output path for flattened photo samples. Transfer validates the chosen root and rejects unsafe paths and incomplete lists. Earlier absolute-path lists can still be imported.
+Explorer and Audit export UTF-8 TSV filing lists. Current filing lists record the source folder name, creation time, volume serial and directory file index. Entries store relative paths, with an optional relative output path for flattened photo samples. Transfer validates the chosen root and rejects unsafe paths and incomplete lists. Earlier absolute-path lists can still be imported.
 
 **Transfer** opens with the most recently exported list, its source folder, and the last destination. Use **A** to change the source, **B** to import a different list or change the copy method, and **C** to change the destination. Start the copy when the choices are correct.
 
-Each job records SHA-256 verification in its receipt and keeps a history file at the destination. When you import a list again, DriveToolkit skips an entry if an earlier verified copy uses the requested layout and still matches the current source and the recorded hash. Use **B → Check filing list against destination** to check history without copying files. Keep the job folders and their history files to preserve these checks across restarts. A missing or changed previous copy is eligible to be copied into a new job.
+Each job records SHA-256 verification in its receipt and keeps its history at the destination. Scoped jobs save a fixed plan and check estimated space before copying. **Pause** holds the job at its next checkpoint. Cancel, reopen DriveToolkit, select the source and destination, and use **B → Resume a saved transfer job** to finish a saved plan. DriveToolkit rechecks existing files in that job and reports conflicting output. Keep the job directory, plan, and receipt with the backup. Resume requires the original source and destination identities. Older absolute-path lists still work for a single run.
+
+Use **B → Export backup reconciliation report** to verify a filing list against the matching paths at the destination and prior job history. The CSV identifies verified, missing, changed, and failed files. Load the completed report into Explorer to filter on these recorded results. Use **B → Copy the filing list to several destinations** to give each selected destination its own copy job and receipt. Every destination receives the same filing list.
+
+When you import a list again, DriveToolkit skips a file if an earlier verified copy uses the requested layout and still matches the current source and recorded hash. A missing or changed earlier copy is eligible for a new job.
 
 ## Save and reopen an inventory
 
-Use **Save inventory** and **Open inventory** in Disk Analyzer. The default TXT snapshot includes a completion marker so DriveToolkit can reject an interrupted save. Existing CSV and JSON scan snapshots are supported. Opening a snapshot checks up to 512 existing local file records for size and timestamp differences or missing files. Choose **Refresh from disk** if you need the current view, including new files. Use **Advanced → Scan and snapshots → Export Inventory Package** to create the detailed reports below.
+Use **Save inventory** and **Open inventory** in Disk Analyzer. The default TXT snapshot includes a completion marker so DriveToolkit can reject an interrupted save. Existing CSV and JSON scan snapshots are supported. Opening a snapshot checks up to 512 existing local file records for size and timestamp differences or missing files. Choose **Refresh from disk** if you need the current view, including new files. Use **Advanced → Scan and snapshots → Export Inventory Package** to create the detailed reports below. **Advanced → Compare with a saved snapshot** compares the current folder inventory with a complete TXT baseline and records newly listed, previously listed, and metadata-changed paths. Inventory comparisons describe the recorded scope and metadata.
 
 ## Photo Audit in the Audit workspace
 
 Explorer and Audit open the current Disk Analyzer scan or saved inventory. In Explorer, browse into a folder. In Audit, use Folder options to focus a subfolder. **Send to Audit** starts photo sampling with the checked Explorer items. The photo folder map displays directories and image files with thumbnails when available. Scroll over a folder to adjust the sampling rate for that layer in 5-point steps. Ctrl+wheel zooms in Photo Audit. **Folder options** can add or remove an extra layer at a selected folder to give its contents a separate sampling depth.
 
 Use **Preview sample** to hide unselected images. **Export photo list** records the same sample, including selected images in branches outside the visible page. In **Folder options**, choose the original folder structure or choose how many folder layers to keep when copying. Zero puts all selected images in one folder. When flattening produces duplicate filenames, DriveToolkit adds a numeric suffix. Open Transfer to copy the exported sample. The JPEG audit registers remain available under **Folder options**.
+
+## General Audit
+
+Open **Audit → Folder options → General Audit sampling**. Choose a fixed count or percentage and either random or systematic selection. Apply the sample size to the entire population or separately to each parent folder, modification year, file extension, or custom relative-folder group. Enter a seed to repeat the sampling. General Audit supports singleton groups and includes all eligible files at 100%.
+
+The preview reports population and sample counts and representative paths. The export saves the population, selected rows, stratum totals, seed, parameters, and the exact sample as a filing list. Open it in Transfer to verify the copied files and keep the transfer receipt with the audit package.
 
 ## PC Retirement
 
@@ -46,6 +56,8 @@ Use **Preview sample** to hide unselected images. **Export photo list** records 
 3. Copy `Recovery_Selection.template.tsv` and insert exact relative file paths from the package. Under **Advanced → PC Retirement · Import recovery selection**, review match counts and examples, then save the matched filing list and open Transfer. Pick the destination and confirm the copy there.
 
 Use UTF-8 TSV. Preserve the first line, the `root` line and the last line of the template. Insert each selected file on a row starting with `F`, followed by a tab and the exact, unquoted `relative_path` from the package. Use Windows backslashes. Keep the original until an independent backup check confirms the data you need.
+
+Use **Advanced → PC Retirement · Choose classification rules** to add your own suggestions. Save a UTF-8 text file with the header `DriveToolkit Recovery Rules v1` and up to 128 tab-separated rules. Each row has a field, pattern, and reason. The fields are `extension` for an exact extension, `filename` for a filename substring, and `folder` for a relative parent-path substring. Matching ignores letter case. Rules add review suggestions based on inventory metadata.
 
 To generate the package from a script, run `DriveToolkit-portable.exe /aireviewto "D:\NewReview" "C:\Source"`. The output directory must be new. Exit code 2 means the export records incomplete scan coverage.
 
@@ -71,11 +83,7 @@ Local record IDs use full paths. Parent IDs link to directory rows. Relative pat
 
 Sizes are bytes. File allocation is the scanner’s raw value when present. Multiple hard-link aliases can represent the same storage, so raw allocation should not be summed across aliases. Directory allocation reflects the scanner’s accounting. UTC timestamps reflect scan metadata and can represent the newest descendant for directories. Creation timestamps and content hashes are unavailable in this version. A listed file’s content has not been verified. Scan settings can exclude entries before export.
 
-## Photo audit
-
-Select a drive or folder or use the whole scan, then open **Photo Audit** and select **Set up sampling**. Enter a percentage and optional 64-bit seed. Review the counts before choosing a destination. The app produces population and sample registers, folder statistics, a methodology JSON, and a filing list for the sampled local files.
-
-The module ports Photo Cleaner’s case-insensitive JPEG sampling and chooses independently from each folder. It rounds ties to even, skips singleton folders and samples at most N minus one files from every folder. At 1%, a folder of two can yield one photo. At 100%, every eligible folder still leaves one photo outside the sample. The same folder paths, eligible names, percentage and seed reproduce the selection. This workflow writes audit registers and preserves source photos. Open the audit’s `Filing_List.txt` in **Transfer → Copy from list** to extract the sampled files.
+The specialized JPEG register in **Audit → Folder options** keeps Photo Cleaner’s round-to-even behavior. It skips singleton folders and leaves at least one photo outside the sample per folder. Use General Audit when the whole population or singletons must be eligible.
 
 ## Build and attribution
 

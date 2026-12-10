@@ -1,3 +1,14 @@
+## DriveToolkit 2.6.0 prerelease
+
+- Seal and resume scoped transfer plans. Add capacity checks, pause, progress, independent multi-destination jobs, and reconciliation reports.
+- Add configurable recovery classifications, all-file General Audit, and saved-snapshot comparison.
+- Load recorded backup states in Explorer, share filters with Graph, and preview small text files on demand.
+
+## DriveToolkit 2.5.1 prerelease
+
+- Open Explorer in virtualized Details with a directory tree, pinned Folder Peek, and persistent layout preferences.
+- Retain Graph, add Gallery, and share extraction selection across Explorer views.
+
 ## DriveToolkit 2.5.0 prerelease
 
 - Add PC Retirement commands under Advanced for AI Review Package export and recovery selection import.

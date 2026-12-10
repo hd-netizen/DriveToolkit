@@ -61,7 +61,7 @@ public:
     explicit CDialog(const UINT nIDTemplate, WindowRef parent = {}) : m_nIDTemplate(nIDTemplate), m_parent(parent) {}
 
     static std::optional<std::wstring> PickFile(FilePickerMode mode, std::wstring filter,
-        WindowRef parent = nullptr, const wchar_t* defaultExtension = L"csv");
+        WindowRef parent = nullptr, const wchar_t* defaultExtension = L"csv", const std::wstring& initialFile = {});
     static std::optional<std::wstring> PickFolder(WindowRef parent = nullptr, const std::wstring& initial = {});
     static std::vector<std::wstring> PickFolders(WindowRef parent = nullptr, bool multiSelect = true,
         const std::wstring& initial = {});
