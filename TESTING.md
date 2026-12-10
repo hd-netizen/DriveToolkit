@@ -18,7 +18,7 @@ Run the production source guard with `python tests/Test-SafetySurface.py`. The p
 
 ## Performance baseline
 
-The Windows workflow by default uses 100,000 empty files in folders of 1,000 entries. It publishes the total wall time and observed peak working set for scanning and saving a TXT snapshot and for scanning and exporting an AI Review Package. The second run can benefit from the filesystem cache. Use the workflow dispatch size input for one million or five million records where the runner permits. These measurements do not isolate scanner time from report generation. The workspace artifact adds a small fixture measurement for opening a saved inventory, search, switching to Graph with capture, and process memory.
+The Windows workflow by default uses 100,000 empty files in folders of 1,000 entries. It publishes the total wall time and observed peak working set for scanning and saving a TXT snapshot and for scanning and exporting an AI Review Package. The second run can benefit from the filesystem cache. Use the workflow dispatch size input for one million or five million records where the runner permits. These measurements do not isolate scanner time from report generation. The workspace artifact adds a small fixture measurement for opening a saved inventory, search, switching to Graph with capture, and process memory. The safety test logs a 64 MiB fixture for copy with read-back, reconciliation, and history loading. The SMB fixture is loopback on the hosted runner.
 
 ## Remaining manual gates
 

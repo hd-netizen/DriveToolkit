@@ -1005,7 +1005,7 @@ void CMainFrame::RunMultiDestinationTransfer()
                 [progress](bool verifying, std::uint64_t done, std::uint64_t size)
                 { progress->SetFileProgress(verifying, done, size); },
                 [progress](const DriveToolkit::TransferTotals& totals)
-                { progress->SetTransferOverall(totals.scannedFiles, totals.plannedFiles, totals.bytes); });
+                { progress->SetTransferOverall(totals.scannedFiles, totals.plannedFiles, totals.bytes, totals.verifiedBytes); });
         }
         catch (const std::exception& failure) { error = Localization::ConvertToWideString(failure.what()); }
     });
@@ -1064,7 +1064,7 @@ void CMainFrame::RunTransfer(bool verifyOnly, const std::wstring& resumeJob)
                 { progress->SetFileProgress(verifying, done, size); },
                 {fromFilingList ? folder : std::wstring{}, resuming ? 0u : m_randomPercent, nullptr, verifyOnly, reconciliation, resumeJob,
                     [progress](const DriveToolkit::TransferTotals& totals)
-                    { progress->SetTransferOverall(totals.scannedFiles, totals.plannedFiles, totals.bytes); }});
+                    { progress->SetTransferOverall(totals.scannedFiles, totals.plannedFiles, totals.bytes, totals.verifiedBytes); }});
         }
         catch (const std::exception& failure) { error = Localization::ConvertToWideString(failure.what()); }
     }).ShowModal();

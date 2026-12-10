@@ -209,6 +209,11 @@ bool IndependentFile(const BY_HANDLE_FILE_INFORMATION& source, const BY_HANDLE_F
         !SameDirectory(source, copy);
 }
 
+std::uint64_t LogicalSize(const BY_HANDLE_FILE_INFORMATION& info)
+{
+    return (static_cast<std::uint64_t>(info.nFileSizeHigh) << 32) | info.nFileSizeLow;
+}
+
 std::string DirectoryIdentity(const BY_HANDLE_FILE_INFORMATION& info)
 {
     return std::format("{:08x}:{:08x}{:08x}", info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow);
@@ -409,6 +414,7 @@ public:
                     (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ||
                     GetFileType(oldCopy) != FILE_TYPE_DISK || !IndependentFile(sourceInfo, info) || HashFile(oldCopy) != digest) continue;
                 ++result.alreadyCopied;
+                result.totals.verifiedBytes += LogicalSize(sourceInfo);
                 receipt << "already_verified," << ReceiptField(source.native()) << ',' << ReceiptField(path.native()) <<
                     ",," << digest << ",,\n";
                 return true;
@@ -512,6 +518,7 @@ public:
             Error(ERROR_FILE_EXISTS, "The existing output differs from the source. It was left untouched");
         }
         ++result.alreadyCopied;
+        result.totals.verifiedBytes += LogicalSize(sourceInfo);
         receipt << "already_verified," << ReceiptField(source.native()) << ',' << ReceiptField(output.native()) <<
             ",," << digest << ",,\n";
         history << EncodeFilingPath(source.native()) << '\t' << EncodeFilingPath(output.lexically_relative(jobRoot).native()) <<
@@ -545,7 +552,7 @@ public:
             VerifyResumedOutput(source, input, info, finalName);
             return;
         }
-        const auto size = (static_cast<std::uint64_t>(info.nFileSizeHigh) << 32) | info.nFileSizeLow;
+        const auto size = LogicalSize(info);
         ULARGE_INTEGER available{};
         if (!GetDiskFreeSpaceExW(parent.c_str(), &available, nullptr, nullptr)) Error();
         if (size > maximumFileBytes) Error(ERROR_FILE_TOO_LARGE);
@@ -593,6 +600,7 @@ public:
         if (cancelled()) return;
         CommitCopy(output, finalName);
         ++result.copied;
+        result.totals.verifiedBytes += size;
         receipt << "verified," << ReceiptField(source.native()) << ',' << ReceiptField(finalName.native()) << ',' << size << ',';
         const auto text = DigestText(digest);
         receipt << text << ",,\n";
@@ -1060,7 +1068,12 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
             Error(ERROR_INVALID_PARAMETER, "The destination is inside the source folder");
     }
 
-    if (fromFilingList) transfer.LoadHistory(destination);
+    if (fromFilingList)
+    {
+        const auto started = GetTickCount64();
+        transfer.LoadHistory(destination);
+        result.historyLoadMilliseconds = GetTickCount64() - started;
+    }
     if (cancelled()) { result.cancelled = true; return result; }
     if (options.verifyOnly && !fromFilingList) Error(ERROR_INVALID_PARAMETER);
     std::vector<Handle> reportPins;

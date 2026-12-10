@@ -49,7 +49,7 @@ public:
     // Queued work joins the total at once; starting the next batch keeps the count of the one before it
     void SetFileProgress(bool verifying, ULONGLONG done, ULONGLONG size);
     bool TransferCheckpoint();
-    void SetTransferOverall(ULONGLONG attempted, ULONGLONG files, ULONGLONG bytes);
+    void SetTransferOverall(ULONGLONG attempted, ULONGLONG files, ULONGLONG bytes, ULONGLONG verified);
     void Queue(ULONGLONG estimate);
     void NextBatch(ULONGLONG estimate);
     bool HasFlag(const Flags flag) const noexcept
@@ -88,7 +88,7 @@ private:
     std::optional<bool> m_verifying;
     std::condition_variable m_transferReady;
     ULONGLONG m_fileStarted = 0, m_pauseStarted = 0;
-    ULONGLONG m_attemptedFiles = 0, m_plannedFiles = 0, m_plannedBytes = 0;
+    ULONGLONG m_attemptedFiles = 0, m_plannedFiles = 0, m_plannedBytes = 0, m_verifiedBytes = 0;
     std::atomic<ULONGLONG> m_current = 0;
     ULONGLONG m_total = 0;
     ULONGLONG m_done = 0;

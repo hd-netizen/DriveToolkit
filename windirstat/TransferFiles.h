@@ -29,7 +29,7 @@ using TransferProgress = std::function<void(bool verifying, std::uint64_t done, 
 struct TransferTotals
 {
     std::uint64_t plannedFiles = 0, bytes = 0, unknownSizes = 0;
-    std::uint64_t scannedFiles = 0, available = UINT64_MAX;
+    std::uint64_t scannedFiles = 0, verifiedBytes = 0, available = UINT64_MAX;
 };
 
 struct TransferResult
@@ -52,6 +52,7 @@ struct TransferResult
     bool cancelled = false;
     bool capacityBlocked = false;
     TransferTotals totals;
+    std::uint64_t historyLoadMilliseconds = 0;
 };
 
 struct PlannedCopy

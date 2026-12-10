@@ -550,6 +550,40 @@ void CheckTransfer(const std::wstring& fixture)
         Require(checked.unchanged == 1 && checked.changed == 1 && checked.missing == 1 && checked.unavailable == 1,
             "live preflight respects source containment and compares metadata");
     });
+    Test("measure copy with read-back, reconciliation and history lookup", [&]
+    {
+        const auto root = base / L"benchmark-source";
+        const auto destination = target / L"benchmark-output";
+        fs::create_directory(root);
+        fs::create_directory(destination);
+        constexpr size_t chunk = 8 * 1024 * 1024;
+        const auto pattern = Pattern(chunk, 24);
+        std::vector<DriveToolkit::PlannedCopy> plan;
+        for (int i = 0; i < 8; ++i)
+        {
+            auto path = (root / (L"chunk-" + std::to_wstring(i))).wstring();
+            WriteBytes(path, pattern);
+            plan.push_back({std::move(path), {}});
+        }
+        const auto list = base / L"benchmark-files.tsv";
+        DriveToolkit::WriteRelativeFilingList(root.wstring(), list.wstring(), plan, [] { return false; });
+        const auto copy = [&](bool verify)
+        {
+            return DriveToolkit::CopySelection(list.wstring(), destination.wstring(), true, [] { return false; },
+                {}, {.sourceScope = root.wstring(), .verifyOnly = verify});
+        };
+        const auto started = std::chrono::steady_clock::now();
+        const auto written = copy(false);
+        const auto verifying = std::chrono::steady_clock::now();
+        const auto checked = copy(true);
+        const auto finished = std::chrono::steady_clock::now();
+        Require(written.copied == 8 && written.totals.verifiedBytes == 8 * chunk && checked.alreadyCopied == 8,
+            "all 64 MiB are independently verified");
+        const auto seconds = [](auto duration) { return std::chrono::duration<double>(duration).count(); };
+        std::wcout << L"TRANSFER_BASELINE 64 MiB, copy and read-back seconds: " << seconds(verifying - started)
+            << L", destination reconciliation seconds: " << seconds(finished - verifying)
+            << L", history loading ms: " << checked.historyLoadMilliseconds << std::endl;
+    });
     Test("external recovery selection accepts relative files and rejects traversal", [&]
     {
         const auto input = base / L"external-selection.tsv";
