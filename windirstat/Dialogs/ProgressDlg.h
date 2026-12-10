@@ -7,6 +7,7 @@
 #pragma once
 
 #include "pch.h"
+#include <condition_variable>
 class CWdsProgressCtrl final : public MessageTarget<CWdsProgressCtrl, CProgressCtrl>
 {
 public:
@@ -27,7 +28,7 @@ public:
 class CProgressDlg final : public MessageTarget<CProgressDlg, CDialog>
 {
 public:
-    enum class Flags : std::uint8_t { None = 0, NoCancel = 1, PercentageOnly = 2 };
+    enum class Flags : std::uint8_t { None = 0, NoCancel = 1, PercentageOnly = 2, Pausable = 4 };
     friend constexpr Flags operator|(const Flags lhs, const Flags rhs) noexcept
     {
         return static_cast<Flags>(std::to_underlying(lhs) | std::to_underlying(rhs));
@@ -47,6 +48,7 @@ public:
     void Increment() noexcept { ++m_current; }
     // Queued work joins the total at once; starting the next batch keeps the count of the one before it
     void SetFileProgress(bool verifying, ULONGLONG done, ULONGLONG size);
+    bool TransferCheckpoint();
     void Queue(ULONGLONG estimate);
     void NextBatch(ULONGLONG estimate);
     bool HasFlag(const Flags flag) const noexcept
@@ -66,6 +68,7 @@ public:
 protected:
     void OnTimer(UINT_PTR nIDEvent);
     void OnCancel() override;
+    void OnPause();
 
 private:
     void StartWorkerThread();
@@ -82,6 +85,8 @@ private:
     std::atomic<bool> m_cancelRequested = false;
     std::mutex m_progressMutex;
     std::optional<bool> m_verifying;
+    std::condition_variable m_transferReady;
+    ULONGLONG m_fileStarted = 0, m_pauseStarted = 0;
     std::atomic<ULONGLONG> m_current = 0;
     ULONGLONG m_total = 0;
     ULONGLONG m_done = 0;
@@ -101,6 +106,7 @@ inline std::span<const RouteEntry> CProgressDlg::Routes()
     {
         Route::Window<&OnTimer>(WM_TIMER),
         Route::Control<&OnCancel>(BN_CLICKED, IDCANCEL),
+        Route::Control<&OnPause>(BN_CLICKED, IDC_TOOLKIT_TRANSFER_PAUSE),
     };
     return entries;
 }

@@ -788,11 +788,11 @@ void CMainFrame::RunTransfer(bool verifyOnly, const std::wstring& resumeJob)
     }
     DriveToolkit::TransferResult report;
     std::wstring error;
-    CProgressDlg(0, CProgressDlg::Flags::None, this, [&](auto* progress)
+    CProgressDlg(0, CProgressDlg::Flags::Pausable, this, [&](auto* progress)
     {
         try {
             report = DriveToolkit::CopySelection(source, destination, fromFilingList,
-                [progress] { return progress->IsCancelled(); },
+                [progress] { return progress->TransferCheckpoint(); },
                 [progress](bool verifying, std::uint64_t done, std::uint64_t size)
                 { progress->SetFileProgress(verifying, done, size); },
                 {fromFilingList ? folder : std::wstring{}, resuming ? 0u : m_randomPercent, nullptr, verifyOnly, reconciliation, resumeJob});

@@ -1,4 +1,4 @@
-// Microsoft Visual C++ generated resource script.
+﻿// Microsoft Visual C++ generated resource script.
 //
 #pragma code_page(65001)
 
@@ -792,6 +792,7 @@ BEGIN
     CTEXT           "IDS_PROGRESS",IDC_PROGRESS_MESSAGE,7,7,204,10
     CONTROL         "",IDC_PROGRESS_BAR,"msctls_progress32",WS_BORDER,7,23,204,12
     PUSHBUTTON      "IDS_GENERIC_CANCEL",IDCANCEL,82,44,52,15
+    CONTROL         "Pause",IDC_TOOLKIT_TRANSFER_PAUSE,"Button",BS_PUSHBUTTON | WS_TABSTOP,7,44,66,15
 END
 
 

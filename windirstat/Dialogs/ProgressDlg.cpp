@@ -27,6 +27,7 @@ bool CProgressDlg::OnInitDialog()
     m_messageCtrl.SubclassDlgItem(IDC_PROGRESS_MESSAGE, this);
     m_progressCtrl.SubclassDlgItem(IDC_PROGRESS_BAR, this);
     m_cancelButton.SubclassDlgItem(IDCANCEL, this);
+    GetDlgItem(IDC_TOOLKIT_TRANSFER_PAUSE).ShowWindow(HasFlag(Flags::Pausable) ? SW_SHOW : SW_HIDE);
 
     // Render the initial reading before the worker starts.
     SetText(wds::strWinDirStat);
@@ -75,9 +76,36 @@ void CProgressDlg::StartWorkerThread()
 void CProgressDlg::SetFileProgress(bool verifying, ULONGLONG done, ULONGLONG size)
 {
     const std::scoped_lock lock(m_progressMutex);
+    if (done == 0) m_fileStarted = GetTickCount64();
     m_verifying = verifying;
     m_total = size;
     m_current = done;
+}
+
+bool CProgressDlg::TransferCheckpoint()
+{
+    std::unique_lock lock(m_progressMutex);
+    m_transferReady.wait(lock, [this] { return m_pauseStarted == 0 || m_cancelRequested.load(); });
+    return m_cancelRequested.load();
+}
+
+void CProgressDlg::OnPause()
+{
+    bool paused;
+    {
+        const std::scoped_lock lock(m_progressMutex);
+        const auto now = GetTickCount64();
+        paused = m_pauseStarted == 0;
+        if (paused) m_pauseStarted = now;
+        else
+        {
+            if (m_fileStarted) m_fileStarted += now - m_pauseStarted;
+            m_pauseStarted = 0;
+        }
+    }
+    GetDlgItem(IDC_TOOLKIT_TRANSFER_PAUSE).SetText(paused ? L"Continue" : L"Pause");
+    if (!paused) m_transferReady.notify_all();
+    UpdateDisplay();
 }
 
 void CProgressDlg::Queue(const ULONGLONG estimate)
@@ -98,12 +126,14 @@ void CProgressDlg::NextBatch(const ULONGLONG estimate)
 
 void CProgressDlg::UpdateDisplay()
 {
-    ULONGLONG current, total;
+    ULONGLONG current, total, started, paused;
     std::optional<bool> verifying;
     {
         // Count earlier and queued batches around the current one, whose estimate can run short
         const std::scoped_lock lock(m_progressMutex);
         verifying = m_verifying;
+        started = m_fileStarted;
+        paused = m_pauseStarted;
         total = m_total == 0 ? 0 : m_done + m_total + m_queued;
         current = m_done + std::min(m_current.load(), m_total);
     }
@@ -136,6 +166,17 @@ void CProgressDlg::UpdateDisplay()
     if (verifying.has_value())
         progressText = std::format(L"{} file  ·  {} / {}", *verifying ? L"Verifying" : L"Copying",
             FormatBytes(current), FormatBytes(total));
+    if (paused) progressText = L"Paused · " + progressText;
+    else if (HasFlag(Flags::Pausable) && verifying == false && started && current && current < total)
+    {
+        const auto elapsed = GetTickCount64() - started;
+        if (elapsed >= 1000)
+        {
+            const auto speed = static_cast<double>(current) * 1000.0 / elapsed;
+            const auto seconds = static_cast<ULONGLONG>(std::ceil((total - current) / speed));
+            progressText += std::format(L" · {}/s · {} s", FormatBytes(static_cast<ULONGLONG>(speed)), seconds);
+        }
+    }
     if (m_messageCtrl.GetText() == progressText) return;
     m_messageCtrl.SetRedraw(false);
     m_messageCtrl.SetText(progressText);
@@ -153,7 +194,12 @@ void CProgressDlg::OnCancel()
 {
     // Request cancellation
     CWaitCursor wc;
-    m_cancelRequested = true;
+    {
+        const std::scoped_lock lock(m_progressMutex);
+        m_cancelRequested = true;
+    }
+    m_transferReady.notify_all();
+    GetDlgItem(IDC_TOOLKIT_TRANSFER_PAUSE).EnableWindow(false);
 
     // Disable cancel button to prevent multiple clicks
     m_cancelButton.EnableWindow(false);

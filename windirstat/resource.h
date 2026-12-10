@@ -36,6 +36,7 @@
 #define IDD_TOOLKIT_NUMBER               129
 #define IDC_TOOLKIT_NUMBER_LABEL         1209
 #define IDC_TOOLKIT_PARAMETER           1206
+#define IDC_TOOLKIT_TRANSFER_PAUSE      1236
 #define IDC_TOOLKIT_SEED                1207
 #define IDC_TOOLKIT_REDACT              1208
 #define ID_TOOLKIT_INVENTORY            32972
