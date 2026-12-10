@@ -1472,7 +1472,11 @@ void CMainFrame::RefreshWorkspace()
         case Audit: primary = L"Stop scan"; break;
         case Transfer: primary = L"Choose source…"; break;
     }
-    m_scanButton.active = m_workspacePage == Analyzer;
+    m_scanButton.active = m_workspacePage == Analyzer || (m_workspacePage == Transfer && m_transferSource.empty());
+    m_extraButton.active = m_workspacePage == Transfer && !m_transferSource.empty() && m_transferTarget.empty();
+    m_copyButton.active = m_workspacePage == Transfer && !m_transferSource.empty() && !m_transferTarget.empty();
+    m_extraButton.Invalidate(false);
+    m_copyButton.Invalidate(false);
     m_quickButton.active = m_workspacePage == Audit;
     m_scanButton.Invalidate(false);
     m_quickButton.Invalidate(false);
@@ -1534,6 +1538,8 @@ void CMainFrame::OnWorkspacePaint()
             DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(y), right, top + ScaleForDpi(y + 20)), label, text);
             const CRect fieldBounds(x, top + ScaleForDpi(y + 20), right - ScaleForDpi(146), top + ScaleForDpi(y + 52));
             dc.FillSolidRect(fieldBounds, DarkMode::Color(DarkMode::ColorRole::Window));
+            const CBrush edge(DarkMode::Color(DarkMode::ColorRole::Edge));
+            FrameRect(hdc, &fieldBounds, edge);
             DrawWorkspaceText(hdc, CRect(fieldBounds.left + gap, fieldBounds.top, fieldBounds.right - gap, fieldBounds.bottom), value, text);
         };
         field(64, L"1  From", m_transferSource.empty() ? L"Choose the folder to copy" : m_transferSource);
@@ -1551,7 +1557,7 @@ void CMainFrame::OnWorkspacePaint()
     if (ShowsFolderGraph())
     {
         DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(82), right, top + ScaleForDpi(110)),
-            IsAuditReady() ? L"Random files: sample any file type. Photo map: adjust rates and export photos." :
+            IsAuditReady() ? L"Random files: choose a sample. Photo map: set folder rates, preview, then export." :
             model->IsScanRunning() ? L"Scanning the sample source… Switch to Analyze to see progress." :
             L"Choose a source folder to prepare a random file or photo sample.", text);
         return;

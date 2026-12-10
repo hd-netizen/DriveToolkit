@@ -478,15 +478,15 @@ void CExplorerPane::Layout()
     const int bottom = std::max(2 * row + gap, height - row - 2 * gap);
     m_body = CRect(0, 2 * row + gap, width, bottom);
     const bool live = m_mode == 3;
-    const bool treeVisible = !live && COptions::ExplorerTreeVisible && width >= ScaleForDpi(570);
-    const bool peekVisible = COptions::ExplorerPeekVisible && width >= ScaleForDpi(420);
+    const bool treeVisible = !live && COptions::ExplorerTreeVisible && width >= ScaleForDpi(780);
+    const bool peekVisible = COptions::ExplorerPeekVisible && width >= ScaleForDpi(560);
     int left = treeVisible ? std::max(ScaleForDpi(112), width * COptions::ExplorerTreeWidth / 100) : 0;
     int right = peekVisible ? std::max(ScaleForDpi(188), width * COptions::ExplorerPeekWidth / 100) : 0;
-    const int centerMinimum = ScaleForDpi(220);
+    const int centerMinimum = ScaleForDpi(330);
     if (left + right + centerMinimum > width)
     {
         if (left) left = ScaleForDpi(108);
-        right = std::min(right, std::max(0, width - left - centerMinimum));
+        right = std::min(right, std::max(0, width - left - centerMinimum - 2 * split));
     }
     const int peekX = width - right;
     m_leftSplit = left ? left : -1;
@@ -545,7 +545,7 @@ void CExplorerPane::Layout()
     const int peekY = m_body.top + 2 * (row + gap);
     const bool contents = live || (m_rightMode == 0 && !m_peekFile);
     const bool structure = !live && m_rightMode == 1 && !m_peekFile && m_peekFolder;
-    const int metaHeight = contents ? ScaleForDpi(33) : bottom - peekY;
+    const int metaHeight = contents ? ScaleForDpi(42) : bottom - peekY;
     m_imageArea = right && !live ? CRect(peekX + gap, peekY, width - gap, bottom) : CRect();
     place(m_peekText, peekX + gap, peekY, right - 2 * gap, metaHeight,
         right != 0 && (live || (!structure && !m_showText && !m_peekImage && !m_peekImagePolls)));
@@ -583,7 +583,7 @@ void CExplorerPane::OnPaint()
     const int grip = ScaleForDpi(6);
     for (int x : {m_leftSplit, m_rightSplit})
         if (x >= 0) dc.FillSolidRect(CRect(x + grip / 2, m_body.top, x + grip / 2 + 1, m_body.bottom),
-            DarkMode::Color(DarkMode::ColorRole::Shadow));
+            DarkMode::Color(DarkMode::ColorRole::Edge));
     if (!m_imageArea.IsEmpty())
     {
         if (m_peekImage)

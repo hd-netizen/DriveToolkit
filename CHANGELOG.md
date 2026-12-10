@@ -589,3 +589,10 @@ Miscellaneous
 * Removed Files pseudo folder
 * Removed option to email owner
 * Removed help files
+
+
+## 2.7.4 — screenshot-driven polish
+- Prioritize the main file list at compact widths; hide the folder tree below 780 logical pixels and Peek below 560 without changing saved preferences.
+- Improve graph connector contrast in both themes and reserve more room for Peek summaries.
+- Default new installations to the space-filling treemap; preserve existing visualization preferences.
+- Outline Copy fields and highlight the next required action.

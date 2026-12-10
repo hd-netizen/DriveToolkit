@@ -46,3 +46,7 @@ Single click and Ctrl/Shift row highlighting must never change check state. Clic
 
 ## v2.7.3 ten-pass first-use review
 Validate fresh Analyze and Audit, toolbar visibility and spacing, fitted columns and manual overrides, search clear and count, Peek changes, checked-only export, live sort and F5, missing copy inputs, Audit source and preview, and default actions in both themes. Existing exact-output, network, non-destructive transfer and compact-layout tests remain mandatory. Review captured screenshots at actual DPI. Do not label manual or visual tests passed merely because a build succeeds.
+
+
+### 2.7.4 visual follow-up
+Review new light/dark screenshots against v2.7.3. Check compact Explorer pane widths, restoration when enlarged, connector visibility, fresh treemap default and Copy field boundaries. Existing checked-only export regression tests remain required. Manual visual approval is separate from automated CI.

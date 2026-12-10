@@ -495,7 +495,10 @@ void CFolderGraph::OnPaint()
         return std::clamp(static_cast<int>(ScaleForDpi(10) * sizeRadius * m_zoom / 10),
             1, std::max(1, rowHeight / 2 - 1));
     };
-    const CPen line(PS_SOLID, 1, DarkMode::IsHighContrastActive() ? foreground : DarkMode::Color(DarkMode::ColorRole::Shadow));
+    const auto blend = [](int a, int b) { return (a + b) / 2; };
+    const auto connector = RGB(blend(GetRValue(background), GetRValue(foreground)),
+        blend(GetGValue(background), GetGValue(foreground)), blend(GetBValue(background), GetBValue(foreground)));
+    const CPen line(PS_SOLID, 1, DarkMode::IsHighContrastActive() ? foreground : connector);
     {
         const GdiObjectSelection select(&dc, &line);
         for (const auto& node : m_nodes)
