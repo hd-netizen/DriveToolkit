@@ -35,6 +35,7 @@ struct TransferResult
     std::uint64_t alreadyCopied = 0;
     bool historyComplete = true;
     std::uint64_t unverified = 0;
+    std::uint64_t changed = 0, missing = 0;
     bool receiptComplete = false;
     std::wstring receiptPath;
     std::wstring retryListPath;
@@ -55,6 +56,7 @@ struct TransferOptions
     unsigned randomPercent = 0;
     const std::vector<PlannedCopy>* plan = nullptr;
     bool verifyOnly = false;
+    std::wstring reconciliationReport;
 };
 
 void WriteRelativeFilingList(const std::wstring& root, const std::wstring& output,

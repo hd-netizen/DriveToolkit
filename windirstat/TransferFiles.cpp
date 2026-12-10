@@ -1,4 +1,4 @@
-// DriveToolkit
+﻿// DriveToolkit
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "pch.h"
@@ -399,6 +399,74 @@ public:
         return false;
     }
 
+    void Reconcile(const fs::path& source, HANDLE input, const BY_HANDLE_FILE_INFORMATION& sourceInfo,
+        const fs::path& target, const fs::path& layout)
+    {
+        std::string digest;
+        enum class Status { Missing, Changed, Failed, Verified };
+        auto best = Status::Missing;
+        fs::path candidate = target;
+        DWORD error = ERROR_SUCCESS;
+        const auto compare = [&](const fs::path& path)
+        {
+            if (cancelled()) return false;
+            try
+            {
+                const auto pins = PinDirectories(path.parent_path());
+                const Handle copy(CloseHandle, CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ,
+                    nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OPEN_NO_RECALL |
+                    FILE_FLAG_SEQUENTIAL_SCAN, nullptr));
+                if (!copy.IsValid()) Error();
+                BY_HANDLE_FILE_INFORMATION info{};
+                if (!GetFileInformationByHandle(copy, &info)) Error();
+                if ((info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ||
+                    GetFileType(copy) != FILE_TYPE_DISK || SameDirectory(sourceInfo, info))
+                    Error(ERROR_CANT_ACCESS_FILE);
+                if (info.nFileSizeHigh == sourceInfo.nFileSizeHigh && info.nFileSizeLow == sourceInfo.nFileSizeLow)
+                {
+                    if (digest.empty()) digest = HashFile(input);
+                    if (!digest.empty() && HashFile(copy) == digest)
+                    {
+                        candidate = path;
+                        best = Status::Verified;
+                        return true;
+                    }
+                }
+                if (best == Status::Missing) { best = Status::Changed; candidate = path; }
+            }
+            catch (const std::system_error& failure)
+            {
+                const DWORD code = failure.code().value();
+                if (code != ERROR_FILE_NOT_FOUND && code != ERROR_PATH_NOT_FOUND && best != Status::Failed)
+                {
+                    best = Status::Failed;
+                    error = code;
+                    candidate = path;
+                }
+            }
+            return false;
+        };
+        if (!compare(target))
+            if (const auto found = previous.find(source.native()); found != previous.end())
+                for (const auto& copy : found->second)
+                    if (copy.layout == layout.native() && compare(copy.path)) break;
+        if (cancelled()) return;
+
+        const auto record = [&](const char* status, const std::string& hash)
+        {
+            if (receipt.is_open())
+                receipt << status << ',' << ReceiptField(source.native()) << ',' << ReceiptField(candidate.native()) <<
+                    ",," << hash << ",,\n";
+        };
+        switch (best)
+        {
+            case Status::Verified: ++result.alreadyCopied; record("verified", digest); break;
+            case Status::Changed: ++result.changed; ++result.unverified; record("changed", {}); break;
+            case Status::Missing: ++result.missing; ++result.unverified; record("missing", {}); break;
+            case Status::Failed: Failure(source.native(), error, candidate.native()); break;
+        }
+    }
+
     static std::string DigestText(const std::array<BYTE, 32>& digest)
     {
         std::string text;
@@ -424,9 +492,9 @@ public:
             if (info.dwFileAttributes & unavailable) Error(ERROR_FILE_OFFLINE);
         }
 
-        if (CheckPrevious(source, input, layout.native()) || cancelled()) return;
-        if (verifyOnly) { ++result.unverified; return; }
         const auto finalName = parent / name;
+        if (verifyOnly) { Reconcile(source, input, info, finalName, layout); return; }
+        if (CheckPrevious(source, input, layout.native()) || cancelled()) return;
         if (GetFileAttributesW(finalName.c_str()) != INVALID_FILE_ATTRIBUTES) Error(ERROR_FILE_EXISTS);
         const auto size = (static_cast<std::uint64_t>(info.nFileSizeHigh) << 32) | info.nFileSizeLow;
         ULARGE_INTEGER available{};
@@ -527,7 +595,7 @@ public:
         }
         if (verifyOnly)
         {
-            if (!directory) CopyFile(source, {}, {}, relative, true);
+            if (!directory) CopyFile(source, destination / relative.parent_path(), relative.filename(), relative, true);
             return;
         }
         auto parent = destination;
@@ -624,12 +692,12 @@ public:
         result.samplePlanPath = published.native();
     }
 
-    void Failure(std::wstring_view path, int error)
+    void Failure(std::wstring_view path, int error, std::wstring_view output = {})
     {
         ++result.failed;
         const auto reason = FailureReason(static_cast<DWORD>(error));
         const std::wstring description(reason.begin(), reason.end());
-        receipt << "failed," << ReceiptField(path) << ",,,," << error << ',' << ReceiptField(description) << '\n';
+        receipt << "failed," << ReceiptField(path) << ',' << ReceiptField(output) << ",,," << error << ',' << ReceiptField(description) << '\n';
         if (result.failed <= 6) result.details += std::format(L"\n{} — {} (Windows error {})", path, description, error);
     }
 
@@ -851,6 +919,16 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
     if (fromFilingList) transfer.LoadHistory(destination);
     if (cancelled()) { result.cancelled = true; return result; }
     if (options.verifyOnly && !fromFilingList) Error(ERROR_INVALID_PARAMETER);
+    std::vector<Handle> reportPins;
+    if (options.verifyOnly && !options.reconciliationReport.empty())
+    {
+        const auto path = LongPath(options.reconciliationReport);
+        reportPins = OpenTransferFolder(path.parent_path().native(), "reconciliation report parent");
+        transfer.receipt.open(path, std::ios::binary | std::ios::noreplace);
+        if (!transfer.receipt) Error(ERROR_OPEN_FAILED, "Creating the reconciliation report");
+        result.receiptPath = path.native();
+        transfer.receipt << "status,source,destination,bytes,sha256,windows_error,reason\n";
+    }
     const auto job = destination / (L"DriveToolkit-Copy-" + UniqueName());
     std::optional<Handle> jobPin;
     if (!options.verifyOnly)
@@ -933,7 +1011,7 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
                 }
                 else path = DecodeLine(line);
                 if (!IsFilingListPath(path) || path.ends_with(L'\\')) Error(ERROR_INVALID_NAME);
-                try { transfer.CopyListedFile(path, job, scope, layout, directory, options.verifyOnly); }
+                try { transfer.CopyListedFile(path, options.verifyOnly ? destination : job, scope, layout, directory, options.verifyOnly); }
                 catch (const std::system_error& failure)
                 {
                     if (!directory && !options.verifyOnly && failure.code().value() != ERROR_FILE_EXISTS)
@@ -967,7 +1045,7 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
         catch (const std::system_error& failure) { transfer.Failure(source.native(), failure.code().value()); }
     }
     result.cancelled = cancelled();
-    if (options.verifyOnly) return result;
+    if (options.verifyOnly && !transfer.receipt.is_open()) return result;
     transfer.receipt << (result.cancelled ? "cancelled" : result.failed ? "completed_with_errors" : "completed") << ",,,,,,\n";
     if (!result.retryListPath.empty())
     {
@@ -975,8 +1053,11 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
         transfer.retryList.close();
         result.retryListComplete = !transfer.retryList.fail();
     }
-    transfer.history.close();
-    result.historyComplete = !transfer.history.fail();
+    if (!options.verifyOnly)
+    {
+        transfer.history.close();
+        result.historyComplete = !transfer.history.fail();
+    }
     transfer.receipt.close();
     result.receiptComplete = !transfer.receipt.fail();
     return result;

@@ -380,6 +380,31 @@ void CheckTransfer(const std::wstring& fixture)
         catch (const std::system_error&) { rejected = true; }
         Require(rejected, "another root is rejected");
     });
+    Test("reconciliation verifies an unmanaged backup and preserves both sides", [&]
+    {
+        const auto destination = target / L"reconcile";
+        fs::create_directories(destination / L"sub");
+        fs::copy_file(chosen, destination / L"sub" / chosen.filename());
+        WriteBytes((destination / L"changed.txt").wstring(), Pattern(2048, 8));
+        const auto list = base / L"reconcile.tsv";
+        const auto report = base / L"reconciliation.csv";
+        DriveToolkit::WriteRelativeFilingList(source.wstring(), list.wstring(),
+            {{chosen.wstring(), {}}, {omitted.wstring(), L"changed.txt"}, {omitted.wstring(), L"missing.txt"},
+             {(source / L"missing-original.txt").wstring(), L"another.txt"}}, [] { return false; });
+        const auto result = DriveToolkit::CopySelection(list.wstring(), destination.wstring(), true,
+            [] { return false; }, {}, {.sourceScope = source.wstring(), .verifyOnly = true, .reconciliationReport = report.wstring()});
+        Require(result.alreadyCopied == 1 && result.changed == 1 && result.missing == 1 && result.failed == 1,
+            "every requested output has the correct status");
+        Require(result.copied == 0 && result.outputFolder.empty() && result.receiptComplete, "check writes only a report");
+        Require(!fs::exists(destination / L"missing.txt") &&
+            ReadBytes((destination / L"changed.txt").wstring()) == Pattern(2048, 8) &&
+            ReadBytes(omitted.wstring()) == Pattern(2048, 7), "both original and backup stay untouched");
+        std::ifstream input(report, std::ios::binary);
+        const std::string csv{std::istreambuf_iterator<char>(input), {}};
+        Require(csv.find("verified,") != csv.npos && csv.find("changed,") != csv.npos &&
+            csv.find("missing,") != csv.npos && csv.find("failed,") != csv.npos &&
+            csv.ends_with("completed_with_errors,,,,,,\n"), "report records all results and completion");
+    });
     Test("history respects output layout and files can be requested at two paths", [&]
     {
         const auto destination = target / L"layout-history";

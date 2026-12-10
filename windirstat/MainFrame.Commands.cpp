@@ -628,7 +628,7 @@ void CMainFrame::ChooseTransferMethod()
     menu.Append(MF_STRING, 50, L"Random sampling · about 50%");
     menu.Append(MF_STRING, 101, L"Random sampling · choose percentage…");
     menu.Append(m_filingList.empty() || m_transferSource.empty() || m_transferTarget.empty() ?
-        MF_STRING | MF_GRAYED : MF_STRING, 102, L"Check filing list against destination");
+        MF_STRING | MF_GRAYED : MF_STRING, 102, L"Export backup reconciliation report…");
     const auto bounds = m_exportButton.GetWindowRect();
     const auto method = menu.ShowPopup(TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN,
         POINT{bounds.left, bounds.bottom}, this);
@@ -770,6 +770,13 @@ void CMainFrame::RunTransfer(bool verifyOnly)
     const auto confirm = std::format(L"Source folder: {}\nMethod: {}\nDestination: {}\n\n"
         L"Copy into a new folder here and verify files with SHA-256?", folder, method, destination);
     if (!verifyOnly && ShowMessageBox(Handle(), confirm, L"Confirm copy", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
+    std::wstring reconciliation;
+    if (verifyOnly)
+    {
+        const auto output = CDialog::PickFolder(this);
+        if (!output) return;
+        reconciliation = TimestampedPath(*output, L"Backup_Reconciliation_", L".csv");
+    }
     DriveToolkit::TransferResult report;
     std::wstring error;
     CProgressDlg(0, CProgressDlg::Flags::None, this, [&](auto* progress)
@@ -779,7 +786,7 @@ void CMainFrame::RunTransfer(bool verifyOnly)
                 [progress] { return progress->IsCancelled(); },
                 [progress](bool verifying, std::uint64_t done, std::uint64_t size)
                 { progress->SetFileProgress(verifying, done, size); },
-                {fromFilingList ? folder : std::wstring{}, m_randomPercent, nullptr, verifyOnly});
+                {fromFilingList ? folder : std::wstring{}, m_randomPercent, nullptr, verifyOnly, reconciliation});
         }
         catch (const std::exception& failure) { error = Localization::ConvertToWideString(failure.what()); }
     }).ShowModal();
@@ -808,10 +815,11 @@ void CMainFrame::RunTransfer(bool verifyOnly)
     }
     if (verifyOnly)
     {
-        ShowMessageBox(Handle(), std::format(L"{} files verified at the destination. {} have no matching copy in history. "
-            L"{} could not be checked.{}{}", report.alreadyCopied, report.unverified, report.failed,
-            report.cancelled ? L" Check cancelled." : L"", report.details),
-            L"Destination check", MB_OK | MB_ICONINFORMATION);
+        ShowMessageBox(Handle(), std::format(L"{} verified · {} missing · {} changed · {} could not be checked.{}"
+            L"\n\n{}{}", report.alreadyCopied, report.missing, report.changed, report.failed,
+            report.cancelled ? L" Check cancelled." : L"",
+            report.receiptComplete ? L"Report: " + reconciliation : L"The report could not be completed.",
+            report.details), L"Backup reconciliation", MB_OK | MB_ICONINFORMATION);
         return;
     }
     auto text = std::format(L"{} files copied and SHA-256 verified. {} failed.{}\n\n{}{}",
