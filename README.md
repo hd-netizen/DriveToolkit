@@ -66,6 +66,8 @@ F	Photos\Family\IMG_0001.jpg
 DriveToolkit Recovery Selection End
 ```
 
+You can ask the analysis tool to “Review this inventory for files worth keeping under my criteria. Return a DriveToolkit Recovery Selection v1 TSV. Keep the template’s root unchanged. Use the exact spelling of files listed in the snapshot, one relative path per `F` row. Leave directory rows and uncertain or invented paths out of the TSV.” Review any uncertain choices separately.
+
 The importer checks the returned paths against the open inventory and creates the transfer-ready filing list with the source folder’s identity. The **PC Retirement · Export optional review reports** command adds heuristic suggestions, summaries, and split tables for workflows that need them.
 
 Use **Advanced → PC Retirement · Choose classification rules** to add your own suggestions. Save a UTF-8 text file with the header `DriveToolkit Recovery Rules v1` and up to 128 tab-separated rules. Each row has a field, pattern, and reason. The fields are `extension` for an exact extension, `filename` for a filename substring, and `folder` for a relative parent-path substring. Matching ignores letter case. Rules add review suggestions based on inventory metadata.

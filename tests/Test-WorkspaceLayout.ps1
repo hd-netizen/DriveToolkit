@@ -369,6 +369,26 @@ public static class WorkspaceUi {
     }
     Write-Host 'Snapshot comparison correctly reported new, changed, and previously listed files.'
 
+    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]32976, [IntPtr]::Zero)
+    Wait-For {
+        $picker = [WorkspaceUi]::GetLastActivePopup($window)
+        $picker -ne $window -and [WorkspaceUi]::IsWindowVisible($picker) -and
+            [WorkspaceUi]::IsWindowEnabled([WorkspaceUi]::GetDlgItem($picker, 1))
+    }
+    $templatePicker = [WorkspaceUi]::GetLastActivePopup($window)
+    [void][WorkspaceUi]::PostMessage($templatePicker, 0x0111, [IntPtr]1, [WorkspaceUi]::GetDlgItem($templatePicker, 1))
+    Wait-For { (Get-ControlText ([WorkspaceUi]::GetLastActivePopup($window))) -eq 'Recovery template saved' }
+    $templateSaved = [WorkspaceUi]::GetLastActivePopup($window)
+    [void][WorkspaceUi]::PostMessage($templateSaved, 0x0111, [IntPtr]1, [WorkspaceUi]::GetDlgItem($templateSaved, 1))
+    $templates = @(Get-ChildItem -LiteralPath $filingDestination -Filter 'Recovery_Selection_Template_*.tsv')
+    if ($templates.Count -ne 1) { throw 'Expected one standalone template beside the filing lists.' }
+    $templateRows = @(Get-Content -LiteralPath $templates[0].FullName -Encoding utf8)
+    if ($templateRows.Count -ne 3 -or $templateRows[0] -cne 'DriveToolkit Recovery Selection v1' -or
+        $templateRows[1] -cne "root`t$source" -or $templateRows[2] -cne 'DriveToolkit Recovery Selection End') {
+        throw 'The standalone recovery template lost its source root or format.'
+    }
+    Write-Host 'A reopened inventory produced a standalone recovery selection template with the exact source root.'
+
     # A 100% General Audit keeps even a singleton stratum and hands off a complete relative filing list.
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33004, $audit)
     Wait-For { [WorkspaceUi]::IsWindowVisible($folderMap) }
