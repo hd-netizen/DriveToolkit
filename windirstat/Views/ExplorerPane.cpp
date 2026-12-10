@@ -235,6 +235,8 @@ bool CExplorerPane::Create(CWnd* parent, std::function<void(Action)> action)
     m_peek.window = AddControl(WC_LISTVIEWW, L"Folder Peek contents", list | LVS_REPORT, PeekList, WS_EX_CLIENTEDGE);
     m_gallery = AddControl(WC_LISTVIEWW, L"Gallery", list | LVS_ICON | LVS_AUTOARRANGE, Gallery, WS_EX_CLIENTEDGE);
     m_address = AddControl(WC_BUTTONW, L"Location", WS_TABSTOP | BS_PUSHBUTTON, Address);
+    m_addressEdit = AddControl(WC_EDITW, L"", WS_TABSTOP | ES_AUTOHSCROLL, 33230, WS_EX_CLIENTEDGE);
+    if (!m_addressEdit || !SetWindowSubclass(m_addressEdit, AddressKeys, 1, reinterpret_cast<DWORD_PTR>(this))) return false;
     m_peekAddress = AddControl(WC_BUTTONW, L"Peek location", WS_TABSTOP | BS_PUSHBUTTON, PeekAddress);
     m_search = AddControl(WC_EDITW, L"", WS_TABSTOP | ES_AUTOHSCROLL, Search, WS_EX_CLIENTEDGE);
     ::SendMessageW(m_search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Search files"));
@@ -397,7 +399,7 @@ void CExplorerPane::ResetInventory()
     ::KillTimer(Handle(), ImagePreviewTimer);
     m_filteredGraph.clear();
     m_backup.clear();
-    m_searching = m_peekDirty = m_searchDebounced = m_reviewing = false;
+    m_searching = m_peekDirty = m_searchDebounced = m_reviewing = m_editingAddress = false;
     m_filter = {};
     m_main.rows.clear();
     m_peek.rows.clear();
@@ -461,7 +463,8 @@ void CExplorerPane::Layout()
     place(control(Forward), nav + gap, 0, nav, row);
     place(control(Up), 2 * (nav + gap), 0, nav, row);
     const int toolbarEnd = std::max(3 * nav + 4 * gap, width - view - 2 * toggle - 3 * gap);
-    place(m_address, 3 * (nav + gap), 0, toolbarEnd - 3 * (nav + gap), row);
+    place(m_address, 3 * (nav + gap), 0, toolbarEnd - 3 * (nav + gap), row, !m_editingAddress);
+    place(m_addressEdit, 3 * (nav + gap), 0, toolbarEnd - 3 * (nav + gap), row, m_editingAddress);
     ::EnableWindow(control(Back), !m_mainBack.empty());
     ::EnableWindow(control(Forward), !m_mainForward.empty());
     ::EnableWindow(control(Up), m_mainFolder && m_mainFolder->GetParent());
@@ -662,6 +665,18 @@ void CExplorerPane::SetMain(CItem* folder, bool remember)
     }
     m_mainFolder = folder;
     m_reviewing = false;
+    if (folder && folder->SupportsFilesystemApis() && !folder->IsTypeOrFlag(IT_MYCOMPUTER))
+    {
+        const auto path = folder->GetPath();
+        auto& recent = COptions::ExplorerRecent.Obj();
+        if (recent.empty() || recent.front() != path)
+        {
+            std::erase(recent, path);
+            recent.insert(recent.begin(), path);
+            if (recent.size() > 15) recent.resize(15);
+            COptions::ExplorerRecent.WritePersistedProperty();
+        }
+    }
     SyncTree();
     SetWindowTextW(m_address, Breadcrumb(folder).c_str());
     if (!m_pinned) SetPeek(folder);
@@ -959,6 +974,45 @@ void CExplorerPane::FocusSearch()
     ::SendMessageW(m_search, EM_SETSEL, 0, -1);
 }
 
+LRESULT CALLBACK CExplorerPane::AddressKeys(HWND window, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR context)
+{
+    auto* pane = reinterpret_cast<CExplorerPane*>(context);
+    if (message == WM_KEYDOWN && (wParam == VK_RETURN || wParam == VK_ESCAPE))
+    {
+        pane->EndAddress(wParam == VK_RETURN);
+        return 0;
+    }
+    if (message == WM_KILLFOCUS && pane->m_editingAddress)
+        pane->EndAddress(false);
+    if (message == WM_NCDESTROY) RemoveWindowSubclass(window, AddressKeys, id);
+    return DefSubclassProc(window, message, wParam, lParam);
+}
+
+void CExplorerPane::BeginAddress()
+{
+    if (!m_root) return;
+    m_editingAddress = true;
+    SetWindowTextW(m_addressEdit, Location(m_mainFolder).c_str());
+    Layout();
+    ::SetFocus(m_addressEdit);
+    ::SendMessageW(m_addressEdit, EM_SETSEL, 0, -1);
+}
+
+void CExplorerPane::EndAddress(bool navigate)
+{
+    if (!m_editingAddress) return;
+    const auto path = Text(m_addressEdit);
+    m_editingAddress = false;
+    Layout();
+    if (!navigate) return;
+    if (auto* item = m_root ? m_root->FindItemByPath(path, false, IT_DIRECTORY | IT_DRIVE) : nullptr)
+        SetMain(item);
+    else
+        ShowMessageBox(Handle(), L"This folder is not in the open scan. Scan that folder first using AI review / open or Disk Analyzer.",
+            L"Folder not in scan", MB_OK | MB_ICONINFORMATION);
+    ::SetFocus(m_main.window);
+}
+
 void CExplorerPane::BrowseBreadcrumb(bool right)
 {
     auto* folder = right ? m_peekFolder : m_mainFolder;
@@ -968,8 +1022,50 @@ void CExplorerPane::BrowseBreadcrumb(bool right)
     for (size_t i = crumbs.size(); i > 0; --i)
         menu.Append(MF_STRING, static_cast<UINT_PTR>(i),
             crumbs[i - 1]->IsTypeOrFlag(IT_MYCOMPUTER) ? L"Scanned locations" : crumbs[i - 1]->GetName());
+    constexpr UINT_PTR enterPath = 10001, toggleBookmark = 10002, firstRecent = 10100, firstBookmark = 10200;
+    std::vector<CItem*> recentItems, bookmarkedItems;
+    if (!right && m_root)
+    {
+        menu.Append(MF_SEPARATOR);
+        menu.Append(MF_STRING, enterPath, L"Enter folder path…  Ctrl+L");
+        const bool canBookmark = m_mainFolder && m_mainFolder->SupportsFilesystemApis() && !m_mainFolder->IsTypeOrFlag(IT_MYCOMPUTER);
+        auto& bookmarks = COptions::ExplorerBookmarks.Obj();
+        menu.Append(canBookmark ? MF_STRING : MF_STRING | MF_GRAYED, toggleBookmark,
+            canBookmark && std::ranges::contains(bookmarks, m_mainFolder->GetPath()) ? L"Remove bookmark for this folder" : L"Bookmark this folder");
+        const auto appendLocations = [&](const auto& paths, auto& items, UINT_PTR first, const wchar_t* heading)
+        {
+            bool added = false;
+            for (const auto& path : paths)
+            {
+                if (items.size() >= 15) break;
+                if (auto* target = m_root->FindItemByPath(path, false, IT_DIRECTORY | IT_DRIVE))
+                {
+                    if (!added) { menu.Append(MF_SEPARATOR); menu.Append(MF_STRING | MF_GRAYED, 0, heading); added = true; }
+                    menu.Append(MF_STRING, first + items.size(), path);
+                    items.push_back(target);
+                }
+            }
+        };
+        appendLocations(bookmarks, bookmarkedItems, firstBookmark, L"Bookmarks in this scan");
+        appendLocations(COptions::ExplorerRecent.Obj(), recentItems, firstRecent, L"Recent folders in this scan");
+    }
     const auto anchor = CRect(right ? m_peekAddress : m_address);
     const auto action = menu.ShowPopup(TPM_RETURNCMD | TPM_LEFTALIGN, POINT{anchor.left, anchor.bottom}, this);
+    if (!right && action == enterPath) { BeginAddress(); return; }
+    if (!right && action == toggleBookmark && m_mainFolder)
+    {
+        auto& bookmarks = COptions::ExplorerBookmarks.Obj();
+        const auto path = m_mainFolder->GetPath();
+        if (!std::erase(bookmarks, path))
+        {
+            if (bookmarks.size() >= 15) bookmarks.pop_back();
+            bookmarks.insert(bookmarks.begin(), path);
+        }
+        COptions::ExplorerBookmarks.WritePersistedProperty();
+        return;
+    }
+    if (!right && action >= firstRecent && action < firstRecent + recentItems.size()) { SetMain(recentItems[action - firstRecent]); return; }
+    if (!right && action >= firstBookmark && action < firstBookmark + bookmarkedItems.size()) { SetMain(bookmarkedItems[action - firstBookmark]); return; }
     if (action && action <= crumbs.size())
     {
         if (right) SetPeek(crumbs[action - 1], nullptr, true);
@@ -1447,6 +1543,12 @@ MessageResult CExplorerPane::OnNotify(WPARAM wParam, LPARAM lParam)
             return 1;
         }
         if (key == 'F' && (GetKeyState(VK_CONTROL) & 0x8000)) { FocusSearch(); return 1; }
+        if (key == 'L' && (GetKeyState(VK_CONTROL) & 0x8000)) { BeginAddress(); return 1; }
+        if ((GetKeyState(VK_MENU) & 0x8000) && !right && (key == VK_LEFT || key == VK_RIGHT))
+        {
+            OnCommand(MAKEWPARAM(key == VK_LEFT ? Back : Forward, BN_CLICKED), 0);
+            return 1;
+        }
     }
     if (info->code == NM_DBLCLK || info->code == LVN_ITEMACTIVATE)
     {

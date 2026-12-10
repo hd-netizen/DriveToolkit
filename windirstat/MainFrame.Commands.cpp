@@ -405,6 +405,7 @@ void CMainFrame::ShowQuickActions()
     {
         const auto history = COptions::LastTransferHistory.Obj();
         menu.Append(history.empty() ? MF_STRING | MF_GRAYED : MF_STRING, 1, L"Resume last saved job…");
+        menu.Append(m_transferSource.empty() || m_transferTarget.empty() ? MF_STRING | MF_GRAYED : MF_STRING, 5, L"Open another saved job…");
         menu.Append(m_filingList.empty() || m_transferSource.empty() || m_transferTarget.empty() ?
             MF_STRING | MF_GRAYED : MF_STRING, 2, L"Verify backup…");
         menu.Append(MF_STRING, 3, L"Open transfer log");
@@ -416,6 +417,10 @@ void CMainFrame::ShowQuickActions()
             if (m_transferSource.empty() || m_transferTarget.empty())
                 ShowMessageBox(Handle(), L"Choose the original source and destination first.", L"Resume copy", MB_OK | MB_ICONINFORMATION);
             else RunTransfer(false, std::filesystem::path(history).parent_path().wstring());
+        }
+        else if (command == 5)
+        {
+            if (const auto job = CDialog::PickFolder(this, m_transferTarget)) RunTransfer(false, *job);
         }
         else if (command == 2) RunTransfer(true);
         else if (command == 3 || command == 4)
@@ -481,9 +486,12 @@ void CMainFrame::ShowAdvancedMenu()
     update(menu);
     const UINT enabled = CWinDirStatModel::Get()->IsScanSettled() ? MF_STRING : MF_STRING | MF_GRAYED;
     menu.Append(MF_SEPARATOR, 0, nullptr);
-    menu.Append(enabled, ID_TOOLKIT_RECOVERY_TEMPLATE, L"Export recovery selection template…");
-    menu.Append(enabled, importReview, L"Import recovery selection…");
-    menu.Append(enabled, exportReview, L"AI review · Export detailed reports…");
+    if ((m_workspacePage != Analyzer && m_workspacePage != Explorer) || !::IsWindowVisible(m_quickButton.Handle()))
+    {
+        menu.Append(enabled, ID_TOOLKIT_RECOVERY_TEMPLATE, L"Export recovery selection template…");
+        menu.Append(enabled, importReview, L"Import recovery selection…");
+        menu.Append(enabled, exportReview, L"AI review · Export detailed reports…");
+    }
     menu.Append(MF_STRING, chooseRules, L"AI review · Choose classification rules…");
     if (!COptions::ReviewRulesPath.Obj().empty()) menu.Append(MF_STRING, clearRules, L"AI review · Use built-in rules");
     menu.Append(enabled, ID_TOOLKIT_COMPARE_SNAPSHOT, L"Compare with a saved snapshot…");
@@ -583,7 +591,7 @@ void CMainFrame::ShowFolderOptions()
             m_flattenDepth >= 0 ? std::format(L"Keep {} folder layers when copying…", m_flattenDepth) :
                 L"Choose how many folder layers to keep…");
         menu.Append(MF_SEPARATOR);
-        menu.Append(MF_STRING, 19, L"Random file sampling…");
+        if (!::IsWindowVisible(m_quickButton.Handle())) menu.Append(MF_STRING, 19, L"Random file sampling…");
         if (!m_folderGraph.IsAuditSelectionOnly())
             menu.Append(MF_STRING, 16, L"Export photo audit registers (JPEG sampling)");
         else
@@ -837,10 +845,12 @@ void CMainFrame::ChooseTransferMethod()
     menu.Append(MF_STRING, 20, L"Random sampling · about 20%");
     menu.Append(MF_STRING, 50, L"Random sampling · about 50%");
     menu.Append(MF_STRING, 101, L"Random sampling · choose percentage…");
-    menu.Append(m_filingList.empty() || m_transferSource.empty() || m_transferTarget.empty() ?
-        MF_STRING | MF_GRAYED : MF_STRING, 102, L"Verify backup and export report…");
-    menu.Append(m_transferSource.empty() || m_transferTarget.empty() ? MF_STRING | MF_GRAYED : MF_STRING,
-        103, L"Resume a saved transfer job…");
+    if (!::IsWindowVisible(m_quickButton.Handle()))
+        menu.Append(m_filingList.empty() || m_transferSource.empty() || m_transferTarget.empty() ?
+            MF_STRING | MF_GRAYED : MF_STRING, 102, L"Verify backup and export report…");
+    if (!::IsWindowVisible(m_quickButton.Handle()))
+        menu.Append(m_transferSource.empty() || m_transferTarget.empty() ? MF_STRING | MF_GRAYED : MF_STRING,
+            103, L"Resume a saved transfer job…");
     menu.Append(m_transferSource.empty() || m_filingList.empty() ? MF_STRING | MF_GRAYED : MF_STRING,
         104, L"Copy the file list to several destinations…");
     const auto bounds = m_exportButton.GetWindowRect();

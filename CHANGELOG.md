@@ -2,7 +2,8 @@
 
 - Surface the native drive chooser and connected drive letters in the empty Analyzer.
 - Expose AI handoff, random file sampling and recent transfer actions from workspace headers.
-- Add Explorer forward navigation and clearer selection terminology; retain one Explorer workspace without tabs.
+- Add Explorer forward navigation, editable in-inventory paths, bookmarks, recent folders and clearer selection terminology; retain one Explorer workspace without tabs.
+- Consolidate duplicated AI, random sampling and transfer verification menu entries when direct workspace shortcuts are available.
 - Show last transfer outcome and explicit verification scope.
 - Pending: Windows CI, manual Windows/USB validation, independent live folder enumeration, persistent named selection and full job history.
 

@@ -46,7 +46,7 @@ private:
     CFolderGraph& m_graph;
     CFolderGraph m_peekGraph;
     std::function<void(Action)> m_action;
-    HWND m_tree = nullptr, m_address = nullptr, m_search = nullptr, m_scope = nullptr;
+    HWND m_tree = nullptr, m_address = nullptr, m_addressEdit = nullptr, m_search = nullptr, m_scope = nullptr;
     HWND m_peekAddress = nullptr, m_peekText = nullptr, m_peekMode = nullptr, m_summary = nullptr, m_matches = nullptr;
     HWND m_gallery = nullptr, m_view = nullptr, m_previewText = nullptr;
     HIMAGELIST m_icons = nullptr, m_states = nullptr, m_largeIcons = nullptr;
@@ -72,7 +72,7 @@ private:
     CRect m_imageArea;
     Filters m_filter;
     bool m_active = false, m_pinned = false, m_syncing = false, m_peekDirty = false, m_searching = false;
-    bool m_galleryPending = false, m_reviewing = false, m_searchDebounced = false;
+    bool m_galleryPending = false, m_reviewing = false, m_searchDebounced = false, m_editingAddress = false;
     int m_searchScope = 0;
     int m_mode = 0, m_rightMode = 0, m_drag = 0, m_leftSplit = -1, m_rightSplit = -1;
     CRect m_body;
@@ -94,6 +94,9 @@ private:
     void DisplayRows(FileList& list, bool preserveFocus = false);
     void Sort(FileList& list);
     void BrowseBreadcrumb(bool right);
+    void BeginAddress();
+    void EndAddress(bool navigate);
+    static LRESULT CALLBACK AddressKeys(HWND window, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR context);
     void ShowFilters();
     void ShowColumns();
     void ShowSelection();
