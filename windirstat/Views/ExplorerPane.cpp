@@ -462,6 +462,13 @@ void CExplorerPane::Layout()
     const int metaHeight = contents ? ScaleForDpi(41) : bottom - peekY;
     place(m_peekText, peekX + gap, peekY, right - 2 * gap, metaHeight, right != 0 && !structure);
     place(m_peek.window, peekX, peekY + metaHeight, right, bottom - peekY - metaHeight, right != 0 && contents);
+    if (right && contents)
+    {
+        const int sizeWidth = std::clamp(right / 3, ScaleForDpi(58), ScaleForDpi(81));
+        const int nameWidth = std::max(ScaleForDpi(70), right - sizeWidth - ScaleForDpi(20));
+        if (ListView_GetColumnWidth(m_peek.window, 0) != nameWidth) ListView_SetColumnWidth(m_peek.window, 0, nameWidth);
+        if (ListView_GetColumnWidth(m_peek.window, 1) != sizeWidth) ListView_SetColumnWidth(m_peek.window, 1, sizeWidth);
+    }
     place(m_peekGraph.Handle(), peekX, peekY, right, bottom - peekY, right != 0 && structure);
     place(m_summary, 0, bottom + ScaleForDpi(5), width, row);
     const bool compact = width < ScaleForDpi(540);
@@ -885,8 +892,9 @@ void CExplorerPane::RefreshSelection()
         else ++files;
         bytes += entry->GetSizeLogical();
     }
-    SetWindowTextW(m_summary, std::format(L"Extraction   {} files   ·   {} folders   ·   {}",
-        FormatCount(files), FormatCount(folders), FormatBytes(bytes)).c_str());
+    SetWindowTextW(m_summary, std::format(L"Extraction   {} {}   ·   {} {}   ·   {}",
+        FormatCount(files), files == 1 ? L"file" : L"files", FormatCount(folders), folders == 1 ? L"folder" : L"folders",
+        FormatBytes(bytes)).c_str());
     for (const auto id : {Review, Clear, Export, Transfer, Audit})
         ::EnableWindow(::GetDlgItem(Handle(), id), files != 0 || folders != 0);
     if (m_reviewing) ShowSelection();
@@ -1015,7 +1023,7 @@ bool CExplorerPane::OnCommand(WPARAM wParam, LPARAM lParam)
     if (id == Search && notification == EN_CHANGE)
     {
         m_reviewing = false;
-        SetWindowTextW(m_address, Location(m_mainFolder).c_str());
+        SetWindowTextW(m_address, Breadcrumb(m_mainFolder).c_str());
         // A new query replaces the old timer and traversal state.
         m_searchStack.clear();
         m_searching = false;

@@ -198,6 +198,7 @@ public static class WorkspaceUi {
     $view = [WorkspaceUi]::GetDlgItem($explorer, 33205)
     $scope = [WorkspaceUi]::GetDlgItem($explorer, 33206)
     $search = [WorkspaceUi]::GetDlgItem($explorer, 33207)
+    $breadcrumb = [WorkspaceUi]::GetDlgItem($explorer, 33208)
     $toggleTree = [WorkspaceUi]::GetDlgItem($explorer, 33213)
     $togglePeek = [WorkspaceUi]::GetDlgItem($explorer, 33214)
     $pin = [WorkspaceUi]::GetDlgItem($explorer, 33219)
@@ -297,6 +298,13 @@ public static class WorkspaceUi {
     Set-ExplorerCombo $view 33205 0
     [void][WorkspaceUi]::SetWindowPos($window, [IntPtr]::Zero, 20, 20, 680, 530, 0x0014)
     Wait-For { [WorkspaceUi]::IsWindowVisible($details) -and ![WorkspaceUi]::IsWindowEnabled($exportList) }
+    if ((Get-ControlText $breadcrumb) -ne 'source') { throw 'The compact breadcrumb lost the current folder label.' }
+    $detailsRect = [WorkspaceUi+Rect]::new()
+    $peekRect = [WorkspaceUi+Rect]::new()
+    if (![WorkspaceUi]::GetWindowRect($details, [ref]$detailsRect) -or
+        ![WorkspaceUi]::GetWindowRect($peek, [ref]$peekRect) -or $detailsRect.Right -gt $peekRect.Left) {
+        throw 'The Details list and Folder Peek overlap at the compact size.'
+    }
     Save-WorkspacePreview 'explorer-compact.png'
     Write-Host "Explorer: Details default, pinned Peek, keyboard extraction, exact filing list, pane toggles, 2,048 matches, deep Unicode names, Graph, Gallery and compact layout passed (DPI $([WorkspaceUi]::GetDpiForWindow($window)))."
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33001, $analyzer)
