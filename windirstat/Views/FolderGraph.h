@@ -37,6 +37,8 @@ public:
     int ExtractionState(const CItem& item) const;
     void SetExtraction(const CItem& item, bool include);
     void ClearExtraction();
+    void CheckpointExtraction();
+    bool UndoExtraction();
     void SetScope(const CItem* folder);
     void ShareExtraction(CFolderGraph& owner) { m_sharedExtraction = &owner; }
     void SetExplorerInteractions(bool enabled) { m_explorerInput = enabled; }
@@ -68,6 +70,7 @@ private:
     std::wstring m_focusedPath;
     using SelectionPaths = std::unordered_set<std::wstring>;
     SelectionPaths m_selection, m_excluded, m_otherSelection, m_otherExcluded, m_hidden;
+    std::optional<std::pair<SelectionPaths, SelectionPaths>> m_extractionUndo;
     std::wstring m_selectionAnchor;
     std::optional<CRect> m_selectionBox;
     bool m_boxSelecting = false, m_subtractBox = false, m_moved = false;

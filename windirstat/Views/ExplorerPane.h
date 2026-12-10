@@ -100,6 +100,8 @@ private:
     void ShowFilters();
     void ShowColumns();
     void ShowSelection();
+    void SaveBasket();
+    void LoadBasket();
     void InsertTree(CItem* folder, HTREEITEM parent);
     void PopulateTree(HTREEITEM parent);
     void SyncTree();

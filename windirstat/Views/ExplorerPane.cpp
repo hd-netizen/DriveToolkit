@@ -5,6 +5,8 @@
 #include "ProgressDlg.h"
 #include <shlobj.h>
 #include <sstream>
+#include <fstream>
+#include "TransferFiles.h"
 
 // Common-control macros must call the Win32 API from inside CWnd methods.
 #undef SNDMSG
@@ -1125,6 +1127,104 @@ void CExplorerPane::ShowColumns()
     SaveColumns();
 }
 
+void CExplorerPane::SaveBasket()
+{
+    if (!m_root) return;
+    const auto selected = m_graph.Selection();
+    if (selected.empty()) return;
+    const auto file = CDialog::PickFile(CDialog::FilePickerMode::Save,
+        L"DriveToolkit selection basket (*.dtbasket)|*.dtbasket||", this, L"dtbasket");
+    if (!file) return;
+    std::wstring error;
+    bool complete = false;
+    CProgressDlg dialog(0, CProgressDlg::Flags::None, this, [&](auto* progress)
+    {
+        try
+        {
+            std::ofstream out(std::filesystem::path(*file), std::ios::binary | std::ios::noreplace);
+            out.exceptions(std::ios::failbit | std::ios::badbit);
+            out << "DriveToolkit Selection Basket v1\nroot\t" << DriveToolkit::EncodeFilingPath(m_root->GetPath()) << '\n';
+            for (const auto* item : selected)
+            {
+                if (progress->IsCancelled()) return;
+                const auto path = DriveToolkit::EncodeFilingPath(item->GetPath());
+                if (path.find_first_of("\r\n\t") != path.npos) throw std::runtime_error("Unsupported path in basket");
+                out << (IsFolder(item) ? "D\t" : "F\t") << path << '\n';
+            }
+            out << "DriveToolkit Selection Basket End\n";
+            out.close();
+            complete = true;
+        }
+        catch (const std::exception& failure) { error = Localization::ConvertToWideString(failure.what()); }
+    });
+    dialog.ShowModal();
+    if (!error.empty()) ShowMessageBox(Handle(), error, L"Save selection failed", MB_OK | MB_ICONERROR);
+    else if (complete) ShowMessageBox(Handle(), L"Selection saved. Open this basket with the corresponding inventory.", L"Selection saved", MB_OK);
+}
+
+void CExplorerPane::LoadBasket()
+{
+    if (!m_root) return;
+    const auto file = CDialog::PickFile(CDialog::FilePickerMode::Open,
+        L"DriveToolkit selection basket (*.dtbasket)|*.dtbasket||", this, L"dtbasket");
+    if (!file) return;
+    std::vector<CItem*> matched;
+    std::wstring error;
+    bool complete = false;
+    CProgressDlg dialog(0, CProgressDlg::Flags::None, this, [&](auto* progress)
+    {
+        try
+        {
+            std::ifstream in(std::filesystem::path(*file), std::ios::binary);
+            if (!in) throw std::runtime_error("Cannot open basket");
+            const auto read = [&](std::string& line)
+            {
+                line.clear();
+                for (int ch; (ch = in.get()) != EOF;)
+                {
+                    if (ch == '\n') return true;
+                    if (line.size() >= 131072) throw std::runtime_error("Basket row is too long");
+                    line.push_back(static_cast<char>(ch));
+                }
+                return !line.empty();
+            };
+            std::string line;
+            if (!read(line) || line != "DriveToolkit Selection Basket v1" || !read(line) ||
+                line != "root\t" + DriveToolkit::EncodeFilingPath(m_root->GetPath()))
+                throw std::runtime_error("Basket does not match the open inventory root");
+            CItem::ChildNameIndex childNames;
+            while (!progress->IsCancelled() && read(line))
+            {
+                if (line == "DriveToolkit Selection Basket End")
+                {
+                    if (read(line)) throw std::runtime_error("Unexpected data after basket completion");
+                    complete = true;
+                    break;
+                }
+                if (!line.starts_with("F\t") && !line.starts_with("D\t"))
+                    throw std::runtime_error("Invalid basket row");
+                const auto path = Localization::ConvertToWideString(std::string_view(line).substr(2));
+                auto* item = m_root->FindItemByPath(path, false, IT_DIRECTORY | IT_DRIVE | IT_FILE, &childNames);
+                if (!item || (line.front() == 'D') != IsFolder(item) || item->GetPath() != path)
+                    throw std::runtime_error("A basket entry is missing or different in the open scan");
+                matched.push_back(item);
+            }
+            if (!complete && !progress->IsCancelled()) throw std::runtime_error("Incomplete basket");
+        }
+        catch (const std::exception& failure) { error = Localization::ConvertToWideString(failure.what()); }
+    });
+    dialog.ShowModal();
+    if (!error.empty()) { ShowMessageBox(Handle(), error, L"Open selection failed", MB_OK | MB_ICONERROR); return; }
+    if (!complete) return;
+    if (ShowMessageBox(Handle(), std::format(L"Replace the current selection with {} matched entries? Saved folder entries include the descendants in the current scan. Review before transferring.", matched.size()),
+        L"Open selection basket", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
+    m_graph.CheckpointExtraction();
+    m_graph.ClearExtraction();
+    for (const auto* item : matched) m_graph.SetExtraction(*item, true);
+    RefreshSelection();
+    ShowSelection();
+}
+
 void CExplorerPane::ShowSelection()
 {
     m_reviewing = true;
@@ -1170,6 +1270,7 @@ void CExplorerPane::RefreshSelection()
 void CExplorerPane::ToggleRows(FileList& list, HWND window, int index, bool group)
 {
     if (index < 0 || static_cast<size_t>(index) >= list.rows.size()) return;
+    m_graph.CheckpointExtraction();
     const auto include = m_graph.ExtractionState(*list.rows[index]) != 2;
     if (group && (ListView_GetItemState(window, index, LVIS_SELECTED) & LVIS_SELECTED))
         for (int row = -1; (row = ListView_GetNextItem(window, row, LVNI_SELECTED)) >= 0;)
@@ -1375,7 +1476,7 @@ bool CExplorerPane::OnCommand(WPARAM wParam, LPARAM lParam)
     case PreviewFile: PreviewFileContents(); break;
     case Columns: ShowColumns(); break;
     case Review: ShowSelection(); break;
-    case Clear: m_graph.ClearExtraction(); RefreshSelection(); break;
+    case Clear: m_graph.CheckpointExtraction(); m_graph.ClearExtraction(); RefreshSelection(); break;
     case Export: case Transfer: case Audit:
         if (m_action) m_action(id == Export ? Action::Export : id == Transfer ? Action::Transfer : Action::Audit);
         break;
@@ -1387,8 +1488,16 @@ bool CExplorerPane::OnCommand(WPARAM wParam, LPARAM lParam)
         menu.Append(MF_STRING, 2, L"Select all matching rows");
         menu.Append(m_mainFolder && !m_mainFolder->IsTypeOrFlag(IT_MYCOMPUTER) ? MF_STRING : MF_STRING | MF_GRAYED,
             3, L"Select this folder and all descendants");
+        menu.Append(MF_SEPARATOR);
+        menu.Append(m_root && !m_graph.Selection().empty() ? MF_STRING : MF_STRING | MF_GRAYED, 4, L"Save selection basket…");
+        menu.Append(m_root ? MF_STRING : MF_STRING | MF_GRAYED, 5, L"Open selection basket…");
+        menu.Append(MF_STRING, 6, L"Undo last selection change");
         const auto anchor = CRect(::GetDlgItem(Handle(), SelectResults));
         const auto action = menu.ShowPopup(TPM_RETURNCMD | TPM_BOTTOMALIGN, POINT{anchor.left, anchor.top}, this);
+        if (action == 4) { SaveBasket(); break; }
+        if (action == 5) { LoadBasket(); break; }
+        if (action == 6) { if (m_graph.UndoExtraction()) RefreshSelection(); break; }
+        if (action >= 1 && action <= 3) m_graph.CheckpointExtraction();
         auto window = m_mode == 2 ? m_gallery : m_main.window;
         if (action == 1 && m_mode != 1)
         {
@@ -1544,6 +1653,7 @@ MessageResult CExplorerPane::OnNotify(WPARAM wParam, LPARAM lParam)
         }
         if (key == 'F' && (GetKeyState(VK_CONTROL) & 0x8000)) { FocusSearch(); return 1; }
         if (key == 'L' && (GetKeyState(VK_CONTROL) & 0x8000)) { BeginAddress(); return 1; }
+        if (key == 'Z' && (GetKeyState(VK_CONTROL) & 0x8000)) { if (m_graph.UndoExtraction()) RefreshSelection(); return 1; }
         if ((GetKeyState(VK_MENU) & 0x8000) && !right && (key == VK_LEFT || key == VK_RIGHT))
         {
             OnCommand(MAKEWPARAM(key == VK_LEFT ? Back : Forward, BN_CLICKED), 0);

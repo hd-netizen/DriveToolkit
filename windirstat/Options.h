@@ -380,6 +380,7 @@ public:
     inline static Setting<std::vector<int>> ExplorerColumns{ L"Explorer", L"ColumnWidths", {} };
     inline static Setting<std::vector<int>> ExplorerColumnOrder{ L"Explorer", L"ColumnOrder", {} };
     inline static Setting<std::wstring> LastTransferDestination{ L"Transfer", L"LastDestination", L"" };
+    inline static Setting<std::vector<std::wstring>> RecentTransferJobs{ L"Transfer", L"RecentJobs" };
     inline static Setting<std::wstring> LastTransferHistory{ L"Transfer", L"LastVerifiedHistory", L"" };
     inline static Setting<std::wstring> LastTransferSummary{ L"Transfer", L"LastCopySummary", L"" };
     inline static Setting<std::wstring> SearchTerm{ OptionsSearch, L"SearchTerm" };

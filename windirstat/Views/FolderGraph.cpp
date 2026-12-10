@@ -58,6 +58,7 @@ void CFolderGraph::Reset()
     }
     m_scope.clear();
     m_focusedPath.clear();
+    m_extractionUndo.reset();
     m_selection.clear();
     m_excluded.clear();
     m_otherSelection.clear();
@@ -239,6 +240,24 @@ int CFolderGraph::ExtractionState(const CItem& item) const
             return 3;
     }
     return selected ? 2 : 1;
+}
+
+void CFolderGraph::CheckpointExtraction()
+{
+    if (m_sharedExtraction) { m_sharedExtraction->CheckpointExtraction(); return; }
+    m_extractionUndo.emplace(m_selection, m_excluded);
+}
+
+bool CFolderGraph::UndoExtraction()
+{
+    if (m_sharedExtraction) return m_sharedExtraction->UndoExtraction();
+    if (!m_extractionUndo) return false;
+    m_selection = std::move(m_extractionUndo->first);
+    m_excluded = std::move(m_extractionUndo->second);
+    m_extractionUndo.reset();
+    m_selectionAnchor.clear();
+    Invalidate(false);
+    return true;
 }
 
 void CFolderGraph::ClearExtraction()
@@ -680,6 +699,8 @@ void CFolderGraph::ToggleBranch(const Node& node)
 void CFolderGraph::OnLButtonUp(UINT keys, CPoint)
 {
     if (::GetCapture() != Handle()) return;
+    if (m_explorerInput && (m_selectionBox || (!m_moved && !m_dragPath.empty() && (keys & (MK_SHIFT | MK_CONTROL)))))
+        CheckpointExtraction();
     if (m_selectionBox)
     {
         for (const auto& node : m_nodes)

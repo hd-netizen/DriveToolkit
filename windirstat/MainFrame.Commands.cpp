@@ -404,12 +404,16 @@ void CMainFrame::ShowQuickActions()
     if (m_workspacePage == Transfer)
     {
         const auto history = COptions::LastTransferHistory.Obj();
+        const auto jobs = COptions::RecentTransferJobs.Obj();
         menu.Append(history.empty() ? MF_STRING | MF_GRAYED : MF_STRING, 1, L"Resume last saved job…");
         menu.Append(m_transferSource.empty() || m_transferTarget.empty() ? MF_STRING | MF_GRAYED : MF_STRING, 5, L"Open another saved job…");
         menu.Append(m_filingList.empty() || m_transferSource.empty() || m_transferTarget.empty() ?
             MF_STRING | MF_GRAYED : MF_STRING, 2, L"Verify backup…");
         menu.Append(MF_STRING, 3, L"Open transfer log");
         menu.Append(m_transferTarget.empty() ? MF_STRING | MF_GRAYED : MF_STRING, 4, L"Open destination folder");
+        if (!jobs.empty()) menu.Append(MF_SEPARATOR);
+        for (size_t i = 0; i + 3 < jobs.size() && i < 60; i += 4)
+            menu.Append(MF_STRING, 100 + i, jobs[i + 3] + L" · " + std::filesystem::path(jobs[i]).filename().wstring());
         const auto anchor = m_quickButton.GetWindowRect();
         const auto command = menu.ShowPopup(TPM_RETURNCMD | TPM_RIGHTALIGN, POINT{anchor.right, anchor.bottom}, this);
         if (command == 1 && !history.empty())
@@ -417,6 +421,19 @@ void CMainFrame::ShowQuickActions()
             if (m_transferSource.empty() || m_transferTarget.empty())
                 ShowMessageBox(Handle(), L"Choose the original source and destination first.", L"Resume copy", MB_OK | MB_ICONINFORMATION);
             else RunTransfer(false, std::filesystem::path(history).parent_path().wstring());
+        }
+        else if (command >= 100 && command - 100 + 3 < jobs.size() && (command - 100) % 4 == 0)
+        {
+            const size_t index = command - 100;
+            const auto answer = ShowMessageBox(Handle(), L"Source: " + jobs[index + 1] + L"\nDestination: " + jobs[index + 2] +
+                L"\nJob: " + jobs[index] + L"\n" + jobs[index + 3] + L"\n\nResume or recheck this saved job?", L"Saved transfer job", MB_YESNOCANCEL | MB_ICONQUESTION);
+            if (answer == IDYES)
+            {
+                m_transferSource = jobs[index + 1]; m_transferTarget = jobs[index + 2];
+                RefreshWorkspace(); RunTransfer(false, jobs[index]);
+            }
+            else if (answer == IDNO)
+                ShellExecuteW(Handle(), L"open", jobs[index].c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         }
         else if (command == 5)
         {
@@ -1202,6 +1219,12 @@ void CMainFrame::RunTransfer(bool verifyOnly, const std::wstring& resumeJob)
             report.copied, report.failed, report.alreadyCopied, report.cancelled ? L", cancelled" : L"");
         COptions::LastTransferHistory.WritePersistedProperty();
         COptions::LastTransferSummary.WritePersistedProperty();
+        auto& jobs = COptions::RecentTransferJobs.Obj();
+        for (size_t i = 0; i + 3 < jobs.size(); i += 4)
+            if (jobs[i] == report.outputFolder) { jobs.erase(jobs.begin() + i, jobs.begin() + i + 4); break; }
+        jobs.insert(jobs.begin(), { report.outputFolder, folder, destination, COptions::LastTransferSummary.Obj() });
+        if (jobs.size() > 60) jobs.resize(60);
+        COptions::RecentTransferJobs.WritePersistedProperty();
     }
 
     if (!error.empty())
