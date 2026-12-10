@@ -331,27 +331,38 @@ public:
             try
             {
                 const auto pin = OpenDirectory(path);
-                const auto filename = path / L"Verified-history.tsv";
-                const Handle readPin(CloseHandle, CreateFileW(filename.c_str(), GENERIC_READ, FILE_SHARE_READ,
-                    nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
-                BY_HANDLE_FILE_INFORMATION info{};
-                if (!readPin.IsValid() || !GetFileInformationByHandle(readPin, &info) ||
-                    (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) continue;
-                std::ifstream records(filename, std::ios::binary);
-                if (!records) continue;
-                std::string line;
-                while (!cancelled() && ReadListLine(records, line))
+                for (const auto& entry : fs::directory_iterator(path))
                 {
-                    const auto first = line.find('\t');
-                    const auto second = first == line.npos ? line.npos : line.find('\t', first + 1);
-                    if (second == line.npos || line.size() - second - 1 != 64) continue;
-                    const auto output = DecodeLine(std::string_view(line).substr(first + 1, second - first - 1));
-                    if (!IsRelativeEntry(output)) continue;
-                    previous[DecodeLine(std::string_view(line).substr(0, first))].push_back(
-                        {path / output, output, line.substr(second + 1)});
+                    if (cancelled()) break;
+                    const auto& filename = entry.path();
+                    const auto name = filename.filename().native();
+                    if (name != L"Verified-history.tsv" && !(name.starts_with(L"Verified-history-") && name.ends_with(L".tsv"))) continue;
+                    ReadHistory(filename, path);
                 }
             }
             catch (const std::system_error&) { continue; }
+        }
+    }
+
+    void ReadHistory(const fs::path& filename, const fs::path& path)
+    {
+        const Handle readPin(CloseHandle, CreateFileW(filename.c_str(), GENERIC_READ, FILE_SHARE_READ,
+            nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+        BY_HANDLE_FILE_INFORMATION info{};
+        if (!readPin.IsValid() || !GetFileInformationByHandle(readPin, &info) ||
+            (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) return;
+        std::ifstream records(filename, std::ios::binary);
+        if (!records) return;
+        std::string line;
+        while (!cancelled() && ReadListLine(records, line))
+        {
+            const auto first = line.find('\t');
+            const auto second = first == line.npos ? line.npos : line.find('\t', first + 1);
+            if (second == line.npos || line.size() - second - 1 != 64) continue;
+            const auto output = DecodeLine(std::string_view(line).substr(first + 1, second - first - 1));
+            if (!IsRelativeEntry(output)) continue;
+            previous[DecodeLine(std::string_view(line).substr(0, first))].push_back(
+                {path / output, output, line.substr(second + 1)});
         }
     }
 
@@ -475,6 +486,31 @@ public:
         return text;
     }
 
+    void VerifyResumedOutput(const fs::path& source, HANDLE input, const BY_HANDLE_FILE_INFORMATION& sourceInfo,
+        const fs::path& output)
+    {
+        const Handle existing(CloseHandle, CreateFileW(output.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+            OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OPEN_NO_RECALL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr));
+        BY_HANDLE_FILE_INFORMATION info{};
+        if (!existing.IsValid() || !GetFileInformationByHandle(existing, &info) ||
+            (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ||
+            GetFileType(existing) != FILE_TYPE_DISK || SameDirectory(sourceInfo, info))
+            Error(ERROR_FILE_EXISTS);
+        const auto digest = HashFile(input);
+        if (cancelled()) return;
+        if (digest.empty() || HashFile(existing) != digest)
+        {
+            if (cancelled()) return;
+            Error(ERROR_FILE_EXISTS, "The existing output differs from the source. It was left untouched");
+        }
+        ++result.alreadyCopied;
+        receipt << "already_verified," << ReceiptField(source.native()) << ',' << ReceiptField(output.native()) <<
+            ",," << digest << ",,\n";
+        history << EncodeFilingPath(source.native()) << '\t' << EncodeFilingPath(output.lexically_relative(jobRoot).native()) <<
+            '\t' << digest << '\n';
+        history.flush();
+    }
+
     void CopyFile(const fs::path& source, const fs::path& parent, const fs::path& name,
         const fs::path& layout, bool verifyOnly = false)
     {
@@ -495,7 +531,12 @@ public:
         const auto finalName = parent / name;
         if (verifyOnly) { Reconcile(source, input, info, finalName, layout); return; }
         if (CheckPrevious(source, input, layout.native()) || cancelled()) return;
-        if (GetFileAttributesW(finalName.c_str()) != INVALID_FILE_ATTRIBUTES) Error(ERROR_FILE_EXISTS);
+        if (GetFileAttributesW(finalName.c_str()) != INVALID_FILE_ATTRIBUTES)
+        {
+            if (!resuming) Error(ERROR_FILE_EXISTS);
+            VerifyResumedOutput(source, input, info, finalName);
+            return;
+        }
         const auto size = (static_cast<std::uint64_t>(info.nFileSizeHigh) << 32) | info.nFileSizeLow;
         ULARGE_INTEGER available{};
         if (!GetDiskFreeSpaceExW(parent.c_str(), &available, nullptr, nullptr)) Error();
@@ -713,6 +754,8 @@ public:
     fs::path retryRoot;
     std::string retryHeader, retryMetadata;
     std::uint64_t maximumFileBytes = UINT64_MAX;
+    bool resuming = false;
+    fs::path jobRoot;
     SmartPointer<BCRYPT_ALG_HANDLE> algorithm{[](BCRYPT_ALG_HANDLE handle) noexcept { BCryptCloseAlgorithmProvider(handle, 0); }};
     std::vector<BYTE> buffer;
 };
@@ -812,11 +855,50 @@ void VisitRecoverySelection(const std::wstring& filename, const std::wstring& ro
     if (!cancelled()) Error(ERROR_INVALID_DATA, "The recovery selection is missing its completion line");
 }
 
+namespace
+{
+constexpr std::string_view TransferJobHeader = "DriveToolkit Transfer Job v2";
+
+Handle OpenJobRecord(const fs::path& path)
+{
+    Handle file(CloseHandle, CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+        FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OPEN_NO_RECALL, nullptr));
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!file.IsValid() || !GetFileInformationByHandle(file, &info)) Error();
+    if (GetFileType(file) != FILE_TYPE_DISK || (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)))
+        Error(ERROR_INVALID_DATA);
+    return file;
+}
+
+std::string GetJobIdentity(HANDLE directory)
+{
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!GetFileInformationByHandle(directory, &info)) Error();
+    if (!info.nFileIndexHigh && !info.nFileIndexLow) return {};
+    return DirectoryIdentity(info);
+}
+
+void WritePlanRow(std::ostream& plan, std::wstring_view source, std::wstring_view layout, bool directory)
+{
+    if (!IsRelativeEntry(source) || !IsRelativeEntry(layout)) Error(ERROR_INVALID_NAME);
+    plan << (directory ? "D\t" : "F\t") << EncodeFilingPath(source) << '\t' << EncodeFilingPath(layout) << '\n';
+}
+
+void ReadJobLine(std::istream& file, std::string& line, std::string_view name)
+{
+    if (!ReadListLine(file, line) || !line.starts_with(name)) Error(ERROR_INVALID_DATA, "The saved transfer job is incomplete");
+    line.erase(0, name.size());
+}
+}
+
 TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring& destinationPath,
     bool fromFilingList, const std::function<bool()>& cancelled, const TransferProgress& progress, const TransferOptions& options)
 {
     TransferResult result;
     Transfer transfer(result, cancelled, progress);
+    transfer.resuming = !options.resumeJob.empty();
+    if (transfer.resuming && (fromFilingList || options.plan || options.randomPercent || options.verifyOnly))
+        Error(ERROR_INVALID_PARAMETER);
     const auto destinationPins = OpenTransferFolder(destinationPath, "destination");
     const auto destination = LongPath(destinationPath);
     std::array<wchar_t, 32> filesystem{};
@@ -929,35 +1011,12 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
         result.receiptPath = path.native();
         transfer.receipt << "status,source,destination,bytes,sha256,windows_error,reason\n";
     }
-    const auto job = destination / (L"DriveToolkit-Copy-" + UniqueName());
-    std::optional<Handle> jobPin;
-    if (!options.verifyOnly)
-    {
-        if (!CreateDirectoryW(job.c_str(), nullptr)) Error(GetLastError(), "Creating the job folder at the destination");
-        result.outputFolder = job.native();
-        jobPin.emplace(OpenDirectory(job));
-        result.receiptPath = (job / (L"Transfer-receipt-" + UniqueName() + L".csv")).native();
-        transfer.receipt.open(fs::path(result.receiptPath), std::ios::binary | std::ios::noreplace);
-        if (!transfer.receipt) Error(ERROR_OPEN_FAILED);
-        transfer.history.open(job / L"Verified-history.tsv", std::ios::binary | std::ios::noreplace);
-        if (!transfer.history) Error(ERROR_OPEN_FAILED);
-        transfer.receipt << "status,source,destination,bytes,sha256,windows_error,reason\n";
-        BY_HANDLE_FILE_INFORMATION destinationInfo{};
-        if (!GetFileInformationByHandle(destinationPins.back(), &destinationInfo)) Error();
-        std::ofstream jobInfo(job / L"Job.tsv", std::ios::binary | std::ios::noreplace);
-        jobInfo << "DriveToolkit Transfer Job v1\njob\t" << EncodeFilingPath(job.filename().native())
-            << "\ndestination_identity\t" << DirectoryIdentity(destinationInfo)
-            << "\npreservation\tprimary data stream and file creation and modification times only\n";
-        if (!rootPins.empty())
-        {
-            BY_HANDLE_FILE_INFORMATION sourceInfo{};
-            if (!GetFileInformationByHandle(rootPins.back(), &sourceInfo)) Error();
-            jobInfo << "source_identity\t" << DirectoryIdentity(sourceInfo) << '\n';
-        }
-        jobInfo.close();
-        if (!jobInfo) Error(ERROR_WRITE_FAULT, "Could not save the copy job metadata");
-    }
-
+    const auto job = transfer.resuming ? LongPath(options.resumeJob) : destination / (L"DriveToolkit-Copy-" + UniqueName());
+    transfer.jobRoot = job;
+    std::optional<Handle> jobPin, jobLock;
+    std::vector<Handle> resumedParent;
+    std::string sourceIdentity, destinationIdentity, jobIdentity;
+    std::wstring container;
     const bool sample = !fromFilingList && !options.plan && options.randomPercent != 0;
     const auto folderName = [&]
     {
@@ -967,23 +1026,178 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
         return name.empty() ? fs::path(std::wstring(1, plain.front())) : name;
     };
     fs::path listRoot = fromFilingList && relativeList ? LongPath(options.sourceScope) : fs::path{};
-    if (sample)
+    if (!options.verifyOnly)
     {
-        transfer.PrepareSample(source, job, folderName(), sourcePins.back(), *jobPin, options.randomPercent);
-        if (!cancelled())
+        if (transfer.resuming)
         {
-            listPin = Handle(CloseHandle, CreateFileW(result.samplePlanPath.c_str(), GENERIC_READ, FILE_SHARE_READ,
-                nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
-            if (!listPin.IsValid()) Error();
-            list.open(fs::path(result.samplePlanPath), std::ios::binary);
-            if (!list || !ReadListLine(list, line) || line != IdentityFilingListHeader ||
-                !ReadListLine(list, line) || line != transfer.retryMetadata) Error(ERROR_INVALID_DATA);
+            if (!job.filename().native().starts_with(L"DriveToolkit-Copy-")) Error(ERROR_INVALID_NAME);
+            resumedParent = OpenTransferFolder(job.parent_path().native(), "saved job parent");
+            const auto parentIdentity = GetJobIdentity(resumedParent.back());
+            if (parentIdentity.empty() || parentIdentity != GetJobIdentity(destinationPins.back()))
+                Error(ERROR_BAD_PATHNAME, "The saved job is not inside the selected destination");
+        }
+        else if (!CreateDirectoryW(job.c_str(), nullptr)) Error(GetLastError(), "Creating the job folder at the destination");
+
+        jobPin.emplace(OpenDirectory(job));
+        if (!rootPins.empty()) sourceIdentity = GetJobIdentity(rootPins.back());
+        destinationIdentity = GetJobIdentity(destinationPins.back());
+        jobIdentity = GetJobIdentity(*jobPin);
+        const bool persistent = !sourceIdentity.empty() && !destinationIdentity.empty() && !jobIdentity.empty() &&
+            (!fromFilingList || relativeList);
+        if (persistent)
+        {
+            jobLock.emplace(CloseHandle, CreateFileW((job / L"Job.lock").c_str(), GENERIC_READ, 0, nullptr,
+                OPEN_ALWAYS, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+            if (!jobLock->IsValid()) Error(GetLastError(), "The transfer job is open in another process");
+        }
+        if (transfer.resuming)
+        {
+            if (!persistent) Error(ERROR_BAD_PATHNAME, "The source or destination has no stable directory identity");
+            const auto path = job / L"Job.tsv";
+            const auto metadataPin = OpenJobRecord(path);
+            std::ifstream metadata(path, std::ios::binary);
+            ReadJobLine(metadata, line, TransferJobHeader);
+            if (!line.empty()) Error(ERROR_INVALID_DATA);
+            ReadJobLine(metadata, line, "job_identity\t");
+            if (line != jobIdentity) Error(ERROR_BAD_PATHNAME, "The saved job folder was moved or replaced");
+            ReadJobLine(metadata, line, "destination_identity\t");
+            if (line != destinationIdentity) Error(ERROR_BAD_PATHNAME, "The destination does not match the saved job");
+            ReadJobLine(metadata, line, "source_identity\t");
+            if (line != sourceIdentity) Error(ERROR_BAD_PATHNAME, "The source does not match the saved job");
+            ReadJobLine(metadata, line, "container\t");
+            if (!line.empty())
+            {
+                container = DecodeLine(line);
+                if (!IsSafeComponent(container) || container.contains(L'\\')) Error(ERROR_INVALID_DATA);
+            }
+            ReadJobLine(metadata, line, "plan\t");
+            if (line != "Transfer-plan.tsv" && line != "Sample-plan.tsv") Error(ERROR_INVALID_DATA);
+            const auto planPath = job / DecodeLine(line);
+            ReadJobLine(metadata, line, "plan_sha256\t");
+            listPin = OpenJobRecord(planPath);
+            if (transfer.HashFile(listPin) != line || line.size() != 64)
+            {
+                if (cancelled()) { result.cancelled = true; return result; }
+                Error(ERROR_INVALID_DATA, "The saved transfer plan has changed");
+            }
+            list.open(planPath, std::ios::binary);
+            ReadJobLine(list, line, IdentityFilingListHeader);
+            if (!line.empty()) Error(ERROR_INVALID_DATA);
+            ReadJobLine(list, line, "root\t");
+            if (line.empty()) Error(ERROR_INVALID_DATA);
+            result.transferPlanPath = planPath.native();
             listRoot = source;
             relativeList = true;
             scope = Canonical(sourcePins.back());
         }
+        result.outputFolder = job.native();
+        result.receiptPath = (job / (L"Transfer-receipt-" + UniqueName() + L".csv")).native();
+        result.historyPath = (job / (transfer.resuming ? L"Verified-history-" + UniqueName() + L".tsv" :
+            std::wstring(L"Verified-history.tsv"))).native();
+        transfer.receipt.open(fs::path(result.receiptPath), std::ios::binary | std::ios::noreplace);
+        transfer.history.open(fs::path(result.historyPath), std::ios::binary | std::ios::noreplace);
+        if (!transfer.receipt || !transfer.history) Error(ERROR_OPEN_FAILED, "Creating transfer records");
+        transfer.receipt << "status,source,destination,bytes,sha256,windows_error,reason\n";
+
+        if (!transfer.resuming)
+        {
+            if (sample) transfer.PrepareSample(source, job, folderName(), sourcePins.back(), *jobPin, options.randomPercent);
+            fs::path planPath;
+            if (persistent && !cancelled())
+            {
+                if (sample) planPath = result.samplePlanPath;
+                else
+                {
+                    const auto pending = job / L"Transfer-plan.pending";
+                    planPath = job / L"Transfer-plan.tsv";
+                    std::ofstream plan;
+                    plan.exceptions(std::ios::badbit | std::ios::failbit);
+                    plan.open(pending, std::ios::binary | std::ios::noreplace);
+                    const auto root = fromFilingList ? listRoot : source;
+                    scope = Canonical(rootPins.back());
+                    plan << IdentityFilingListHeader << '\n' << RootMetadata(root, rootPins.back()) << '\n';
+                    if (fromFilingList)
+                    {
+                        while (!cancelled() && ReadListLine(list, line) && line != FilingListFooter)
+                            plan << line << '\n';
+                    }
+                    else if (options.plan)
+                    {
+                        for (const auto& entry : *options.plan)
+                        {
+                            if (cancelled()) break;
+                            try
+                            {
+                                const auto relative = LongPath(entry.source).lexically_relative(source).native();
+                                WritePlanRow(plan, relative, entry.relativePath.empty() ? relative : entry.relativePath, entry.directory);
+                            }
+                            catch (const std::system_error& failure) { transfer.Failure(entry.source, failure.code().value()); }
+                        }
+                    }
+                    else
+                    {
+                        container = folderName().native();
+                        transfer.WalkSource(source, *jobPin, [&](const fs::path& path, bool directory)
+                        {
+                            const auto relative = path.lexically_relative(source);
+                            WritePlanRow(plan, relative.native(), (fs::path(container) / relative).native(), directory);
+                        });
+                    }
+                    if (!cancelled()) plan << FilingListFooter << '\n';
+                    plan.close();
+                    if (!cancelled() && !MoveFileW(pending.c_str(), planPath.c_str())) Error();
+                }
+                if (!cancelled())
+                {
+                    const auto planPin = OpenJobRecord(planPath);
+                    const auto digest = transfer.HashFile(planPin);
+                    if (!digest.empty())
+                    {
+                        const auto metadata = job / L"Job.pending";
+                        std::ofstream jobInfo;
+                        jobInfo.exceptions(std::ios::badbit | std::ios::failbit);
+                        jobInfo.open(metadata, std::ios::binary | std::ios::noreplace);
+                        jobInfo << TransferJobHeader << "\njob_identity\t" << jobIdentity
+                            << "\ndestination_identity\t" << destinationIdentity << "\nsource_identity\t" << sourceIdentity
+                            << "\ncontainer\t" << (container.empty() ? "" : EncodeFilingPath(container))
+                            << "\nplan\t" << EncodeFilingPath(planPath.filename().native()) << "\nplan_sha256\t" << digest
+                            << "\npreservation\tprimary data stream and file creation and modification times only\n";
+                        jobInfo.close();
+                        if (!MoveFileW(metadata.c_str(), (job / L"Job.tsv").c_str())) Error();
+                        result.transferPlanPath = planPath.native();
+                    }
+                }
+            }
+            if (!persistent)
+            {
+                std::ofstream jobInfo(job / L"Job.tsv", std::ios::binary | std::ios::noreplace);
+                jobInfo << "DriveToolkit Transfer Job v1\njob\t" << EncodeFilingPath(job.filename().native())
+                    << "\ndestination_identity\t" << destinationIdentity << "\nsource_identity\t" << sourceIdentity
+                    << "\npreservation\tprimary data stream and file creation and modification times only\n";
+                jobInfo.close();
+                if (!jobInfo) Error(ERROR_WRITE_FAULT, "Could not save the copy job metadata");
+            }
+
+            const auto executionPlan = !result.transferPlanPath.empty() ? result.transferPlanPath : result.samplePlanPath;
+            if (!executionPlan.empty() && !cancelled())
+            {
+                if (list.is_open()) list.close();
+                list.clear();
+                listPin = OpenJobRecord(executionPlan);
+                list.open(fs::path(executionPlan), std::ios::binary);
+                ReadJobLine(list, line, IdentityFilingListHeader);
+                if (!line.empty()) Error(ERROR_INVALID_DATA);
+                ReadJobLine(list, line, "root\t");
+                if (line.empty()) Error(ERROR_INVALID_DATA);
+                if (!fromFilingList) listRoot = source;
+                relativeList = true;
+                scope = Canonical(rootPins.back());
+            }
+        }
+        if (!container.empty() && !cancelled()) MakeDirectory(job / container);
     }
-    if ((fromFilingList || sample) && !cancelled())
+
+    if ((fromFilingList || !result.transferPlanPath.empty() || sample) && !cancelled())
     {
         bool reachedEnd = false;
         while (!cancelled() && ReadListLine(list, line))

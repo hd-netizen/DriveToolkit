@@ -241,7 +241,7 @@ public:
     void ShowAnalyzerLayout();
     void ExportFilingList(bool transfer = false);
     void SendExplorerSelectionToAudit();
-    void RunTransfer(bool verifyOnly = false);
+    void RunTransfer(bool verifyOnly = false, const std::wstring& resumeJob = {});
     void ExportPhotoFilingList();
     void RememberFilingList(const std::wstring& root, const std::wstring& path);
     void ChooseTransferMethod();

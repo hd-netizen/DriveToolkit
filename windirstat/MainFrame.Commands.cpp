@@ -629,11 +629,18 @@ void CMainFrame::ChooseTransferMethod()
     menu.Append(MF_STRING, 101, L"Random sampling · choose percentage…");
     menu.Append(m_filingList.empty() || m_transferSource.empty() || m_transferTarget.empty() ?
         MF_STRING | MF_GRAYED : MF_STRING, 102, L"Export backup reconciliation report…");
+    menu.Append(m_transferSource.empty() || m_transferTarget.empty() ? MF_STRING | MF_GRAYED : MF_STRING,
+        103, L"Resume a saved transfer job…");
     const auto bounds = m_exportButton.GetWindowRect();
     const auto method = menu.ShowPopup(TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN,
         POINT{bounds.left, bounds.bottom}, this);
     if (!method) return;
     if (method == 102) { RunTransfer(true); return; }
+    if (method == 103)
+    {
+        if (const auto job = CDialog::PickFolder(this, m_transferTarget)) RunTransfer(false, *job);
+        return;
+    }
     if (method == 2)
     {
         const auto list = CDialog::PickFile(CDialog::FilePickerMode::Open, L"DriveToolkit filing lists (*.tsv;*.txt)|*.tsv;*.txt||", this);
@@ -758,17 +765,19 @@ bool AppendTransferLog(const std::wstring& message)
 }
 }
 
-void CMainFrame::RunTransfer(bool verifyOnly)
+void CMainFrame::RunTransfer(bool verifyOnly, const std::wstring& resumeJob)
 {
     const auto& folder = m_transferSource;
     const auto& destination = m_transferTarget;
     if (folder.empty() || destination.empty()) return;
-    const bool fromFilingList = !m_filingList.empty();
+    const bool resuming = !resumeJob.empty();
+    const bool fromFilingList = !resuming && !m_filingList.empty();
     const auto& source = fromFilingList ? m_filingList : folder;
-    const auto method = fromFilingList ? L"Filing list: " + m_filingList :
+    const auto method = resuming ? L"Resume job: " + resumeJob : fromFilingList ? L"Filing list: " + m_filingList :
         m_randomPercent ? std::format(L"Random sampling, about {}%", m_randomPercent) : L"Copy all";
-    const auto confirm = std::format(L"Source folder: {}\nMethod: {}\nDestination: {}\n\n"
-        L"Copy into a new folder here and verify files with SHA-256?", folder, method, destination);
+    const auto confirm = std::format(L"Source folder: {}\nMethod: {}\nDestination: {}\n\n{}", folder, method, destination,
+        resuming ? L"Resume this job and reverify existing output with SHA-256?" :
+        L"Copy into a new folder here and verify files with SHA-256?");
     if (!verifyOnly && ShowMessageBox(Handle(), confirm, L"Confirm copy", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
     std::wstring reconciliation;
     if (verifyOnly)
@@ -786,7 +795,7 @@ void CMainFrame::RunTransfer(bool verifyOnly)
                 [progress] { return progress->IsCancelled(); },
                 [progress](bool verifying, std::uint64_t done, std::uint64_t size)
                 { progress->SetFileProgress(verifying, done, size); },
-                {fromFilingList ? folder : std::wstring{}, m_randomPercent, nullptr, verifyOnly, reconciliation});
+                {fromFilingList ? folder : std::wstring{}, resuming ? 0u : m_randomPercent, nullptr, verifyOnly, reconciliation, resumeJob});
         }
         catch (const std::exception& failure) { error = Localization::ConvertToWideString(failure.what()); }
     }).ShowModal();
@@ -799,7 +808,7 @@ void CMainFrame::RunTransfer(bool verifyOnly)
         verifyOnly ? L"Destination check" : L"Transfer", folder, destination, method, summary));
     if (!verifyOnly && !report.outputFolder.empty())
     {
-        COptions::LastTransferHistory = (std::filesystem::path(report.outputFolder) / L"Verified-history.tsv").wstring();
+        COptions::LastTransferHistory = report.historyPath;
         COptions::LastTransferSummary = std::format(L"Copied {}, failed {}, already verified {}{}",
             report.copied, report.failed, report.alreadyCopied, report.cancelled ? L", cancelled" : L"");
         COptions::LastTransferHistory.WritePersistedProperty();
@@ -830,6 +839,8 @@ void CMainFrame::RunTransfer(bool verifyOnly)
     if (report.alreadyCopied)
         text += std::format(L"\n\nSkipped {} verified copies with the same destination layout.", report.alreadyCopied);
     if (!report.samplePlanPath.empty()) text += L"\n\nSaved sample plan: " + report.samplePlanPath;
+    if (report.cancelled && !report.transferPlanPath.empty())
+        text += L"\n\nResume from Transfer → Copy method → Resume a saved transfer job.\n" + report.outputFolder;
     text += L"\n\nVerification covers the main file stream. Copies preserve file creation and modification times. "
         L"Other streams, security permissions and attributes are outside this copy mode.";
     if (!report.historyComplete) text += L"\n\nCopy history could not be fully saved.";

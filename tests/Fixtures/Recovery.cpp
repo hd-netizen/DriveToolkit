@@ -443,6 +443,51 @@ void CheckTransfer(const std::wstring& fixture)
             [] { return false; }, {}, {source.wstring()});
         Require(replay.copied == 3 && replay.failed == 0, "replay copies the fixed sample without resampling");
     });
+    Test("resume reuses the same immutable plan and never replaces changed output", [&]
+    {
+        const auto input = base / L"resume-source";
+        const auto destination = target / L"resume-destination";
+        fs::create_directory(input);
+        fs::create_directory(destination);
+        const auto first = input / L"first.txt";
+        const auto second = input / L"second.txt";
+        WriteBytes(first.wstring(), Pattern(1024, 17));
+        WriteBytes(second.wstring(), Pattern(2048, 18));
+        bool stop = false;
+        int copying = 0;
+        const auto initial = DriveToolkit::CopySelection(input.wstring(), destination.wstring(), false,
+            [&] { return stop; }, [&](bool verifying, auto done, auto)
+            { if (!verifying && done == 0 && ++copying == 2) stop = true; });
+        Require(initial.copied == 1 && initial.cancelled && fs::exists(initial.transferPlanPath),
+            "a cancelled job preserves its complete plan and first published file");
+        const auto late = input / L"late.txt";
+        WriteBytes(late.wstring(), Pattern(80, 22));
+        const auto resume = [&](const fs::path& original)
+        {
+            return DriveToolkit::CopySelection(original.wstring(), destination.wstring(), false,
+                [] { return false; }, {}, {.resumeJob = initial.outputFolder});
+        };
+        bool wrongSource = false;
+        try { resume(source); }
+        catch (const std::system_error&) { wrongSource = true; }
+        Require(wrongSource, "an unrelated source is refused");
+        const auto continued = resume(input);
+        const auto output = fs::path(initial.outputFolder) / input.filename();
+        Require(continued.outputFolder == initial.outputFolder && continued.alreadyCopied == 1 && continued.copied == 1 &&
+            continued.failed == 0 && continued.historyPath != initial.historyPath, "same job and exclusive attempt history");
+        Require(!fs::exists(output / late.filename()) &&
+            ReadBytes((output / first.filename()).wstring()) == Pattern(1024, 17) &&
+            ReadBytes((output / second.filename()).wstring()) == Pattern(2048, 18), "resumed files match the original plan");
+        WriteBytes((output / first.filename()).wstring(), Pattern(1024, 23));
+        const auto conflict = resume(input);
+        Require(conflict.copied == 0 && conflict.alreadyCopied == 1 && conflict.failed == 1 &&
+            ReadBytes((output / first.filename()).wstring()) == Pattern(1024, 23), "existing conflicting output remains untouched");
+        { std::ofstream edit(fs::path(initial.transferPlanPath), std::ios::app); edit << "edited"; }
+        bool edited = false;
+        try { resume(input); }
+        catch (const std::system_error&) { edited = true; }
+        Require(edited, "an edited plan is refused");
+    });
     Test("external recovery selection accepts relative files and rejects traversal", [&]
     {
         const auto input = base / L"external-selection.tsv";

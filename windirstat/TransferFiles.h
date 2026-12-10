@@ -39,6 +39,8 @@ struct TransferResult
     bool receiptComplete = false;
     std::wstring receiptPath;
     std::wstring retryListPath;
+    std::wstring historyPath;
+    std::wstring transferPlanPath;
     std::wstring samplePlanPath;
     bool retryListComplete = false;
     bool cancelled = false;
@@ -57,6 +59,7 @@ struct TransferOptions
     const std::vector<PlannedCopy>* plan = nullptr;
     bool verifyOnly = false;
     std::wstring reconciliationReport;
+    std::wstring resumeJob;
 };
 
 void WriteRelativeFilingList(const std::wstring& root, const std::wstring& output,
