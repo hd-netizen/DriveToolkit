@@ -42,3 +42,7 @@ Check that the four workspace buttons are aligned in a single top row; no perman
 ## Checked-list invariant (2.7.2)
 
 Single click and Ctrl/Shift row highlighting must never change check state. Click a checkbox, then uncheck it, and verify both Export list and Copy checked enable/disable accordingly. Check folders with Space, highlight a different row, and verify exact exported file membership. Test partial folder checks, direct export and copy handoff, Graph and Peek checkboxes, and unchanged selections during view switching. The dark Audit preview uses Yes/No/Cancel (left button 1064 for Yes), unlike the two-button Yes/No dialog.
+
+
+## v2.7.3 ten-pass first-use review
+Validate fresh Analyze and Audit, toolbar visibility and spacing, fitted columns and manual overrides, search clear and count, Peek changes, checked-only export, live sort and F5, missing copy inputs, Audit source and preview, and default actions in both themes. Existing exact-output, network, non-destructive transfer and compact-layout tests remain mandatory. Review captured screenshots at actual DPI. Do not label manual or visual tests passed merely because a build succeeds.

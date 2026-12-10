@@ -149,6 +149,10 @@ public static class WorkspaceUi {
     $startBrowse = [WorkspaceUi]::GetDlgItem($window, 33012)
     if (![WorkspaceUi]::IsWindowVisible($startOpen) -or ![WorkspaceUi]::IsWindowVisible($startBrowse) -or [WorkspaceUi]::IsWindowVisible($export)) { throw 'Fresh launch must offer scan, browse and open only.' }
     Save-WorkspacePreview 'first-launch.png'
+    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33004, [IntPtr]::Zero)
+    $emptyAudit = [WorkspaceUi]::GetDlgItem($window, 33023)
+    Wait-For { [WorkspaceUi]::IsWindowVisible($emptyAudit) -and (Get-ControlText $emptyAudit) -eq 'Choose source…' }
+    Save-WorkspacePreview 'audit-empty.png'
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33002, [IntPtr]::Zero)
     $live = [WorkspaceUi]::GetDlgItem($window, 33024)
     $liveList = [WorkspaceUi]::GetDlgItem($live, 33202)
@@ -226,7 +230,7 @@ public static class WorkspaceUi {
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33013, [IntPtr]::Zero)
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33013, [IntPtr]::Zero)
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33003, $transfer)
-    Wait-For { [WorkspaceUi]::IsWindowVisible($extra) -and (Get-ControlText $extra) -eq 'Destination' -and (Get-ControlText $scan) -eq 'Source folder' -and (Get-ControlText $export) -eq 'Copy method' }
+    Wait-For { [WorkspaceUi]::IsWindowVisible($extra) -and (Get-ControlText $extra) -eq 'Choose destination…' -and (Get-ControlText $scan) -eq 'Choose source…' -and (Get-ControlText $export) -eq 'Choose files…' }
     $quick = [WorkspaceUi]::GetDlgItem($window, 33023)
     Wait-For { [WorkspaceUi]::IsWindowVisible($quick) -and (Get-ControlText $quick) -eq 'Copy history' }
     Save-WorkspacePreview 'transfer.png'

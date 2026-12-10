@@ -30,7 +30,8 @@ bool CProgressDlg::OnInitDialog()
     GetDlgItem(IDC_TOOLKIT_TRANSFER_PAUSE).ShowWindow(HasFlag(Flags::Pausable) ? SW_SHOW : SW_HIDE);
 
     // Render the initial reading before the worker starts.
-    SetText(wds::strWinDirStat);
+    SetText(HasFlag(Flags::Pausable) ? L"Copy and verify" : L"DriveToolkit");
+    if (HasFlag(Flags::Pausable)) m_cancelButton.SetText(L"Stop");
     UpdateDisplay();
 
     // Configure cancel button
@@ -192,7 +193,7 @@ void CProgressDlg::UpdateDisplay()
     }
     if (HasFlag(Flags::Pausable) && files)
     {
-        const auto overall = std::format(L"{} / {} file rows · {} / {} verified", FormatCount(attempted),
+        const auto overall = std::format(L"Processed {} / {} files · Verified {} / {}", FormatCount(attempted),
             FormatCount(files), FormatBytes(verified), FormatBytes(bytes));
         const auto caption = GetDlgItem(IDC_TOOLKIT_TRANSFER_OVERALL);
         if (caption.GetText() != overall) caption.SetText(overall);
@@ -222,6 +223,7 @@ void CProgressDlg::OnCancel()
     GetDlgItem(IDC_TOOLKIT_TRANSFER_PAUSE).EnableWindow(false);
 
     // Disable cancel button to prevent multiple clicks
+    m_cancelButton.SetText(L"Stopping…");
     m_cancelButton.EnableWindow(false);
 
     // Wait for worker thread to complete

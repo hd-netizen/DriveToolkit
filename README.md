@@ -1,4 +1,4 @@
-# DriveToolkit 2.7.2
+# DriveToolkit 2.7.3
 
 DriveToolkit is a portable Windows disk inventory and data-discovery application based on WinDirStat. It uses the native scanner, treemap, directory tree, file statistics and search.
 
@@ -27,7 +27,7 @@ Transfer accepts Windows filesystem paths on local disks, removable drives, moun
 
 Explorer and Audit export UTF-8 TSV filing lists. Current filing lists record the source folder name, creation time, volume serial and directory file index. Entries store relative paths, with an optional relative output path for flattened photo samples. Transfer validates the chosen root and rejects unsafe paths and incomplete lists. Earlier absolute-path lists can still be imported.
 
-**Transfer** opens with the most recently exported list, its source folder, and the last destination. Use **Source folder**, **Copy method** and **Destination** to configure the job. **Copy history** gives access to the last saved job, up to 15 recent single-destination jobs, backup verification, the transfer log and destination folder. Stored job records retain the source and destination; resumption still validates source and destination identity. Start the copy when the choices are correct.
+**Transfer** opens with the most recently exported list, its source folder, and the last destination. Use **Choose source**, **Choose files** and **Choose destination** to configure the job. **Copy history** gives access to the last saved job, up to 15 recent single-destination jobs, backup verification, the transfer log and destination folder. Stored job records retain the source and destination; resumption still validates source and destination identity. Start the copy when the choices are correct.
 
 Each job records SHA-256 verification in its receipt and keeps its history at the destination. Scoped jobs save a fixed plan and check estimated space before copying. **Pause** holds the job at its next checkpoint. Cancel, reopen DriveToolkit, select the source and destination, and use **Copy method → Resume a saved transfer job** to finish a saved plan. DriveToolkit rechecks existing files in that job and reports conflicting output. Keep the job directory, plan, and receipt with the backup. Resume requires the original source and destination identities. Older absolute-path lists still work for a single run.
 
@@ -115,3 +115,7 @@ A blue highlighted row is only the current browsing selection (including Ctrl/Sh
 
 ### First-time browsing
 The empty Analyze screen offers Scan drive or folder, Browse files, and Open saved scan with their purposes. Explorer fits default columns to its available width; Columns → Fit columns automatically restores that behaviour after manual changes. Clear the search using the × beside it. Folder Peek follows the current item without retaining stale contents from a previous focus.
+
+
+### First-use refinements (v2.7.3)
+Use F5 in Live files to refresh the focused pane, or in a saved scan to refresh only the displayed inventory. Sort live folders by name, size or modified date. The checked-list review has an explicit Back to files action. Copy displays the next missing input, then a review step with verification. Audit offers Choose source when no scan is open; after scanning, Random files opens sample setup. Dark confirmation dialogs honor the same default choice as light mode.

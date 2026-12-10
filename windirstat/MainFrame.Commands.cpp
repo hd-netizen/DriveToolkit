@@ -93,6 +93,8 @@ protected:
         };
         add(IDC_TOOLKIT_AUDIT_METHOD, {L"Random percentage", L"Random fixed count", L"Systematic percentage", L"Systematic fixed count"});
         add(IDC_TOOLKIT_AUDIT_GROUP, {L"No grouping", L"Parent folder", L"Modification year", L"File extension", L"Custom folders"});
+        GetDlgItem(IDOK).SetText(L"Preview sample");
+        ::SendMessageW(GetDlgItem(IDC_TOOLKIT_SEED).Handle(), EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Optional: generated if blank"));
         GetDlgItem(IDC_TOOLKIT_PARAMETER).SetText(editing ? std::to_wstring(options.amount) : L"20");
         if (editing)
         {
@@ -329,14 +331,15 @@ void CMainFrame::LayoutClient(const CRect& client)
     put(m_fitGraph, x, actionsY, actionWidth, false);
     if (audit)
     {
-        put(m_quickButton, x, actionsY, actionWidth, true);
+        put(m_quickButton, x, actionsY, actionWidth, !model->IsScanRunning());
+        put(m_scanButton, x, actionsY, actionWidth, model->IsScanRunning());
         put(m_extraButton, x + actionWidth + gap, actionsY, actionWidth, settled);
         put(m_exportButton, x + 2 * (actionWidth + gap), actionsY, actionWidth, settled);
         put(m_folderOptions, x + 3 * (actionWidth + gap), actionsY, actionWidth, settled);
     }
     if (transfer)
     {
-        const int choose = ScaleForDpi(110);
+        const int choose = ScaleForDpi(140);
         put(m_scanButton, right - choose, top + ScaleForDpi(84), choose, true);
         put(m_extraButton, right - choose, top + ScaleForDpi(136), choose, true);
         put(m_exportButton, right - choose, top + ScaleForDpi(188), choose, true);
@@ -407,8 +410,8 @@ void CMainFrame::ShowQuickActions()
         if (ready) RunGeneralAudit();
         else if (!running)
         {
-            SelectWorkspace(Analyzer);
-            SendMessage(WM_COMMAND, ID_FILE_SELECT, 0);
+            if (const auto folder = CDialog::PickFolder(this))
+                if (CWinDirStatModel::Get()->StartScan(*folder)) SelectWorkspace(Audit);
         }
         return;
     }
@@ -1012,6 +1015,25 @@ void CMainFrame::RunSnapshotComparison()
 void CMainFrame::RunGeneralAudit()
 {
     const auto* root = IsAuditReady() ? m_folderGraph.Scope() : nullptr;
+    if (root && root->IsTypeOrFlag(IT_MYCOMPUTER))
+    {
+        auto menu = CMenu::CreatePopup();
+        std::vector<const CItem*> choices;
+        for (const auto* child : root->GetChildren())
+            if (child->IsTypeOrFlag(IT_DRIVE, IT_DIRECTORY) && DriveToolkit::IsFilingListPath(child->GetPath()))
+            {
+                choices.push_back(child);
+                menu.Append(MF_STRING, choices.size(), child->GetPath());
+            }
+        if (!choices.empty())
+        {
+            const auto anchor = m_quickButton.GetWindowRect();
+            const auto picked = menu.ShowPopup(TPM_RETURNCMD | TPM_LEFTALIGN, POINT{anchor.left, anchor.bottom}, this);
+            if (!picked || picked > choices.size()) return;
+            root = choices[picked - 1];
+            m_folderGraph.SetScope(root);
+        }
+    }
     if (!root || !root->IsTypeOrFlag(IT_DRIVE, IT_DIRECTORY) || !DriveToolkit::IsFilingListPath(root->GetPath()))
     {
         ShowMessageBox(Handle(), L"Focus one scanned filesystem folder in Audit first.",
@@ -1245,7 +1267,7 @@ void CMainFrame::RunTransfer(bool verifyOnly, const std::wstring& resumeJob)
         if (spaceKnown) confirm += std::format(L"\n\nDestination: {} free of {}.", FormatBytes(available.QuadPart), FormatBytes(capacity.QuadPart));
         else confirm += L"\n\nDestination free space could not be read; the copy engine will check again.";
         confirm += L"\nThe engine checks the transfer plan and available capacity before copying. Original files are preserved.";
-        if (ShowMessageBox(Handle(), confirm, L"Confirm verified copy", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
+        if (ShowMessageBox(Handle(), confirm, L"Confirm verified copy", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) return;
     }
     std::wstring reconciliation;
     if (verifyOnly)
@@ -1321,16 +1343,17 @@ void CMainFrame::RunTransfer(bool verifyOnly, const std::wstring& resumeJob)
         text += std::format(L"\n\nSkipped {} verified copies with the same destination layout.", report.alreadyCopied);
     if (!report.samplePlanPath.empty()) text += L"\n\nSaved sample plan: " + report.samplePlanPath;
     if ((report.cancelled || report.capacityBlocked) && !report.transferPlanPath.empty())
-        text += L"\n\nResume from Transfer → Copy method → Resume a saved transfer job.\n" + report.outputFolder;
+        text += L"\n\nResume using Copy → Copy history.\n" + report.outputFolder;
     text += L"\n\nVerification covers the main file stream. Copies preserve file creation and modification times. "
         L"Other streams, security permissions and attributes are outside this copy mode.";
     if (!report.historyComplete) text += L"\n\nCopy history could not be fully saved.";
     if (report.retryListComplete)
-        text += L"\n\nRetry failed files with Import a filing list:\n" + report.retryListPath;
+        text += L"\n\nRetry failed files using Choose files → Import a file list:\n" + report.retryListPath;
     else if (!report.retryListPath.empty())
         text += L"\n\nThe retry list could not be completed.";
     if (!logged) text += L"\n\nCould not write the portable log.";
-    ShowMessageBox(Handle(), text, L"Copy results", MB_OK | (report.failed ? MB_ICONWARNING : MB_ICONINFORMATION));
+    RefreshWorkspace();
+    ShowMessageBox(Handle(), text, L"Copy results", MB_OK | (report.failed || report.cancelled || report.capacityBlocked || report.unverified ? MB_ICONWARNING : MB_ICONINFORMATION));
 }
 
 void CMainFrame::OnWorkspaceCommand(UINT id)
@@ -1372,7 +1395,7 @@ void CMainFrame::OnWorkspaceCommand(UINT id)
             if (m_workspacePage == Analyzer) { SelectWorkspace(Explorer); m_explorer.BrowseLive(); return; }
             if (m_workspacePage == Audit) m_folderGraph.TogglePreview();
             if (m_workspacePage == Transfer)
-                if (const auto folder = CDialog::PickFolder(this))
+                if (const auto folder = CDialog::PickFolder(this, m_transferTarget))
                 {
                     m_transferTarget = *folder;
                     COptions::LastTransferDestination = *folder;
@@ -1409,7 +1432,7 @@ void CMainFrame::OnWorkspaceCommand(UINT id)
             SendMessage(WM_COMMAND, ID_SEARCH, 0);
             break;
         case Transfer:
-            if (const auto folder = CDialog::PickFolder(this))
+            if (const auto folder = CDialog::PickFolder(this, m_transferSource))
             {
                 if (m_transferSource != *folder) { m_filingList.clear(); m_randomPercent = 0; }
                 m_transferSource = *folder;
@@ -1421,6 +1444,7 @@ void CMainFrame::OnWorkspaceCommand(UINT id)
             RefreshWorkspace();
             break;
         case Audit:
+            if (model->IsScanRunning()) SendMessage(WM_COMMAND, ID_SCAN_STOP, 0);
             break;
     }
 }
@@ -1445,8 +1469,8 @@ void CMainFrame::RefreshWorkspace()
     {
         case Analyzer: primary = running ? L"Stop scan" : model->HasRootItem() ? L"New scan…" : L"Scan drive or folder"; break;
         case Explorer: primary = L"Find files"; break;
-        case Audit: break;
-        case Transfer: primary = L"Source folder"; break;
+        case Audit: primary = L"Stop scan"; break;
+        case Transfer: primary = L"Choose source…"; break;
     }
     m_scanButton.active = m_workspacePage == Analyzer;
     m_quickButton.active = m_workspacePage == Audit;
@@ -1454,10 +1478,10 @@ void CMainFrame::RefreshWorkspace()
     m_quickButton.Invalidate(false);
     label(m_scanButton, primary);
     label(m_importButton, model->HasRootItem() ? L"Open scan…" : L"Open saved scan");
-    label(m_quickButton, m_workspacePage == Audit ? L"Random files" : m_workspacePage == Transfer ? L"Copy history" : L"AI review");
-    label(m_exportButton, m_workspacePage == Transfer ? L"Copy method" :
+    label(m_quickButton, m_workspacePage == Audit ? (settled ? L"Random files" : L"Choose source…") : m_workspacePage == Transfer ? L"Copy history" : L"AI review");
+    label(m_exportButton, m_workspacePage == Transfer ? L"Choose files…" :
         m_workspacePage == Analyzer ? L"Save scan" : m_workspacePage == Audit ? L"Export photo list" : L"Export selection");
-    label(m_extraButton, m_workspacePage == Analyzer ? L"Browse files" : m_workspacePage == Transfer ? L"Destination" :
+    label(m_extraButton, m_workspacePage == Analyzer ? L"Browse files" : m_workspacePage == Transfer ? L"Choose destination…" :
         m_folderGraph.IsPreviewEnabled() ? L"Show all photos" : L"Preview photos");
     m_scanButton.EnableWindow(m_workspacePage != Explorer || settled);
     m_quickButton.EnableWindow(m_workspacePage != Audit || !running);
@@ -1508,16 +1532,17 @@ void CMainFrame::OnWorkspacePaint()
         const auto field = [&](int y, const wchar_t* label, const std::wstring& value)
         {
             DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(y), right, top + ScaleForDpi(y + 20)), label, text);
-            const CRect fieldBounds(x, top + ScaleForDpi(y + 20), right - ScaleForDpi(116), top + ScaleForDpi(y + 52));
+            const CRect fieldBounds(x, top + ScaleForDpi(y + 20), right - ScaleForDpi(146), top + ScaleForDpi(y + 52));
             dc.FillSolidRect(fieldBounds, DarkMode::Color(DarkMode::ColorRole::Window));
             DrawWorkspaceText(hdc, CRect(fieldBounds.left + gap, fieldBounds.top, fieldBounds.right - gap, fieldBounds.bottom), value, text);
         };
         field(64, L"1  From", m_transferSource.empty() ? L"Choose the folder to copy" : m_transferSource);
         field(116, L"2  To", m_transferTarget.empty() ? L"Choose a backup destination" : m_transferTarget);
-        field(168, L"3  Files to copy", !m_filingList.empty() ? std::filesystem::path(m_filingList).filename().wstring() :
+        field(168, L"3  Files to copy", !m_filingList.empty() ? L"File list: " + std::filesystem::path(m_filingList).filename().wstring() :
             m_randomPercent ? std::format(L"Random sample · {}%", m_randomPercent) : L"All files");
         DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(290), right, top + ScaleForDpi(316)),
-            L"Original files stay unchanged. Copied contents are verified.", text);
+            m_transferSource.empty() ? L"Choose a source folder to begin." :
+            m_transferTarget.empty() ? L"Choose a destination for your copy." : L"Ready to review. Originals stay unchanged; copies are verified.", text);
         const auto last = COptions::LastTransferSummary.Obj();
         if (!last.empty()) DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(320), right, top + ScaleForDpi(346)),
             L"Last copy: " + last, text);
@@ -1526,8 +1551,9 @@ void CMainFrame::OnWorkspacePaint()
     if (ShowsFolderGraph())
     {
         DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(82), right, top + ScaleForDpi(110)),
-            IsAuditReady() ? L"Photo sampling: adjust folder rates in the map, then export the sample." :
-            L"Choose Random files to scan a source and start sampling.", text);
+            IsAuditReady() ? L"Random files: sample any file type. Photo map: adjust rates and export photos." :
+            model->IsScanRunning() ? L"Scanning the sample source… Switch to Analyze to see progress." :
+            L"Choose a source folder to prepare a random file or photo sample.", text);
         return;
     }
     if (!root)

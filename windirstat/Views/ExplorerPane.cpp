@@ -388,11 +388,13 @@ void CExplorerPane::Activate(bool active)
     {
         ::KillTimer(Handle(), GalleryTimer);
         ::KillTimer(Handle(), ImagePreviewTimer);
+        ::KillTimer(Handle(), LiveTimer);
         m_peekImagePolls = 0;
         m_peekGraph.CancelQueuedThumbnails();
         return;
     }
     RefreshInventory();
+    if (m_mode == 3) { ::SetTimer(Handle(), LiveTimer, 40, nullptr); Layout(); return; }
     if (!m_root && !CWinDirStatModel::Get()->IsScanRunning()) { BrowseLive(); return; }
     RefreshGraphScope();
     RefreshSelection();
@@ -499,7 +501,7 @@ void CExplorerPane::Layout()
     const int toolbarEnd = std::max(3 * nav + 4 * gap, width - view - (live ? toggle : 2 * toggle) - (live ? 2 : 3) * gap);
     place(m_address, 3 * (nav + gap), 0, toolbarEnd - 3 * (nav + gap), row, !m_editingAddress);
     place(m_addressEdit, 3 * (nav + gap), 0, toolbarEnd - 3 * (nav + gap), row, m_editingAddress);
-    ::EnableWindow(control(Back), live ? !m_liveBack[0].empty() : !m_mainBack.empty());
+    ::EnableWindow(control(Back), live ? !m_liveBack[0].empty() : m_reviewing || !m_mainBack.empty());
     ::EnableWindow(control(Forward), live ? !m_liveForward[0].empty() : !m_mainForward.empty());
     ::EnableWindow(control(Up), live ? !m_liveFolders[0].empty() : m_mainFolder && m_mainFolder->GetParent());
     place(m_view, toolbarEnd + gap, 0, view, 6 * row);
@@ -1311,12 +1313,12 @@ void CExplorerPane::ShowSelection()
 {
     m_reviewing = true;
     ::KillTimer(Handle(), SearchTimer);
-    m_searching = false;
+    m_searching = m_searchDebounced = false;
     m_searchStack.clear();
     m_mode = 0;
     ::SendMessageW(m_view, CB_SETCURSEL, 0, 0);
     m_main.rows = m_graph.Selection();
-    SetWindowTextW(m_address, L"Checked files");
+    SetWindowTextW(m_address, L"← Back to files");
     SetWindowTextW(m_matches, L"Checked list");
     Sort(m_main);
     DisplayRows(m_main);
@@ -1521,6 +1523,7 @@ bool CExplorerPane::OnCommand(WPARAM wParam, LPARAM lParam)
     switch (id)
     {
     case Back:
+        if (m_reviewing) { SetMain(m_mainFolder, false); RefreshSelection(); break; }
         if (!m_mainBack.empty())
         {
             auto* folder = m_mainBack.back();
@@ -1541,7 +1544,10 @@ bool CExplorerPane::OnCommand(WPARAM wParam, LPARAM lParam)
     case Up:
         if (m_mainFolder && m_mainFolder->GetParent()) SetMain(m_mainFolder->GetParent());
         break;
-    case Address: BrowseBreadcrumb(false); break;
+    case Address:
+        if (m_reviewing) { SetMain(m_mainFolder, false); RefreshSelection(); }
+        else BrowseBreadcrumb(false);
+        break;
     case PeekAddress: BrowseBreadcrumb(true); break;
     case PeekBack:
         if (!m_peekBack.empty())
@@ -1582,17 +1588,17 @@ bool CExplorerPane::OnCommand(WPARAM wParam, LPARAM lParam)
         break;
     case SelectResults:
     {
-        if (m_searching || m_searchDebounced) break;
+        const bool resultsReady = !m_searching && !m_searchDebounced;
         auto menu = CMenu::CreatePopup();
         const auto mainWindow = m_mode == 2 ? m_gallery : m_main.window;
-        const UINT hasRows = !IsGraph() && ListView_GetSelectedCount(mainWindow) ? MF_STRING : MF_STRING | MF_GRAYED;
+        const UINT hasRows = resultsReady && !IsGraph() && ListView_GetSelectedCount(mainWindow) ? MF_STRING : MF_STRING | MF_GRAYED;
         menu.Append(m_reviewing || !m_graph.Selection().empty() ? MF_STRING : MF_STRING | MF_GRAYED, 10,
             m_reviewing ? L"Back to files" : L"Review checked files");
         menu.Append(MF_SEPARATOR);
         menu.Append(hasRows, 11, L"Check highlighted rows");
         menu.Append(hasRows, 12, L"Uncheck highlighted rows");
-        menu.Append(IsGraph() ? MF_STRING | MF_GRAYED : MF_STRING, 1, L"Check visible rows");
-        menu.Append(MF_STRING, 2, L"Check all matching rows");
+        menu.Append(resultsReady && !IsGraph() ? MF_STRING : MF_STRING | MF_GRAYED, 1, L"Check visible rows");
+        menu.Append(resultsReady ? MF_STRING : MF_STRING | MF_GRAYED, 2, L"Check all matching rows");
         menu.Append(m_mainFolder && !m_mainFolder->IsTypeOrFlag(IT_MYCOMPUTER) ? MF_STRING : MF_STRING | MF_GRAYED,
             3, L"Check this folder and all descendants");
         menu.Append(MF_SEPARATOR);
@@ -1609,7 +1615,7 @@ bool CExplorerPane::OnCommand(WPARAM wParam, LPARAM lParam)
         if (action == 5) { LoadBasket(); break; }
         if (action == 6) { if (m_graph.UndoExtraction()) RefreshSelection(); break; }
         if (action == 8) { if (m_action) m_action(Action::Audit); break; }
-        if (action == 10) { if (m_reviewing) SetMain(m_mainFolder, false); else ShowSelection(); break; }
+        if (action == 10) { if (m_reviewing) { SetMain(m_mainFolder, false); RefreshSelection(); } else ShowSelection(); break; }
         if (action == 11 || action == 12)
         {
             m_graph.CheckpointExtraction();
@@ -1760,6 +1766,7 @@ MessageResult CExplorerPane::OnNotify(WPARAM wParam, LPARAM lParam)
     if (info->code == LVN_KEYDOWN)
     {
         const auto key = reinterpret_cast<NMLVKEYDOWN*>(lParam)->wVKey;
+        if (key == VK_F5) { if (m_reviewing) ShowSelection(); else StartSearch(); return 1; }
         if (key == VK_SPACE)
         {
             ToggleCheck(list, ListView_GetNextItem(window, -1, LVNI_FOCUSED));
@@ -1880,6 +1887,8 @@ void CExplorerPane::QueueLive(std::wstring path, size_t pane, bool remember)
         m_liveForward[pane].clear();
     }
     m_liveFolders[pane] = path;
+    m_liveErrors[pane] = 0;
+    m_liveLimited[pane] = false;
     m_liveRows[pane].clear();
     if (!pane) m_liveAll.clear();
     m_liveSync = true;
@@ -1894,7 +1903,11 @@ void CExplorerPane::QueueLive(std::wstring path, size_t pane, bool remember)
         m_liveFinished[pane].reset();
     }
     m_liveReady.notify_one();
-    if (!pane && !m_livePinned) QueueLive(m_liveFolders[0], 1, false);
+    if (!pane && !m_livePinned)
+    {
+        m_liveBack[1].clear(); m_liveForward[1].clear();
+        QueueLive(m_liveFolders[0], 1, false);
+    }
     Layout();
 }
 
@@ -1969,6 +1982,31 @@ void CExplorerPane::LiveWorker(std::stop_token stop)
     }
 }
 
+void CExplorerPane::SortLive(size_t pane)
+{
+    const auto column = m_liveSort[pane];
+    const bool descending = m_liveDescending[pane];
+    std::ranges::sort(m_liveRows[pane], [=](const LiveEntry& a, const LiveEntry& b)
+    {
+        if (a.folder != b.folder) return a.folder;
+        int comparison = 0;
+        if (column == 1 && !a.folder) comparison = a.bytes < b.bytes ? -1 : a.bytes > b.bytes ? 1 : 0;
+        else if (column == 2) comparison = CompareFileTime(&a.modified, &b.modified);
+        if (!comparison) comparison = TextOrder(a.name, b.name);
+        return descending ? comparison > 0 : comparison < 0;
+    });
+}
+
+void CExplorerPane::ShowLiveCount(size_t pane)
+{
+    auto message = std::format(L"{} items", FormatCount(m_liveRows[pane].size()));
+    if (m_liveLimited[pane]) message += L" · partial list";
+    if (m_liveErrors[pane])
+        message += m_liveErrors[pane] == ERROR_ACCESS_DENIED ? L" · Access denied" :
+            std::format(L" · Cannot open ({})", m_liveErrors[pane]);
+    SetWindowTextW(pane ? m_peekText : m_matches, message.c_str());
+}
+
 void CExplorerPane::FilterLive()
 {
     if (m_mode != 3) return;
@@ -1977,12 +2015,13 @@ void CExplorerPane::FilterLive()
     for (const auto& entry : m_liveAll)
         if (query.empty() || MakeLower(entry.name).find(query) != std::wstring::npos)
             m_liveRows[0].push_back(entry);
+    SortLive(0);
     m_liveSync = true;
     ListView_SetItemState(m_main.window, -1, 0, LVIS_SELECTED | LVIS_FOCUSED);
     SetCount(m_main.window, m_liveRows[0].size());
     m_liveSync = false;
     InvalidateRect(m_main.window, nullptr, FALSE);
-    SetWindowTextW(m_matches, std::format(L"{} items", m_liveRows[0].size()).c_str());
+    ShowLiveCount(0);
 }
 
 void CExplorerPane::PollLive()
@@ -1997,6 +2036,8 @@ void CExplorerPane::PollLive()
         if (finished[i] && finished[i]->request.generation == m_liveGeneration[i])
         {
             auto& result = *finished[i];
+            m_liveErrors[i] = result.error;
+            m_liveLimited[i] = result.limited;
             if (!i)
             {
                 m_liveAll = std::move(result.rows);
@@ -2005,15 +2046,13 @@ void CExplorerPane::PollLive()
             else
             {
                 m_liveRows[1] = std::move(result.rows);
+                SortLive(1);
                 m_liveSync = true;
                 SetCount(m_peek.window, m_liveRows[1].size());
                 m_liveSync = false;
                 InvalidateRect(m_peek.window, nullptr, FALSE);
             }
-            auto message = std::format(L"{} items", m_liveRows[i].size());
-            if (result.limited) message += L" · capped at 200,000";
-            if (result.error) message += std::format(L" · Windows error {}", result.error);
-            SetWindowTextW(i ? m_peekText : m_matches, message.c_str());
+            ShowLiveCount(i);
         }
 }
 
@@ -2104,6 +2143,7 @@ MessageResult CExplorerPane::LiveNotify(const NMHDR* info, LPARAM lParam)
             change.iItem >= 0 && static_cast<size_t>(change.iItem) < rows.size())
         {
             const auto entry = rows[change.iItem];
+            m_liveBack[1].clear(); m_liveForward[1].clear();
             if (entry.folder && !entry.reparse) QueueLive(entry.path, 1, false);
             else
             {
@@ -2119,6 +2159,19 @@ MessageResult CExplorerPane::LiveNotify(const NMHDR* info, LPARAM lParam)
         }
         return 0;
     }
+    if (info->code == LVN_COLUMNCLICK)
+    {
+        const auto column = reinterpret_cast<const NMLISTVIEW*>(lParam)->iSubItem;
+        if (column < 0 || column > 2) return 0;
+        m_liveDescending[pane] = column == m_liveSort[pane] ? !m_liveDescending[pane] : column != 0;
+        m_liveSort[pane] = column;
+        m_liveSync = true;
+        SortLive(pane);
+        ListView_SetItemState(info->hwndFrom, -1, 0, LVIS_SELECTED | LVIS_FOCUSED);
+        InvalidateRect(info->hwndFrom, nullptr, FALSE);
+        m_liveSync = false;
+        return 0;
+    }
     if (info->code == LVN_ITEMACTIVATE)
     {
         const int row = reinterpret_cast<const NMITEMACTIVATE*>(lParam)->iItem;
@@ -2129,6 +2182,7 @@ MessageResult CExplorerPane::LiveNotify(const NMHDR* info, LPARAM lParam)
     if (info->code == LVN_KEYDOWN)
     {
         const auto key = reinterpret_cast<const NMLVKEYDOWN*>(lParam)->wVKey;
+        if (key == VK_F5) { QueueLive(m_liveFolders[pane], pane, false); return 1; }
         if (key == VK_BACK) { LiveCommand(right ? PeekUp : Up); return 1; }
         if ((GetKeyState(VK_CONTROL) & 0x8000) && key == 'L') { BeginAddress(); return 1; }
         if ((GetKeyState(VK_CONTROL) & 0x8000) && key == 'F') { FocusSearch(); return 1; }

@@ -1,6 +1,17 @@
-## Next first-use UI pass (1–5)
+## DriveToolkit 2.7.3 — ten first-use usability passes
 
-- Distinct startup choices with clear descriptions, bordered secondary action buttons, compact scan toolbar labels, responsive automatic file columns with persistent manual override, one-click search reset, accurate item counts, immediate Peek focus and safe clearing of previous folder contents.
+- 1. First launch: three clear starting actions.
+- 2. Navigation: distinguish primary and secondary actions; shorten scan controls.
+- 3. File list: fit columns to available width, preserve manual arrangements.
+- 4. Search: one-click clear and accurate item count.
+- 5. Peek: follow current item immediately; clear stale contents.
+- 6. Checked list: explicit return from review, other actions remain available during search.
+- 7. Live browse: sorting, refresh, retained state and readable errors.
+- 8. Copy: straightforward input buttons, missing-input hints, accurate recovery instructions.
+- 9. Audit: direct source selection, clearer preview and multi-root choice.
+- 10. Dialogs and progress: safer default choices in both themes, clearer stop and status text.
+
+Combined Windows CI and manual visual/physical validation remain release gates.
 
 ## DriveToolkit 2.7.2 — explicit checked list
 

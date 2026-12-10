@@ -31,6 +31,15 @@ CMessageBoxDlg::CMessageBoxDlg(const std::wstring& message, const std::wstring& 
     const auto buttonType = type & MB_TYPEMASK;
     assert(buttonTypeContexts.contains(buttonType));
     m_buttonContext = buttonTypeContexts.at(buttonType);
+    // MB_DEFBUTTONn refers to visible buttons, not physical slots.
+    const auto requested = (type & MB_DEFMASK) >> 8;
+    UINT visible = 0;
+    for (size_t i = 0; i < m_buttonContext.ids.size(); ++i)
+        if (m_buttonContext.ids[i] != 0 && visible++ == requested)
+        {
+            m_buttonContext.focus = i;
+            break;
+        }
 
     // Set icon based on message box type
     static const std::array<std::pair<UINT, LPCWSTR>, 4> iconMap

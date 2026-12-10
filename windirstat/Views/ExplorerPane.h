@@ -47,6 +47,11 @@ private:
     std::array<std::wstring, 2> m_liveFolders;
     std::array<std::vector<LiveEntry>, 2> m_liveRows;
     std::vector<LiveEntry> m_liveAll;
+    std::array<int, 2> m_liveSort{};
+    std::array<bool, 2> m_liveDescending{}, m_liveLimited{};
+    std::array<DWORD, 2> m_liveErrors{};
+    void SortLive(size_t pane);
+    void ShowLiveCount(size_t pane);
     std::array<std::vector<std::wstring>, 2> m_liveBack, m_liveForward;
     std::array<std::atomic<std::uint64_t>, 2> m_liveGeneration{};
     std::array<std::optional<LiveRequest>, 2> m_livePending;
