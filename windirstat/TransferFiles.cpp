@@ -301,6 +301,7 @@ private:
 
 std::string ReceiptField(std::wstring_view value)
 {
+    if (value.empty()) return {};
     std::string field = "\"";
     for (char c : EncodeFilingPath(value))
     {

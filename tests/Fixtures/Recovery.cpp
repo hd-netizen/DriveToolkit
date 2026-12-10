@@ -478,7 +478,11 @@ void CheckTransfer(const std::wstring& fixture)
         Require(!fs::exists(output / late.filename()) &&
             ReadBytes((output / first.filename()).wstring()) == Pattern(1024, 17) &&
             ReadBytes((output / second.filename()).wstring()) == Pattern(2048, 18), "resumed files match the original plan");
-        WriteBytes((output / first.filename()).wstring(), Pattern(1024, 23));
+        {
+            const auto different = Pattern(1024, 23);
+            std::ofstream changed(output / first.filename(), std::ios::binary | std::ios::trunc);
+            changed.write(reinterpret_cast<const char*>(different.data()), static_cast<std::streamsize>(different.size()));
+        }
         const auto conflict = resume(input);
         Require(conflict.copied == 0 && conflict.alreadyCopied == 1 && conflict.failed == 1 &&
             ReadBytes((output / first.filename()).wstring()) == Pattern(1024, 23), "existing conflicting output remains untouched");
