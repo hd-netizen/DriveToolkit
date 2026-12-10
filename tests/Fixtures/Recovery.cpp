@@ -495,6 +495,23 @@ void CheckTransfer(const std::wstring& fixture)
         catch (const std::system_error&) { edited = true; }
         Require(edited, "an edited plan is refused");
     });
+    Test("multiple destinations get independent verified jobs for the same list", [&]
+    {
+        const auto one = target / L"multi-first";
+        const auto two = target / L"multi-second";
+        fs::create_directory(one);
+        fs::create_directory(two);
+        const auto list = base / L"multi.tsv";
+        DriveToolkit::WriteRelativeFilingList(source.wstring(), list.wstring(),
+            {{chosen.wstring(), L"output.txt"}}, [] { return false; });
+        const auto runs = DriveToolkit::CopyFilingListToDestinations(list.wstring(), source.wstring(),
+            {one.wstring(), (target / L"missing-destination").wstring(), two.wstring(), two.wstring()}, [] { return false; });
+        Require(runs.size() == 4 && runs[0].transfer.copied == 1 && !runs[1].error.empty() &&
+            runs[2].transfer.copied == 1 && !runs[3].error.empty(), "unavailable and duplicate targets cannot affect other jobs");
+        for (const auto i : {0, 2})
+            Require(ReadBytes((fs::path(runs[i].transfer.outputFolder) / L"output.txt").wstring()) == bytes &&
+                runs[i].transfer.receiptComplete, "each reachable destination has an independently verified job");
+    });
     Test("external recovery selection accepts relative files and rejects traversal", [&]
     {
         const auto input = base / L"external-selection.tsv";

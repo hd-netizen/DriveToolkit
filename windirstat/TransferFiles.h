@@ -71,6 +71,17 @@ struct TransferOptions
     std::function<void(const TransferTotals&)> overall;
 };
 
+struct TransferDestinationResult
+{
+    std::wstring destination;
+    TransferResult transfer;
+    std::string error;
+};
+
+std::vector<TransferDestinationResult> CopyFilingListToDestinations(const std::wstring& list, const std::wstring& sourceRoot,
+    const std::vector<std::wstring>& destinations, const std::function<bool()>& cancelled,
+    const TransferProgress& progress = {}, const std::function<void(const TransferTotals&)>& overall = {});
+
 void WriteRelativeFilingList(const std::wstring& root, const std::wstring& output,
     const std::vector<PlannedCopy>& entries, const std::function<bool()>& cancelled);
 bool IsFilingListPath(std::wstring_view path);

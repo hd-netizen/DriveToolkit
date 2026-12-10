@@ -730,11 +730,14 @@ void CMainFrame::ChooseTransferMethod()
         MF_STRING | MF_GRAYED : MF_STRING, 102, L"Export backup reconciliation report…");
     menu.Append(m_transferSource.empty() || m_transferTarget.empty() ? MF_STRING | MF_GRAYED : MF_STRING,
         103, L"Resume a saved transfer job…");
+    menu.Append(m_transferSource.empty() || m_filingList.empty() ? MF_STRING | MF_GRAYED : MF_STRING,
+        104, L"Copy the filing list to several destinations…");
     const auto bounds = m_exportButton.GetWindowRect();
     const auto method = menu.ShowPopup(TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN,
         POINT{bounds.left, bounds.bottom}, this);
     if (!method) return;
     if (method == 102) { RunTransfer(true); return; }
+    if (method == 104) { RunMultiDestinationTransfer(); return; }
     if (method == 103)
     {
         if (const auto job = CDialog::PickFolder(this, m_transferTarget)) RunTransfer(false, *job);
@@ -972,6 +975,54 @@ bool AppendTransferLog(const std::wstring& message)
     return WriteFile(log, entry.data(), static_cast<DWORD>(entry.size()), &written, nullptr) &&
         written == entry.size();
 }
+}
+
+void CMainFrame::RunMultiDestinationTransfer()
+{
+    if (m_filingList.empty() || m_transferSource.empty()) return;
+    const auto choices = CDialog::PickFolders(this, true, m_transferTarget);
+    if (choices.empty()) return;
+    const auto prompt = std::format(L"Source: {}\nFiling list: {}\n\nCopy this list to {} selected destinations? "
+        L"Each destination receives its own job and verification receipt.",
+        m_transferSource, m_filingList, choices.size());
+    if (ShowMessageBox(Handle(), prompt, L"Confirm multi-destination copy", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
+        return;
+    std::vector<DriveToolkit::TransferDestinationResult> results;
+    std::wstring error;
+    CProgressDlg dialog(0, CProgressDlg::Flags::Pausable, this, [&](auto* progress)
+    {
+        try
+        {
+            results = DriveToolkit::CopyFilingListToDestinations(m_filingList, m_transferSource, choices,
+                [progress] { return progress->TransferCheckpoint(); },
+                [progress](bool verifying, std::uint64_t done, std::uint64_t size)
+                { progress->SetFileProgress(verifying, done, size); },
+                [progress](const DriveToolkit::TransferTotals& totals)
+                { progress->SetTransferOverall(totals.scannedFiles, totals.plannedFiles, totals.bytes); });
+        }
+        catch (const std::exception& failure) { error = Localization::ConvertToWideString(failure.what()); }
+    });
+    dialog.ShowModal();
+    std::wstring summary = error;
+    for (const auto& item : results)
+    {
+        if (!summary.empty()) summary += L"\r\n\r\n";
+        summary += item.destination + L"\r\n";
+        if (!item.error.empty()) summary += Localization::ConvertToWideString(item.error);
+        else
+        {
+            const auto& run = item.transfer;
+            summary += std::format(L"{} copied · {} already verified · {} failed{}",
+                run.copied, run.alreadyCopied, run.failed, run.cancelled ? L" · cancelled" : L"");
+            if (!run.outputFolder.empty()) summary += L"\r\nJob: " + run.outputFolder;
+            if (run.receiptComplete) summary += L"\r\nReceipt: " + run.receiptPath;
+        }
+    }
+    if (results.size() < choices.size() && dialog.WasCancelled())
+        summary += std::format(L"\r\n\r\nCancelled. {} destinations were not reached.", choices.size() - results.size());
+    const bool logged = AppendTransferLog(L"Multi-destination transfer\r\n" + summary);
+    if (!logged) summary += L"\nThe portable log could not be written.";
+    ShowMessageBox(Handle(), summary, L"Multi-destination copy results", MB_OK | (error.empty() ? MB_ICONINFORMATION : MB_ICONERROR));
 }
 
 void CMainFrame::RunTransfer(bool verifyOnly, const std::wstring& resumeJob)

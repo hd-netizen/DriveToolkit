@@ -1342,4 +1342,34 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
     result.receiptComplete = !transfer.receipt.fail();
     return result;
 }
+
+std::vector<TransferDestinationResult> CopyFilingListToDestinations(const std::wstring& list, const std::wstring& sourceRoot,
+    const std::vector<std::wstring>& destinations, const std::function<bool()>& cancelled,
+    const TransferProgress& progress, const std::function<void(const TransferTotals&)>& overall)
+{
+    if (sourceRoot.empty()) Error(ERROR_BAD_PATHNAME, "Choose the source before starting a multi-destination transfer");
+    const auto path = LongPath(list);
+    const auto listParent = OpenTransferFolder(path.parent_path().native(), "filing list parent");
+    const auto immutable = OpenJobRecord(path);
+    const auto sourcePins = OpenTransferFolder(sourceRoot, "source");
+    std::unordered_set<std::string> identities;
+    std::vector<TransferDestinationResult> results;
+    results.reserve(destinations.size());
+    for (const auto& destination : destinations)
+    {
+        if (cancelled()) break;
+        auto& run = results.emplace_back(TransferDestinationResult{.destination = destination});
+        try
+        {
+            const auto pins = OpenTransferFolder(destination, "destination");
+            const auto identity = GetJobIdentity(pins.back());
+            if (!identity.empty() && !identities.insert(identity).second)
+                Error(ERROR_ALREADY_EXISTS, "This folder was already selected as a destination");
+            run.transfer = CopySelection(list, destination, true, cancelled, progress, {.sourceScope = sourceRoot, .overall = overall});
+        }
+        catch (const std::exception& failure) { run.error = failure.what(); }
+    }
+    return results;
+}
+
 }

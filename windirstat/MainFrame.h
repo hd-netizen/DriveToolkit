@@ -248,6 +248,7 @@ public:
     void LoadExplorerBackupStatus(const std::wstring& report);
     void RememberFilingList(const std::wstring& root, const std::wstring& path);
     void ChooseTransferMethod();
+    void RunMultiDestinationTransfer();
     std::wstring m_transferSource, m_transferTarget, m_filingList;
     unsigned m_randomPercent = 0;
     int m_flattenDepth = -1;
