@@ -94,6 +94,7 @@ private:
     void OnSize(UINT, int, int);
     void OnTimer(UINT_PTR timer);
     void OnPaint();
+    HBRUSH OnCtlColor(CDC* dc, WindowRef window, UINT type);
     void OnLButtonDown(UINT, CPoint point);
     void OnLButtonUp(UINT, CPoint);
     void OnMouseMove(UINT, CPoint point);

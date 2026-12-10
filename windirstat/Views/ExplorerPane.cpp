@@ -27,6 +27,61 @@ std::wstring Location(const CItem* item)
     if (!item) return L"Open or scan an inventory";
     return item->IsTypeOrFlag(IT_MYCOMPUTER) ? L"Scanned locations" : item->GetPath();
 }
+std::wstring FolderLabel(const CItem& item)
+{
+    if (item.IsTypeOrFlag(IT_MYCOMPUTER)) return L"Scanned locations";
+    auto name = item.GetName();
+    if (item.IsScanRoot() && item.IsTypeOrFlag(IT_DIRECTORY) && item.SupportsFilesystemApis())
+    {
+        const auto last = std::filesystem::path(name).filename();
+        if (!last.empty()) name = last.wstring();
+    }
+    return name;
+}
+
+std::wstring Breadcrumb(const CItem* item)
+{
+    if (!item) return Location(nullptr);
+    const auto* parent = item->GetParent();
+    const auto name = FolderLabel(*item);
+    if (!parent) return name;
+    // Keep the active component visible. The button opens the full ancestor menu.
+    auto path = FolderLabel(*parent) + L" › " + name;
+    if (path.size() > 32) path = L"… › " + name;
+    return path;
+}
+
+LRESULT CALLBACK DrawDarkHeader(HWND list, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR)
+{
+    if (message != WM_NOTIFY || !lParam || !DarkMode::IsDarkModeActive() || DarkMode::IsHighContrastActive())
+        return DefSubclassProc(list, message, wParam, lParam);
+    const auto& header = *reinterpret_cast<const NMHDR*>(lParam);
+    if (header.code != NM_CUSTOMDRAW || header.hwndFrom != ListView_GetHeader(list))
+        return DefSubclassProc(list, message, wParam, lParam);
+    const auto& draw = *reinterpret_cast<const NMCUSTOMDRAW*>(lParam);
+    if (draw.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
+    if (draw.dwDrawStage != CDDS_ITEMPREPAINT) return CDRF_DODEFAULT;
+    RECT box = draw.rc;
+    const CBrush fill(DarkMode::Color(DarkMode::ColorRole::Window));
+    const CBrush edge(DarkMode::Color(DarkMode::ColorRole::Edge));
+    FillRect(draw.hdc, &box, fill);
+    RECT line{box.right - 1, box.top, box.right, box.bottom};
+    FillRect(draw.hdc, &line, edge);
+    wchar_t title[64]{};
+    HDITEMW item{HDI_TEXT | HDI_FORMAT};
+    item.pszText = title;
+    item.cchTextMax = static_cast<int>(std::size(title));
+    if (!Header_GetItem(header.hwndFrom, static_cast<int>(draw.dwItemSpec), &item)) return CDRF_DODEFAULT;
+    const GdiObjectSelection font(draw.hdc, GetAppFont(header.hwndFrom));
+    SetBkMode(draw.hdc, TRANSPARENT);
+    SetTextColor(draw.hdc, DarkMode::Color(DarkMode::ColorRole::WindowText));
+    const auto label = std::wstring(title) + (item.fmt & HDF_SORTUP ? L"  ↑" : item.fmt & HDF_SORTDOWN ? L"  ↓" : L"");
+    InflateRect(&box, -5, 0);
+    DrawTextW(draw.hdc, label.c_str(), -1, &box, DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS |
+        ((item.fmt & HDF_JUSTIFYMASK) == HDF_RIGHT ? DT_RIGHT : DT_LEFT));
+    return CDRF_SKIPDEFAULT;
+}
+
 std::wstring Text(HWND control)
 {
     std::wstring result(GetWindowTextLengthW(control) + 1, L'\0');
@@ -85,6 +140,7 @@ std::span<const RouteEntry> CExplorerPane::Routes()
     static constexpr std::array routes{
         Route::Window<&OnSize>(WM_SIZE),
         Route::Window<&OnPaint>(WM_PAINT),
+        Route::Window<&OnCtlColor>(WM_CTLCOLOR),
         Route::Window<&OnTimer>(WM_TIMER),
         Route::Window<&OnLButtonDown>(WM_LBUTTONDOWN),
         Route::Window<&OnLButtonUp>(WM_LBUTTONUP),
@@ -116,7 +172,7 @@ bool CExplorerPane::Create(CWnd* parent, std::function<void(Action)> action)
         return false;
     m_action = std::move(action);
     constexpr DWORD list = WS_TABSTOP | LVS_OWNERDATA | LVS_SHOWSELALWAYS | LVS_SHAREIMAGELISTS;
-    m_tree = AddControl(WC_TREEVIEWW, L"Folders", WS_TABSTOP | TVS_HASBUTTONS | TVS_HASLINES | TVS_LINESATROOT | TVS_SHOWSELALWAYS, Tree, WS_EX_CLIENTEDGE);
+    m_tree = AddControl(WC_TREEVIEWW, L"Folders", WS_TABSTOP | TVS_HASBUTTONS | TVS_HASLINES | TVS_LINESATROOT | TVS_SHOWSELALWAYS | TVS_NOHSCROLL, Tree, WS_EX_CLIENTEDGE);
     m_main.window = AddControl(WC_LISTVIEWW, L"Files", list | LVS_REPORT, MainList, WS_EX_CLIENTEDGE);
     m_peek.window = AddControl(WC_LISTVIEWW, L"Folder Peek contents", list | LVS_REPORT, PeekList, WS_EX_CLIENTEDGE);
     m_gallery = AddControl(WC_LISTVIEWW, L"Gallery", list | LVS_ICON | LVS_AUTOARRANGE, Gallery, WS_EX_CLIENTEDGE);
@@ -126,7 +182,7 @@ bool CExplorerPane::Create(CWnd* parent, std::function<void(Action)> action)
     ::SendMessageW(m_search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Search names or paths"));
     m_matches = AddControl(WC_STATICW, L"", SS_LEFT | SS_ENDELLIPSIS, 0);
     m_summary = AddControl(WC_STATICW, L"", SS_LEFT | SS_ENDELLIPSIS, 0);
-    m_peekText = AddControl(WC_STATICW, L"", SS_LEFT | SS_NOPREFIX | SS_ENDELLIPSIS, 0);
+    m_peekText = AddControl(WC_STATICW, L"", SS_LEFT | SS_NOPREFIX, 0);
     const auto combo = [&](int id, std::initializer_list<const wchar_t*> values)
     {
         const auto control = AddControl(WC_COMBOBOXW, L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, id);
@@ -155,25 +211,42 @@ bool CExplorerPane::Create(CWnd* parent, std::function<void(Action)> action)
         PutIcon(m_icons, id, SHGSI_SMALLICON);
         PutIcon(m_largeIcons, id, SHGSI_LARGEICON);
     }
-    m_states = ImageList_Create(iconSize, iconSize, ILC_COLOR32 | ILC_MASK, 3, 0);
-    HDC screen = ::GetDC(nullptr);
-    HDC dc = CreateCompatibleDC(screen);
-    HBITMAP bitmap = CreateCompatibleBitmap(screen, iconSize, iconSize);
+    m_states = ImageList_Create(iconSize, iconSize, ILC_COLOR24 | ILC_MASK, 3, 0);
+    HDC dc = CreateCompatibleDC(nullptr);
+    const BITMAPINFO format{ .bmiHeader = { sizeof(BITMAPINFOHEADER), iconSize, -iconSize, 1, 24, BI_RGB } };
+    void* pixels = nullptr;
+    const HBITMAP bitmap = CreateDIBSection(dc, &format, DIB_RGB_COLORS, &pixels, nullptr, 0);
     const auto previous = SelectObject(dc, bitmap);
-    for (const auto flags : {DFCS_BUTTONCHECK, DFCS_BUTTONCHECK | DFCS_CHECKED, DFCS_BUTTON3STATE | DFCS_CHECKED})
+    constexpr auto maskColor = RGB(255, 0, 255);
+    const CBrush mask(maskColor), accent(RGB(39, 90, 153));
+    const int inset = std::max(2, ScaleForDpi(2));
+    for (int state = 0; state < 3; ++state)
     {
-        RECT rect{0,0,iconSize,iconSize};
-        const auto mask = CreateSolidBrush(RGB(255, 0, 255));
+        RECT rect{0, 0, iconSize, iconSize};
         FillRect(dc, &rect, mask);
-        DeleteObject(mask);
-        InflateRect(&rect, -1, -1);
-        DrawFrameControl(dc, &rect, DFC_BUTTON, flags);
-        ImageList_AddMasked(m_states, bitmap, RGB(255, 0, 255));
+        const auto outline = CreatePen(PS_SOLID, 1, state == 0 ? RGB(112, 125, 141) : RGB(39, 90, 153));
+        {
+            const GdiObjectSelection pen(dc, outline);
+            const GdiObjectSelection brush(dc, state == 0 ? GetStockObject(NULL_BRUSH) : static_cast<HBRUSH>(accent));
+            RoundRect(dc, inset, inset, iconSize - inset, iconSize - inset, inset + 1, inset + 1);
+        }
+        DeleteObject(outline);
+        if (state != 0)
+        {
+            const auto mark = CreatePen(PS_SOLID, std::max(1, ScaleForDpi(2)), RGB(255, 255, 255));
+            {
+                const GdiObjectSelection pen(dc, mark);
+                MoveToEx(dc, iconSize * 5 / 16, iconSize * 8 / 16, nullptr);
+                if (state == 1) LineTo(dc, iconSize * 7 / 16, iconSize * 10 / 16);
+                LineTo(dc, iconSize * 11 / 16, iconSize * (state == 1 ? 6 : 8) / 16);
+            }
+            DeleteObject(mark);
+        }
+        ImageList_AddMasked(m_states, bitmap, maskColor);
     }
     SelectObject(dc, previous);
     DeleteObject(bitmap);
     DeleteDC(dc);
-    ::ReleaseDC(nullptr, screen);
     TreeView_SetImageList(m_tree, m_icons, TVSIL_NORMAL);
     for (auto window : {m_main.window, m_peek.window, m_gallery})
     {
@@ -186,6 +259,8 @@ bool CExplorerPane::Create(CWnd* parent, std::function<void(Action)> action)
     ListView_SetImageList(m_gallery, m_largeIcons, LVSIL_NORMAL);
     AddColumns(m_main.window, false);
     AddColumns(m_peek.window, true);
+    SetWindowSubclass(m_main.window, DrawDarkHeader, 1, 0);
+    SetWindowSubclass(m_peek.window, DrawDarkHeader, 1, 0);
     if (!m_peekGraph.Create(nullptr, L"Peek structure", WS_CHILD | WS_CLIPSIBLINGS, CRect(), this, 33270))
         return false;
     m_peekGraph.ShareExtraction(m_graph);
@@ -270,7 +345,11 @@ void CExplorerPane::RefreshInventory()
     if (root == m_root) return;
     ResetInventory();
     m_root = root;
-    if (root) InsertTree(root, TVI_ROOT);
+    if (root)
+    {
+        InsertTree(root, TVI_ROOT);
+        TreeView_Expand(m_tree, TreeView_GetRoot(m_tree), TVE_EXPAND);
+    }
     SetMain(root, false);
     RefreshSelection();
 }
@@ -381,6 +460,9 @@ void CExplorerPane::Layout()
     place(m_peek.window, peekX, peekY + metaHeight, right, bottom - peekY - metaHeight, right != 0 && contents);
     place(m_peekGraph.Handle(), peekX, peekY, right, bottom - peekY, right != 0 && structure);
     place(m_summary, 0, bottom + ScaleForDpi(5), width, row);
+    const bool compact = width < ScaleForDpi(540);
+    SetWindowTextW(control(SelectResults), compact ? L"Check…" : L"Check items…");
+    SetWindowTextW(control(Audit), compact ? L"Audit" : L"Send to Audit");
     constexpr std::array commands{SelectResults, Review, Clear, Export, Transfer, Audit};
     int index = 0;
     for (auto id : commands)
@@ -401,6 +483,12 @@ void CExplorerPane::OnPaint()
     for (int x : {m_leftSplit, m_rightSplit})
         if (x >= 0) dc.FillSolidRect(CRect(x + grip / 2, m_body.top, x + grip / 2 + 1, m_body.bottom),
             DarkMode::Color(DarkMode::ColorRole::Shadow));
+}
+
+HBRUSH CExplorerPane::OnCtlColor(CDC* dc, WindowRef, UINT type)
+{
+    const auto brush = DarkMode::OnCtlColor(dc, type);
+    return brush ? brush : reinterpret_cast<HBRUSH>(CallDefaultHandler());
 }
 
 void CExplorerPane::OnLButtonDown(UINT, CPoint point)
@@ -441,7 +529,7 @@ bool CExplorerPane::OnSetCursor(WindowRef, UINT, UINT)
 
 void CExplorerPane::InsertTree(CItem* folder, HTREEITEM parent)
 {
-    const auto title = folder->IsTypeOrFlag(IT_MYCOMPUTER) ? std::wstring(L"Scanned locations") : folder->GetName();
+    const auto title = FolderLabel(*folder);
     TVINSERTSTRUCTW insert{};
     insert.hParent = parent;
     insert.hInsertAfter = TVI_LAST;
@@ -494,7 +582,7 @@ void CExplorerPane::SetMain(CItem* folder, bool remember)
     m_mainFolder = folder;
     m_reviewing = false;
     SyncTree();
-    SetWindowTextW(m_address, Location(folder).c_str());
+    SetWindowTextW(m_address, Breadcrumb(folder).c_str());
     if (!m_pinned) SetPeek(folder);
     if (IsGraph()) m_graph.SetScope(folder);
     StartSearch();
@@ -517,7 +605,7 @@ CItem* CExplorerPane::Focused(HWND window, const FileList& list) const
 
 void CExplorerPane::ShowPeekSummary()
 {
-    SetWindowTextW(m_peekAddress, Location(m_peekFile ? m_peekFile : m_peekFolder).c_str());
+    SetWindowTextW(m_peekAddress, Breadcrumb(m_peekFolder).c_str());
     std::wstring summary;
     if (m_peekFile)
     {
@@ -527,8 +615,9 @@ void CExplorerPane::ShowPeekSummary()
     }
     else if (m_peekFolder)
     {
-        summary = std::format(L"{} · {} direct items\r\n{} files · {} subfolders", FormatBytes(m_peekFolder->GetSizeLogical()),
-            m_peekFolder->GetChildren().size(), m_peekFolder->GetFilesCount(), m_peekFolder->GetFoldersCount());
+        summary = std::format(L"{} · {} direct\r\n{} files · {} folders", FormatBytes(m_peekFolder->GetSizeLogical()),
+            FormatCount(m_peekFolder->GetChildren().size()), FormatCount(m_peekFolder->GetFilesCount()),
+            FormatCount(m_peekFolder->GetFoldersCount()));
         if (m_rightMode == 2)
         {
             summary += L"\r\n\r\nDirect file types";
