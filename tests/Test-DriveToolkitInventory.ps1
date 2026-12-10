@@ -4,13 +4,15 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$exe = (Resolve-Path -LiteralPath $Executable).Path
+$testedExecutable = (Resolve-Path -LiteralPath $Executable).Path
 $fixture = Join-Path ([System.IO.Path]::GetTempPath()) ('DriveToolkitSmoke-' + [guid]::NewGuid())
 try {
     $source = Join-Path $fixture 'source'
     $subfolder = Join-Path $source '子目錄'
     $destination = Join-Path $fixture 'inventory'
+    $exe = Join-Path $fixture 'DriveToolkit-portable.exe'
     New-Item -ItemType Directory -Path $subfolder -Force | Out-Null
+    Copy-Item -LiteralPath $testedExecutable -Destination $exe
     $files = @{
         (Join-Path $source 'a,b.JPG') = 'hello'
         (Join-Path $subfolder '報告.txt') = 'world'
@@ -102,6 +104,5 @@ try {
     }
 }
 finally {
-    if ($settings -and $prior) { $prior | Set-Content -Encoding unicode -LiteralPath $settings }
     if (Test-Path -LiteralPath $fixture) { Remove-Item -LiteralPath $fixture -Recurse -Force }
 }

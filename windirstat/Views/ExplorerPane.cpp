@@ -534,7 +534,7 @@ void CExplorerPane::OnPaint()
     for (int x : {m_leftSplit, m_rightSplit})
         if (x >= 0) dc.FillSolidRect(CRect(x + grip / 2, m_body.top, x + grip / 2 + 1, m_body.bottom),
             DarkMode::Color(DarkMode::ColorRole::Shadow));
-    if (!m_imageArea.IsRectEmpty())
+    if (!m_imageArea.IsEmpty())
     {
         if (m_peekImage)
         {
