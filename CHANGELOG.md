@@ -1,12 +1,12 @@
 ## DriveToolkit 2.7.0 — first-use consolidation
 
-- Surface the native drive chooser and connected drive letters in the empty Analyzer.
+- Surface the native drive chooser and connected drive letters in the empty Analyzer; add a separate metadata-only, asynchronous live browser in Explorer with a focused-folder Peek and explicit transition to a scoped scan.
 - Expose AI handoff, random file sampling and recent transfer actions from workspace headers.
 - Add Explorer forward navigation, editable in-inventory paths, bookmarks, recent folders and clearer selection terminology; retain one Explorer workspace without tabs.
 - Consolidate duplicated AI, random sampling and transfer verification menu entries when direct workspace shortcuts are available.
 - Save and reopen named selection baskets with exact path checks, undo the previous selection change and retain recent single-destination transfer jobs.
 - Show last transfer outcome and explicit verification scope.
-- Pending: Windows CI, manual Windows/USB validation, independent live folder enumeration, multi-root transfer, full job history and remaining UI refinements.
+- Pending: Windows CI, manual Windows/USB validation, direct extraction selection in live mode, multi-root transfer, full job history and remaining UI refinements.
 
 ## DriveToolkit 2.6.1 prerelease
 

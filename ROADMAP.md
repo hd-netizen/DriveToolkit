@@ -17,4 +17,4 @@ Explorer was delivered early in 2.5.1. Phase 1 covers Details, the folder tree, 
 
 ## 2.7 usability consolidation (no Explorer tabs)
 
-First pass: direct drive selection, workflow shortcuts, Explorer forward navigation, terminology and last-job access. Remaining work: true lazy live filesystem browsing; safe multi-root transfer, complete job registry beyond recent single-destination jobs, preflight dashboard and retry controls; continuous audit form; global tasks and non-blocking notifications. Keep existing formats and safety checks. Promote a formal stable release only after validation gates are evidenced.
+First pass: direct drive selection, workflow shortcuts, Explorer forward navigation, terminology and last-job access. Remaining work: direct extraction selection in live mode; safe multi-root transfer, complete job registry beyond recent single-destination jobs, preflight dashboard and retry controls; continuous audit form; global tasks and non-blocking notifications. Keep existing formats and safety checks. Promote a formal stable release only after validation gates are evidenced.

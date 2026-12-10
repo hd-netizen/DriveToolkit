@@ -30,3 +30,5 @@ Use synthetic data to measure scan, load, export, graph, search, memory, transfe
 ## 2.7 first-use gate
 
 Exercise the empty Analyzer, native drive chooser, direct AI review menu, clipboard prompt, Random files action, Recent job action and Explorer Back/Forward. Confirm that no operation starts without the intended source and that the selection basket remains unchanged when navigating. Validate the actual screenshots at compact and regular widths. No Explorer tabs are required. CI-only builds are prereleases until the manual Windows 10/11 and physical removable-storage gates pass.
+
+Validate live browsing with no inventory, a connected drive, empty folder, permission error, rapid focus changes, independent Peek, explicit scoped scanning, and switching to and from an open saved inventory. Folder sizes are unknown until scanning. No live navigation may modify the saved extraction selection or read file contents automatically.

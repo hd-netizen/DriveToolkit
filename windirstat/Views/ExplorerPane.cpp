@@ -20,7 +20,7 @@ enum Control
     Back, Up, ToggleTree, TogglePeek, Filter, Columns, PeekBack, PeekUp, Pin, OpenMain, ClosePeek,
     Review, Clear, Export, Transfer, Audit, SelectResults, PreviewFile, Forward
 };
-constexpr UINT_PTR SearchTimer = 1, PeekTimer = 2, GalleryTimer = 3, ColumnsTimer = 4, ImagePreviewTimer = 5;
+constexpr UINT_PTR SearchTimer = 1, PeekTimer = 2, GalleryTimer = 3, ColumnsTimer = 4, ImagePreviewTimer = 5, LiveTimer = 6;
 constexpr std::array columns{L"Name", L"Size", L"Modified", L"Files", L"Folders", L"Share", L"Type", L"Recovery", L"Backup", L"Path"};
 constexpr std::array initialWidths{170, 79, 119, 65, 0, 65, 0, 0, 0, 0};
 bool IsFolder(const CItem* item) { return item && item->IsTypeOrFlag(IT_DIRECTORY, IT_DRIVE, IT_MYCOMPUTER); }
@@ -213,6 +213,13 @@ std::span<const RouteEntry> CExplorerPane::Routes()
 
 CExplorerPane::~CExplorerPane()
 {
+    if (m_liveWorker.joinable())
+    {
+        m_liveWorker.request_stop();
+        m_liveReady.notify_all();
+        CancelSynchronousIo(m_liveWorker.native_handle());
+        m_liveWorker.join();
+    }
     if (m_icons) ImageList_Destroy(m_icons);
     if (m_largeIcons) ImageList_Destroy(m_largeIcons);
     if (m_states) ImageList_Destroy(m_states);
@@ -254,7 +261,7 @@ bool CExplorerPane::Create(CWnd* parent, std::function<void(Action)> action)
         ::SendMessageW(control, CB_SETCURSEL, 0, 0);
         return control;
     };
-    m_view = combo(View, {L"Details", L"Graph", L"Gallery"});
+    m_view = combo(View, {L"Details", L"Graph", L"Gallery", L"Live browse"});
     m_scope = combo(Scope, {L"This folder", L"Subfolders", L"All scanned"});
     m_peekMode = combo(PeekMode, {L"Contents", L"Structure", L"Summary"});
     const std::pair<int, const wchar_t*> buttons[]{
@@ -365,6 +372,7 @@ void CExplorerPane::Activate(bool active)
         return;
     }
     RefreshInventory();
+    if (!m_root && !CWinDirStatModel::Get()->IsScanRunning()) { BrowseLive(); return; }
     RefreshGraphScope();
     RefreshSelection();
     Layout();
@@ -376,6 +384,7 @@ void CExplorerPane::RefreshInventory()
     const auto* model = CWinDirStatModel::Get();
     auto* root = model && model->IsScanSettled() && model->HasRootItem() ? model->GetRootItem() : nullptr;
     if (root == m_root) return;
+    if (m_mode == 3) { LeaveLive(); m_mode = 0; ::SendMessageW(m_view, CB_SETCURSEL, 0, 0); }
     ResetInventory();
     m_root = root;
     if (root)
@@ -390,6 +399,7 @@ void CExplorerPane::RefreshInventory()
 void CExplorerPane::ResetInventory()
 {
     if (!Handle()) return;
+    if (m_mode == 3) { LeaveLive(); m_mode = 0; ::SendMessageW(m_view, CB_SETCURSEL, 0, 0); }
     ::KillTimer(Handle(), SearchTimer);
     ::KillTimer(Handle(), PeekTimer);
     ::KillTimer(Handle(), GalleryTimer);
@@ -444,7 +454,8 @@ void CExplorerPane::Layout()
     const auto control = [&](int id) { return ::GetDlgItem(Handle(), id); };
     const int bottom = std::max(2 * row, height - 2 * row - gap);
     m_body = CRect(0, 2 * row + gap, width, bottom);
-    const bool treeVisible = COptions::ExplorerTreeVisible && width >= ScaleForDpi(490);
+    const bool live = m_mode == 3;
+    const bool treeVisible = !live && COptions::ExplorerTreeVisible && width >= ScaleForDpi(490);
     const bool peekVisible = COptions::ExplorerPeekVisible && width >= ScaleForDpi(420);
     int left = treeVisible ? std::max(ScaleForDpi(112), width * COptions::ExplorerTreeWidth / 100) : 0;
     int right = peekVisible ? std::max(ScaleForDpi(188), width * COptions::ExplorerPeekWidth / 100) : 0;
@@ -467,22 +478,22 @@ void CExplorerPane::Layout()
     const int toolbarEnd = std::max(3 * nav + 4 * gap, width - view - 2 * toggle - 3 * gap);
     place(m_address, 3 * (nav + gap), 0, toolbarEnd - 3 * (nav + gap), row, !m_editingAddress);
     place(m_addressEdit, 3 * (nav + gap), 0, toolbarEnd - 3 * (nav + gap), row, m_editingAddress);
-    ::EnableWindow(control(Back), !m_mainBack.empty());
-    ::EnableWindow(control(Forward), !m_mainForward.empty());
-    ::EnableWindow(control(Up), m_mainFolder && m_mainFolder->GetParent());
+    ::EnableWindow(control(Back), live ? !m_liveBack[0].empty() : !m_mainBack.empty());
+    ::EnableWindow(control(Forward), live ? !m_liveForward[0].empty() : !m_mainForward.empty());
+    ::EnableWindow(control(Up), live ? !m_liveFolders[0].empty() : m_mainFolder && m_mainFolder->GetParent());
     place(m_view, toolbarEnd + gap, 0, view, 6 * row);
-    place(control(ToggleTree), toolbarEnd + view + 2 * gap, 0, toggle, row);
+    place(control(ToggleTree), toolbarEnd + view + 2 * gap, 0, toggle, row, !live);
     place(control(TogglePeek), toolbarEnd + view + toggle + 3 * gap, 0, toggle, row);
     const int filter = ScaleForDpi(63), scope = ScaleForDpi(105), counts = width > ScaleForDpi(410) ? ScaleForDpi(90) : 0;
     const int search = std::max(40, width - scope - 2 * filter - counts - 4 * gap);
     place(m_search, 0, row + gap, search, row);
-    place(m_scope, search + gap, row + gap, scope, 6 * row);
-    place(control(Filter), search + scope + 2 * gap, row + gap, filter, row);
+    place(m_scope, search + gap, row + gap, scope, 6 * row, !live);
+    place(control(Filter), search + scope + 2 * gap, row + gap, filter, row, !live);
     SetWindowTextW(control(Columns), IsGraph() ? L"Graph…" : L"Columns");
     place(control(Columns), search + scope + filter + 3 * gap, row + gap, filter, row, m_mode != 2);
     place(m_matches, width - counts, row + gap + ScaleForDpi(6), counts, row, counts != 0);
     place(m_tree, 0, m_body.top, left, m_body.Height(), left != 0);
-    place(m_main.window, mainX, m_body.top, mainWidth, m_body.Height(), m_mode == 0);
+    place(m_main.window, mainX, m_body.top, mainWidth, m_body.Height(), m_mode == 0 || live);
     place(m_gallery, mainX, m_body.top, mainWidth, m_body.Height(), m_mode == 2);
     if (m_active && IsGraph())
     {
@@ -496,21 +507,21 @@ void CExplorerPane::Layout()
     place(control(Pin), width - nav - ScaleForDpi(52) - gap, m_body.top, ScaleForDpi(52), row, right != 0);
     place(control(ClosePeek), width - nav, m_body.top, nav, row, right != 0);
     place(m_peekAddress, peekX, m_body.top + row + gap, right, row, right != 0);
-    const bool canPreviewImage = CanPreviewImage(m_peekFile);
-    const bool previewable = canPreviewImage || CanPreviewText(m_peekFile);
-    place(m_peekMode, peekX, m_body.top + 2 * (row + gap), right / 2 - gap, 5 * row, right != 0 && !m_peekFile);
+    const bool canPreviewImage = !live && CanPreviewImage(m_peekFile);
+    const bool previewable = !live && (canPreviewImage || CanPreviewText(m_peekFile));
+    place(m_peekMode, peekX, m_body.top + 2 * (row + gap), right / 2 - gap, 5 * row, right != 0 && !m_peekFile && !live);
     place(control(PreviewFile), peekX, m_body.top + 2 * (row + gap), right / 2 - gap, row, right != 0 && previewable);
     SetWindowTextW(control(PreviewFile), (m_showText || m_peekImage) ? L"Metadata" :
         m_peekImagePolls ? L"Cancel preview" : canPreviewImage ? L"Preview image" : L"Preview text");
     place(control(OpenMain), peekX + right / 2, m_body.top + 2 * (row + gap), right / 2, row, right != 0);
     const int peekY = m_body.top + 3 * (row + gap);
-    const bool contents = m_rightMode == 0 && !m_peekFile;
-    const bool structure = m_rightMode == 1 && !m_peekFile && m_peekFolder;
+    const bool contents = live || (m_rightMode == 0 && !m_peekFile);
+    const bool structure = !live && m_rightMode == 1 && !m_peekFile && m_peekFolder;
     const int metaHeight = contents ? ScaleForDpi(41) : bottom - peekY;
-    m_imageArea = right ? CRect(peekX + gap, peekY, width - gap, bottom) : CRect();
+    m_imageArea = right && !live ? CRect(peekX + gap, peekY, width - gap, bottom) : CRect();
     place(m_peekText, peekX + gap, peekY, right - 2 * gap, metaHeight,
-        right != 0 && !structure && !m_showText && !m_peekImage && !m_peekImagePolls);
-    place(m_previewText, peekX + gap, peekY, right - 2 * gap, bottom - peekY, right != 0 && m_showText);
+        right != 0 && (live || (!structure && !m_showText && !m_peekImage && !m_peekImagePolls)));
+    place(m_previewText, peekX + gap, peekY, right - 2 * gap, bottom - peekY, right != 0 && m_showText && !live);
     place(m_peek.window, peekX, peekY + metaHeight, right, bottom - peekY - metaHeight, right != 0 && contents);
     if (right && contents)
     {
@@ -522,7 +533,7 @@ void CExplorerPane::Layout()
     place(m_peekGraph.Handle(), peekX, peekY, right, bottom - peekY, right != 0 && structure);
     place(m_summary, 0, bottom + ScaleForDpi(5), width, row);
     const bool compact = width < ScaleForDpi(540);
-    SetWindowTextW(control(SelectResults), compact ? L"Select…" : L"Select files…");
+    SetWindowTextW(control(SelectResults), live ? L"Scan folder" : compact ? L"Select…" : L"Select files…");
     SetWindowTextW(control(Review), compact ? L"Review" : L"Review selection");
     SetWindowTextW(control(Export), compact ? L"Export" : L"Export selection");
     SetWindowTextW(control(Audit), compact ? L"Audit" : L"Send to Audit");
@@ -531,7 +542,7 @@ void CExplorerPane::Layout()
     for (auto id : commands)
     {
         const int w = std::min(ScaleForDpi(106), std::max(1, (width - 5 * gap) / 6));
-        place(control(id), index++ * (w + gap), bottom + row + gap, w, std::max(1, height - bottom - row - gap));
+        place(control(id), index++ * (w + gap), bottom + row + gap, w, std::max(1, height - bottom - row - gap), !live || id == SelectResults);
     }
     Invalidate(false);
 }
@@ -794,6 +805,7 @@ void CExplorerPane::PollImagePreview()
 
 void CExplorerPane::StartSearch()
 {
+    if (m_mode == 3) { FilterLive(); return; }
     ::KillTimer(Handle(), SearchTimer);
     m_searchDebounced = false;
     m_main.rows.clear();
@@ -992,9 +1004,9 @@ LRESULT CALLBACK CExplorerPane::AddressKeys(HWND window, UINT message, WPARAM wP
 
 void CExplorerPane::BeginAddress()
 {
-    if (!m_root) return;
+    if (!m_root && m_mode != 3) return;
     m_editingAddress = true;
-    SetWindowTextW(m_addressEdit, Location(m_mainFolder).c_str());
+    SetWindowTextW(m_addressEdit, (m_mode == 3 ? m_liveFolders[0] : Location(m_mainFolder)).c_str());
     Layout();
     ::SetFocus(m_addressEdit);
     ::SendMessageW(m_addressEdit, EM_SETSEL, 0, -1);
@@ -1007,6 +1019,7 @@ void CExplorerPane::EndAddress(bool navigate)
     m_editingAddress = false;
     Layout();
     if (!navigate) return;
+    if (m_mode == 3) { QueueLive(path, 0); ::SetFocus(m_main.window); return; }
     if (auto* item = m_root ? m_root->FindItemByPath(path, false, IT_DIRECTORY | IT_DRIVE) : nullptr)
         SetMain(item);
     else
@@ -1143,7 +1156,7 @@ void CExplorerPane::SaveBasket()
         {
             std::ofstream out(std::filesystem::path(*file), std::ios::binary | std::ios::noreplace);
             out.exceptions(std::ios::failbit | std::ios::badbit);
-            out << "DriveToolkit Selection Basket v1\nroot\t" << DriveToolkit::EncodeFilingPath(m_root->GetPath()) << '\n';
+            out << "DriveToolkit Selection Basket v1\nroot\t" << DriveToolkit::EncodeFilingPath(CWinDirStatModel::Get()->GetScanPathSpec()) << '\n';
             for (const auto* item : selected)
             {
                 if (progress->IsCancelled()) return;
@@ -1190,7 +1203,7 @@ void CExplorerPane::LoadBasket()
             };
             std::string line;
             if (!read(line) || line != "DriveToolkit Selection Basket v1" || !read(line) ||
-                line != "root\t" + DriveToolkit::EncodeFilingPath(m_root->GetPath()))
+                line != "root\t" + DriveToolkit::EncodeFilingPath(CWinDirStatModel::Get()->GetScanPathSpec()))
                 throw std::runtime_error("Basket does not match the open inventory root");
             CItem::ChildNameIndex childNames;
             while (!progress->IsCancelled() && read(line))
@@ -1245,6 +1258,11 @@ void CExplorerPane::ShowSelection()
 void CExplorerPane::RefreshSelection()
 {
     if (!Handle()) return;
+    if (m_mode == 3)
+    {
+        SetWindowTextW(m_summary, L"Live browse · direct entries only · scan folder to calculate sizes or select for copy");
+        return;
+    }
     std::uint64_t files = 0, folders = 0, bytes = 0;
     for (const auto* entry : m_graph.Selection())
     {
@@ -1323,6 +1341,9 @@ int CExplorerPane::GalleryImage(const CItem& item)
 
 void CExplorerPane::OnTimer(UINT_PTR timer)
 {
+    if (timer == LiveTimer) { PollLive(); return; }
+    if (m_mode == 3 && (timer == SearchTimer || timer == PeekTimer || timer == GalleryTimer || timer == ImagePreviewTimer))
+    { ::KillTimer(Handle(), timer); return; }
     if (timer == SearchTimer)
     {
         if (std::exchange(m_searchDebounced, false)) StartSearch();
@@ -1386,6 +1407,7 @@ void CExplorerPane::OnTimer(UINT_PTR timer)
 bool CExplorerPane::OnCommand(WPARAM wParam, LPARAM lParam)
 {
     const auto id = LOWORD(wParam), notification = HIWORD(wParam);
+    if (m_mode == 3 && id == Search && notification == EN_CHANGE) { FilterLive(); return true; }
     if (id == Search && notification == EN_CHANGE)
     {
         m_reviewing = false;
@@ -1402,7 +1424,13 @@ bool CExplorerPane::OnCommand(WPARAM wParam, LPARAM lParam)
         if (id == Scope) { m_reviewing = false; StartSearch(); return true; }
         if (id == View)
         {
-            m_mode = static_cast<int>(::SendMessageW(m_view, CB_GETCURSEL, 0, 0));
+            const int next = static_cast<int>(::SendMessageW(m_view, CB_GETCURSEL, 0, 0));
+            if (next == 3) { BrowseLive(); return true; }
+            if (m_mode == 3) LeaveLive();
+            m_mode = next;
+            if (m_mainFolder) SetMain(m_mainFolder, false);
+            else StartSearch();
+            RefreshSelection();
             if (m_reviewing) { m_reviewing = false; SetMain(m_mainFolder, false); }
             RefreshGraphScope();
             if (m_action) m_action(Action::Layout);
@@ -1418,6 +1446,7 @@ bool CExplorerPane::OnCommand(WPARAM wParam, LPARAM lParam)
         }
     }
     if (notification != BN_CLICKED) return CWnd::OnCommand(wParam, lParam);
+    if (m_mode == 3 && LiveCommand(id)) return true;
     switch (id)
     {
     case Back:
@@ -1536,6 +1565,7 @@ MessageResult CExplorerPane::OnNotify(WPARAM wParam, LPARAM lParam)
     const auto window = info->hwndFrom;
     if (window != m_main.window && window != m_peek.window && window != m_gallery)
         return CWnd::OnNotify(wParam, lParam);
+    if (m_mode == 3) return LiveNotify(info, lParam);
     const bool right = window == m_peek.window;
     auto& list = right ? m_peek : m_main;
     if (info->code == NM_CUSTOMDRAW)
@@ -1674,6 +1704,325 @@ MessageResult CExplorerPane::OnNotify(WPARAM wParam, LPARAM lParam)
             }
             else if (right || !m_pinned) SetPeek(target->GetParent(), target);
         }
+    }
+    return {};
+}
+
+
+void CExplorerPane::BrowseLive()
+{
+    if (m_mode != 3)
+    {
+        ::KillTimer(Handle(), SearchTimer);
+        ::KillTimer(Handle(), PeekTimer);
+        ::KillTimer(Handle(), GalleryTimer);
+        ::KillTimer(Handle(), ImagePreviewTimer);
+        m_searching = m_searchDebounced = m_peekDirty = false;
+        m_searchStack.clear();
+        m_peekImage.reset();
+        m_peekImagePolls = 0;
+        m_showText = false;
+        m_reviewing = false;
+        m_mode = 3;
+        ListView_SetImageList(m_main.window, nullptr, LVSIL_STATE);
+        ListView_SetImageList(m_peek.window, nullptr, LVSIL_STATE);
+    }
+    ::SendMessageW(m_view, CB_SETCURSEL, 3, 0);
+    if (!m_liveWorker.joinable())
+        m_liveWorker = std::jthread([this](std::stop_token stop) { LiveWorker(stop); });
+    ::SetTimer(Handle(), LiveTimer, 40, nullptr);
+    m_livePinned = false;
+    SetWindowTextW(::GetDlgItem(Handle(), Pin), L"Pin");
+    SetWindowTextW(m_search, L"");
+    QueueLive(m_liveFolders[0], 0, false);
+    RefreshSelection();
+    if (m_action) m_action(Action::Layout);
+    Layout();
+}
+
+void CExplorerPane::LeaveLive()
+{
+    ::KillTimer(Handle(), LiveTimer);
+    {
+        std::scoped_lock lock(m_liveMutex);
+        for (size_t i = 0; i < 2; ++i)
+        {
+            ++m_liveGeneration[i];
+            m_livePending[i].reset();
+            m_liveFinished[i].reset();
+        }
+    }
+    ListView_SetImageList(m_main.window, m_states, LVSIL_STATE);
+    ListView_SetImageList(m_peek.window, m_states, LVSIL_STATE);
+    m_liveRows[0].clear(); m_liveRows[1].clear(); m_liveAll.clear();
+    m_livePinned = false;
+    SetWindowTextW(::GetDlgItem(Handle(), Pin), m_pinned ? L"Unpin" : L"Pin");
+    SetWindowTextW(m_peekAddress, Breadcrumb(m_peekFolder).c_str());
+    DisplayRows(m_peek);
+}
+
+void CExplorerPane::QueueLive(std::wstring path, size_t pane, bool remember)
+{
+    if (pane >= 2) return;
+    if (!path.empty())
+    {
+        std::ranges::replace(path, L'/', L'\\');
+        if (path.size() == 2 && path[1] == L':') path += L'\\';
+        if (!DriveToolkit::IsFilingListPath(path))
+        {
+            ShowMessageBox(Handle(), L"Enter an absolute Windows drive or folder path.", L"Live browse", MB_OK | MB_ICONWARNING);
+            return;
+        }
+    }
+    if (remember && m_liveFolders[pane] != path)
+    {
+        m_liveBack[pane].push_back(m_liveFolders[pane]);
+        if (m_liveBack[pane].size() > 64) m_liveBack[pane].erase(m_liveBack[pane].begin());
+        m_liveForward[pane].clear();
+    }
+    m_liveFolders[pane] = path;
+    m_liveRows[pane].clear();
+    if (!pane) m_liveAll.clear();
+    m_liveSync = true;
+    SetCount(pane ? m_peek.window : m_main.window, 0);
+    m_liveSync = false;
+    SetWindowTextW(pane ? m_peekAddress : m_address, path.empty() ? L"Connected drives" : path.c_str());
+    SetWindowTextW(pane ? m_peekText : m_matches, L"Loading…");
+    {
+        std::scoped_lock lock(m_liveMutex);
+        const auto generation = ++m_liveGeneration[pane];
+        m_livePending[pane] = LiveRequest{std::move(path), pane, generation};
+        m_liveFinished[pane].reset();
+    }
+    m_liveReady.notify_one();
+    if (!pane && !m_livePinned) QueueLive(m_liveFolders[0], 1, false);
+    Layout();
+}
+
+void CExplorerPane::LiveWorker(std::stop_token stop)
+{
+    while (!stop.stop_requested())
+    {
+        LiveRequest request;
+        {
+            std::unique_lock lock(m_liveMutex);
+            if (!m_liveReady.wait(lock, stop, [this] { return m_livePending[0].has_value() || m_livePending[1].has_value(); })) return;
+            const size_t pane = m_livePending[0] ? 0 : 1;
+            request = std::move(*m_livePending[pane]);
+            m_livePending[pane].reset();
+        }
+        LiveResult result{request};
+        const auto cancelled = [&] { return stop.stop_requested() || m_liveGeneration[request.pane].load() != request.generation; };
+        if (request.path.empty())
+        {
+            const auto drives = GetLogicalDrives();
+            for (unsigned i = 0; i < 26 && !cancelled(); ++i)
+                if (drives & (DWORD{1} << i))
+                {
+                    std::wstring path{static_cast<wchar_t>(L'A' + i), L':', L'\\'};
+                    result.rows.push_back({path, path, true});
+                }
+        }
+        else
+        {
+            // Directory enumeration reads metadata only; never opens a file stream.
+            std::wstring search = request.path;
+            if (!search.starts_with(L"\\\\?\\"))
+                search = search.starts_with(L"\\\\") ? L"\\\\?\\UNC\\" + search.substr(2) : L"\\\\?\\" + search;
+            if (!search.ends_with(L'\\')) search += L'\\';
+            search += L'*';
+            WIN32_FIND_DATAW data{};
+            const auto find = FindFirstFileExW(search.c_str(), FindExInfoBasic, &data, FindExSearchNameMatch, nullptr, 0);
+            if (find == INVALID_HANDLE_VALUE)
+            {
+                result.error = GetLastError();
+                if (result.error == ERROR_FILE_NOT_FOUND) result.error = 0;
+            }
+            else
+            {
+                do
+                {
+                    if (cancelled()) break;
+                    const std::wstring_view name = data.cFileName;
+                    if (name == L"." || name == L"..") continue;
+                    std::wstring child = request.path;
+                    if (!child.ends_with(L'\\')) child += L'\\';
+                    child += name;
+                    result.rows.push_back({std::wstring(name), std::move(child),
+                        (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0,
+                        (data.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_OFFLINE)) != 0,
+                        (static_cast<std::uint64_t>(data.nFileSizeHigh) << 32) | data.nFileSizeLow,
+                        data.ftLastWriteTime});
+                    if (result.rows.size() >= 200000) { result.limited = true; break; }
+                } while (FindNextFileW(find, &data));
+                const auto failure = GetLastError();
+                if (!result.limited && !cancelled() && failure != ERROR_NO_MORE_FILES) result.error = failure;
+                FindClose(find);
+            }
+        }
+        if (cancelled()) continue;
+        std::ranges::sort(result.rows, [](const LiveEntry& a, const LiveEntry& b)
+        {
+            return a.folder != b.folder ? a.folder : TextOrder(a.name, b.name) < 0;
+        });
+        std::scoped_lock lock(m_liveMutex);
+        if (!cancelled()) m_liveFinished[request.pane] = std::move(result);
+    }
+}
+
+void CExplorerPane::FilterLive()
+{
+    if (m_mode != 3) return;
+    const auto query = MakeLower(Text(m_search));
+    m_liveRows[0].clear();
+    for (const auto& entry : m_liveAll)
+        if (query.empty() || MakeLower(entry.name).find(query) != std::wstring::npos)
+            m_liveRows[0].push_back(entry);
+    m_liveSync = true;
+    ListView_SetItemState(m_main.window, -1, 0, LVIS_SELECTED | LVIS_FOCUSED);
+    SetCount(m_main.window, m_liveRows[0].size());
+    m_liveSync = false;
+    InvalidateRect(m_main.window, nullptr, FALSE);
+    SetWindowTextW(m_matches, std::format(L"{} items", m_liveRows[0].size()).c_str());
+}
+
+void CExplorerPane::PollLive()
+{
+    if (m_mode != 3) return;
+    std::array<std::optional<LiveResult>, 2> finished;
+    {
+        std::scoped_lock lock(m_liveMutex);
+        finished.swap(m_liveFinished);
+    }
+    for (size_t i = 0; i < 2; ++i)
+        if (finished[i] && finished[i]->request.generation == m_liveGeneration[i])
+        {
+            auto& result = *finished[i];
+            if (!i)
+            {
+                m_liveAll = std::move(result.rows);
+                FilterLive();
+            }
+            else
+            {
+                m_liveRows[1] = std::move(result.rows);
+                m_liveSync = true;
+                SetCount(m_peek.window, m_liveRows[1].size());
+                m_liveSync = false;
+                InvalidateRect(m_peek.window, nullptr, FALSE);
+            }
+            auto message = std::format(L"{} items", m_liveRows[i].size());
+            if (result.limited) message += L" · capped at 200,000";
+            if (result.error) message += std::format(L" · Windows error {}", result.error);
+            SetWindowTextW(i ? m_peekText : m_matches, message.c_str());
+        }
+}
+
+bool CExplorerPane::LiveCommand(UINT id)
+{
+    const auto parent = [](const std::wstring& path)
+    {
+        const auto p = std::filesystem::path(path);
+        return p == p.root_path() ? std::wstring{} : p.parent_path().wstring();
+    };
+    switch (id)
+    {
+        case Back: case Forward: case PeekBack:
+        {
+            const size_t pane = id == PeekBack ? 1 : 0;
+            auto& from = id == Forward ? m_liveForward[pane] : m_liveBack[pane];
+            auto& to = id == Forward ? m_liveBack[pane] : m_liveForward[pane];
+            if (!from.empty())
+            {
+                auto next = std::move(from.back()); from.pop_back();
+                to.push_back(m_liveFolders[pane]);
+                QueueLive(std::move(next), pane, false);
+            }
+            return true;
+        }
+        case Up: QueueLive(parent(m_liveFolders[0]), 0); return true;
+        case PeekUp: QueueLive(parent(m_liveFolders[1]), 1); return true;
+        case Address: BeginAddress(); return true;
+        case PeekAddress: return true;
+        case Pin:
+            m_livePinned = !m_livePinned;
+            SetWindowTextW(::GetDlgItem(Handle(), Pin), m_livePinned ? L"Unpin" : L"Pin");
+            if (!m_livePinned) QueueLive(m_liveFolders[0], 1, false);
+            return true;
+        case OpenMain: QueueLive(m_liveFolders[1], 0); return true;
+        case SelectResults:
+            if (m_liveFolders[0].empty()) ShowMessageBox(Handle(), L"Open a drive or folder first.", L"Scan folder", MB_OK);
+            else if (m_action) m_action(Action::ScanLive);
+            return true;
+        case Review: case Clear: case Export: case Transfer: case Audit: return true;
+        default: return false;
+    }
+}
+
+MessageResult CExplorerPane::LiveNotify(const NMHDR* info, LPARAM lParam)
+{
+    const bool right = info->hwndFrom == m_peek.window;
+    const size_t pane = right ? 1 : 0;
+    const auto& rows = m_liveRows[pane];
+    if (info->code == LVN_GETDISPINFOW)
+    {
+        auto& cell = reinterpret_cast<NMLVDISPINFOW*>(lParam)->item;
+        if (cell.iItem < 0 || static_cast<size_t>(cell.iItem) >= rows.size()) return 0;
+        const auto& item = rows[cell.iItem];
+        if (cell.mask & LVIF_STATE) { cell.stateMask = LVIS_STATEIMAGEMASK; cell.state = 0; }
+        if (cell.mask & LVIF_IMAGE) cell.iImage = item.folder ? 0 : 1;
+        if ((cell.mask & LVIF_TEXT) && cell.pszText && cell.cchTextMax > 0)
+        {
+            std::wstring value;
+            if (cell.iSubItem == 0) value = item.name;
+            else if (cell.iSubItem == 1) value = item.folder ? L"—" : FormatBytes(item.bytes);
+            else if (cell.iSubItem == 2)
+            {
+                FILETIME local{}; SYSTEMTIME date{};
+                if (FileTimeToLocalFileTime(&item.modified, &local) && FileTimeToSystemTime(&local, &date) && date.wYear >= 1900)
+                    value = std::format(L"{:04}-{:02}-{:02} {:02}:{:02}", date.wYear, date.wMonth, date.wDay, date.wHour, date.wMinute);
+            }
+            else if (cell.iSubItem == 6) value = item.folder ? L"Folder" : L"File";
+            else if (cell.iSubItem == 9) value = item.path;
+            wcsncpy_s(cell.pszText, static_cast<size_t>(cell.cchTextMax), value.c_str(), _TRUNCATE);
+        }
+        return 0;
+    }
+    if (info->code == LVN_ITEMCHANGED && !right && !m_livePinned && !m_liveSync)
+    {
+        const auto& change = *reinterpret_cast<const NMLISTVIEW*>(lParam);
+        if ((change.uNewState & LVIS_FOCUSED) && !(change.uOldState & LVIS_FOCUSED) &&
+            change.iItem >= 0 && static_cast<size_t>(change.iItem) < rows.size())
+        {
+            const auto entry = rows[change.iItem];
+            if (entry.folder && !entry.reparse) QueueLive(entry.path, 1, false);
+            else
+            {
+                {
+                    std::scoped_lock lock(m_liveMutex);
+                    ++m_liveGeneration[1]; m_livePending[1].reset(); m_liveFinished[1].reset();
+                }
+                m_liveRows[1].clear(); SetCount(m_peek.window, 0);
+                SetWindowTextW(m_peekAddress, entry.name.c_str());
+                SetWindowTextW(m_peekText, entry.folder ? L"Linked or offline folder. Open explicitly to inspect." : FormatBytes(entry.bytes).c_str());
+            }
+        }
+        return 0;
+    }
+    if (info->code == LVN_ITEMACTIVATE)
+    {
+        const int row = reinterpret_cast<const NMITEMACTIVATE*>(lParam)->iItem;
+        if (row >= 0 && static_cast<size_t>(row) < rows.size() && rows[row].folder)
+            QueueLive(rows[row].path, pane);
+        return 0;
+    }
+    if (info->code == LVN_KEYDOWN)
+    {
+        const auto key = reinterpret_cast<const NMLVKEYDOWN*>(lParam)->wVKey;
+        if (key == VK_BACK) { LiveCommand(right ? PeekUp : Up); return 1; }
+        if ((GetKeyState(VK_CONTROL) & 0x8000) && key == 'L') { BeginAddress(); return 1; }
+        if ((GetKeyState(VK_CONTROL) & 0x8000) && key == 'F') { FocusSearch(); return 1; }
+        return 0;
     }
     return {};
 }

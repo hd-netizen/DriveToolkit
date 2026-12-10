@@ -9,7 +9,7 @@
 class CExplorerPane final : public MessageTarget<CExplorerPane, CWnd>
 {
 public:
-    enum class Action { Export, Transfer, Audit, Layout };
+    enum class Action { Export, Transfer, Audit, Layout, ScanLive };
     explicit CExplorerPane(CFolderGraph& graph) : m_graph(graph) {}
     ~CExplorerPane() override;
     bool Create(CWnd* parent, std::function<void(Action)> action);
@@ -19,6 +19,8 @@ public:
     void RefreshTheme();
     void SetBackupStatuses(DriveToolkit::BackupStatuses statuses);
     void FocusSearch();
+    void BrowseLive();
+    const std::wstring& LiveFolder() const { return m_liveFolders[0]; }
     bool IsGraph() const { return m_mode == 1; }
     CItem* Folder() const { return m_mainFolder; }
     void RefreshSelection();
@@ -33,6 +35,33 @@ private:
         int sort = 0;
         bool descending = false;
     };
+    struct LiveEntry
+    {
+        std::wstring name, path;
+        bool folder = false, reparse = false;
+        std::uint64_t bytes = 0;
+        FILETIME modified{};
+    };
+    struct LiveRequest { std::wstring path; size_t pane; std::uint64_t generation; };
+    struct LiveResult { LiveRequest request; std::vector<LiveEntry> rows; DWORD error = 0; bool limited = false; };
+    std::array<std::wstring, 2> m_liveFolders;
+    std::array<std::vector<LiveEntry>, 2> m_liveRows;
+    std::vector<LiveEntry> m_liveAll;
+    std::array<std::vector<std::wstring>, 2> m_liveBack, m_liveForward;
+    std::array<std::atomic<std::uint64_t>, 2> m_liveGeneration{};
+    std::array<std::optional<LiveRequest>, 2> m_livePending;
+    std::array<std::optional<LiveResult>, 2> m_liveFinished;
+    std::mutex m_liveMutex;
+    std::condition_variable_any m_liveReady;
+    std::jthread m_liveWorker;
+    bool m_livePinned = false, m_liveSync = false;
+    void QueueLive(std::wstring path, size_t pane, bool remember = true);
+    void LiveWorker(std::stop_token stop);
+    void PollLive();
+    void FilterLive();
+    void LeaveLive();
+    bool LiveCommand(UINT id);
+    MessageResult LiveNotify(const NMHDR* info, LPARAM lParam);
     struct SearchFrame { CItem* folder; size_t next = 0; };
     struct Filters
     {

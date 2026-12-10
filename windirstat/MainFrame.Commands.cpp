@@ -249,6 +249,17 @@ bool CMainFrame::CreateWorkspace()
                 case CExplorerPane::Action::Transfer: ExportFilingList(true); break;
                 case CExplorerPane::Action::Audit: SendExplorerSelectionToAudit(); break;
                 case CExplorerPane::Action::Layout: UpdateLayout(); break;
+                case CExplorerPane::Action::ScanLive:
+                {
+                    const auto path = m_explorer.LiveFolder();
+                    if (!path.empty() && !CWinDirStatModel::Get()->IsScanRunning())
+                    {
+                        if (CWinDirStatModel::Get()->HasRootItem() && ShowMessageBox(Handle(), L"Replace the current inventory with a scan of this folder? Save any needed scan and selection first.", L"Scan live folder", MB_YESNO | MB_ICONQUESTION) != IDYES) break;
+                        SelectWorkspace(Analyzer);
+                        CWinDirStatModel::Get()->StartScan(path);
+                    }
+                    break;
+                }
             }
         });
 }
@@ -448,6 +459,7 @@ void CMainFrame::ShowQuickActions()
         }
         return;
     }
+    menu.Append(running ? MF_STRING | MF_GRAYED : MF_STRING, 17, L"Browse files without scanning");
     menu.Append(running ? MF_STRING | MF_GRAYED : MF_STRING, 10, L"Scan a drive or folder…");
     menu.Append(running ? MF_STRING | MF_GRAYED : MF_STRING, 11, L"Open saved scan…");
     menu.Append(MF_SEPARATOR);
@@ -458,7 +470,12 @@ void CMainFrame::ShowQuickActions()
     menu.Append(MF_STRING, 16, L"Copy AI review instructions");
     const auto anchor = m_quickButton.GetWindowRect();
     const auto command = menu.ShowPopup(TPM_RETURNCMD | TPM_RIGHTALIGN, POINT{anchor.right, anchor.bottom}, this);
-    if (command == 10 || command == 11 || command == 12)
+    if (command == 17)
+    {
+        SelectWorkspace(Explorer);
+        m_explorer.BrowseLive();
+    }
+    else if (command == 10 || command == 11 || command == 12)
     {
         SelectWorkspace(Analyzer);
         SendMessage(WM_COMMAND, command == 10 ? ID_FILE_SELECT : command == 11 ? ID_LOAD_RESULTS : ID_SAVE_RESULTS, 0);
