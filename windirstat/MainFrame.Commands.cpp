@@ -16,6 +16,7 @@
 #include "ProgressDlg.h"
 #include "ToolkitReports.h"
 #include "TransferFiles.h"
+#include <random>
 
 
 namespace
@@ -68,6 +69,78 @@ protected:
 private:
     std::wstring title, label;
     UINT minimum, maximum;
+};
+
+class GeneralAuditDialog final : public CDialog
+{
+public:
+    explicit GeneralAuditDialog(WindowRef parent) : CDialog(IDD_TOOLKIT_GENERAL_AUDIT, parent) {}
+    DriveToolkit::GeneralAuditOptions options;
+
+protected:
+    bool OnInitDialog() override
+    {
+        DarkMode::AdjustControls(Handle());
+        const auto add = [&](int id, std::initializer_list<const wchar_t*> labels)
+        {
+            const auto control = GetDlgItem(id);
+            for (const auto label : labels) control.SendNativeMessage(CB_ADDSTRING, 0, label);
+            control.SendNativeMessage(CB_SETCURSEL, 0, 0);
+        };
+        add(IDC_TOOLKIT_AUDIT_METHOD, {L"Random percentage", L"Random fixed count", L"Systematic percentage", L"Systematic fixed count"});
+        add(IDC_TOOLKIT_AUDIT_GROUP, {L"No grouping", L"Parent folder", L"Modification year", L"File extension", L"Custom folders"});
+        GetDlgItem(IDC_TOOLKIT_PARAMETER).SetText(L"20");
+        return CDialog::OnInitDialog();
+    }
+
+    void OnOK() override
+    {
+        const auto method = GetDlgItem(IDC_TOOLKIT_AUDIT_METHOD).SendNativeMessage(CB_GETCURSEL, 0, 0);
+        const auto grouping = GetDlgItem(IDC_TOOLKIT_AUDIT_GROUP).SendNativeMessage(CB_GETCURSEL, 0, 0);
+        BOOL valid = FALSE;
+        const unsigned amount = GetDlgItemInt(Handle(), IDC_TOOLKIT_PARAMETER, &valid, FALSE);
+        const bool percentage = method == 0 || method == 2;
+        const auto seed = GetDlgItem(IDC_TOOLKIT_SEED).GetText();
+        std::uint64_t value = 0;
+        bool seedValid = true;
+        for (const auto digit : seed)
+        {
+            if (digit < L'0' || digit > L'9' || value > (UINT64_MAX - (digit - L'0')) / 10)
+            {
+                seedValid = false;
+                break;
+            }
+            value = value * 10 + (digit - L'0');
+        }
+        if (!valid || amount == 0 || (percentage && amount > 100) || !seedValid || method < 0 || grouping < 0)
+        {
+            ShowMessageBox(Handle(), L"Choose a positive count or a percentage from 1 to 100. Enter a whole-number seed or leave it blank.",
+                L"General Audit", MB_OK | MB_ICONWARNING);
+            return;
+        }
+        if (seed.empty())
+        {
+            std::random_device random;
+            value = (static_cast<std::uint64_t>(random()) << 32) | random();
+        }
+        options.method = static_cast<DriveToolkit::AuditMethod>(method);
+        options.grouping = static_cast<DriveToolkit::AuditGrouping>(grouping);
+        options.amount = amount;
+        options.seed = value;
+        if (options.grouping == DriveToolkit::AuditGrouping::CustomFolders)
+        {
+            const auto paths = GetDlgItem(IDC_TOOLKIT_AUDIT_FOLDERS).GetText();
+            for (auto part : paths | std::views::split(L'|'))
+            {
+                std::wstring_view folder(part.begin(), part.end());
+                const auto from = folder.find_first_not_of(L" ");
+                if (from == folder.npos) continue;
+                folder = folder.substr(from, folder.find_last_not_of(L" ") - from + 1);
+                options.folders.emplace_back(folder);
+            }
+        }
+        CDialog::OnOK();
+    }
 };
 
 COLORREF Surface(bool sidebar)
@@ -395,6 +468,7 @@ void CMainFrame::ShowFolderOptions()
             m_flattenDepth >= 0 ? std::format(L"Keep {} folder layers when copying…", m_flattenDepth) :
                 L"Choose how many folder layers to keep…");
         menu.Append(MF_SEPARATOR);
+        menu.Append(MF_STRING, 19, L"General Audit sampling…");
         if (!m_folderGraph.IsAuditSelectionOnly())
             menu.Append(MF_STRING, 16, L"Export photo audit registers (JPEG sampling)");
         else
@@ -418,6 +492,7 @@ void CMainFrame::ShowFolderOptions()
         }
         case 16: if (const auto* scope = m_folderGraph.Scope()) CWinDirStatModel::Get()->RunPhotoAudit(*scope); break;
         case 17: ExportFilingList(); break;
+        case 19: RunGeneralAudit(); break;
         case 18: m_folderGraph.SetAuditSelectionOnly(false); m_folderGraph.Invalidate(false); RefreshWorkspace(); break;
         case 1: m_folderGraph.FocusSelection(); break;
         case 2: m_folderGraph.ClearFocus(); break;
@@ -662,6 +737,62 @@ void CMainFrame::ChooseTransferMethod()
         m_randomPercent = percentage;
     }
     RefreshWorkspace();
+}
+
+void CMainFrame::RunGeneralAudit()
+{
+    const auto* root = IsAuditReady() ? m_folderGraph.Scope() : nullptr;
+    if (!root || !root->IsTypeOrFlag(IT_DRIVE, IT_DIRECTORY) || !DriveToolkit::IsFilingListPath(root->GetPath()))
+    {
+        ShowMessageBox(Handle(), L"Focus one scanned filesystem folder in Audit first.",
+            L"General Audit", MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+    GeneralAuditDialog dialog(this);
+    if (dialog.ShowModal() != IDOK) return;
+    DriveToolkit::GeneralAuditPlan audit;
+    std::wstring error;
+    CProgressDlg preview(0, CProgressDlg::Flags::None, this, [&](auto* progress)
+    {
+        try
+        {
+            audit = DriveToolkit::PlanGeneralAudit(*root, dialog.options,
+                [this](const CItem& item) { return m_folderGraph.IncludesInAudit(item); }, progress);
+        }
+        catch (const std::exception& failure) { error = Localization::ConvertToWideString(failure.what()); }
+    });
+    preview.ShowModal();
+    if (preview.WasCancelled()) return;
+    if (!error.empty())
+    {
+        ShowMessageBox(Handle(), error, L"General Audit preview failed", MB_OK | MB_ICONERROR);
+        return;
+    }
+    const auto detail = std::format(L"{} eligible files · {} selected · {} groups · {} excluded entries"
+        L"\nSeed {}{}", FormatCount(audit.population), FormatCount(audit.selected),
+        FormatCount(audit.groups.size()), FormatCount(audit.excluded), dialog.options.seed, audit.examples);
+    if (audit.selected == 0)
+    {
+        ShowMessageBox(Handle(), detail, L"General Audit preview", MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+    if (ShowMessageBox(Handle(), detail + L"\n\nExport this population and sample?", L"General Audit preview",
+        MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) return;
+    const auto parent = CDialog::PickFolder(this);
+    if (!parent) return;
+    const auto output = TimestampedPath(*parent, L"General-Audit-", L"");
+    bool complete = false;
+    CProgressDlg(0, CProgressDlg::Flags::None, this, [&](auto* progress)
+    {
+        try { complete = DriveToolkit::ExportGeneralAudit(*root, output, dialog.options, audit, progress); }
+        catch (const std::exception& failure) { error = Localization::ConvertToWideString(failure.what()); }
+    }).ShowModal();
+    if (!error.empty())
+        ShowMessageBox(Handle(), error, L"General Audit export failed", MB_OK | MB_ICONERROR);
+    if (!complete) return;
+    RememberFilingList(root->GetPath(), (std::filesystem::path(output) / L"Sample_Filing_List.tsv").wstring());
+    if (ShowMessageBox(Handle(), output + L"\n\nOpen Transfer with this exact sample?", L"General Audit saved",
+        MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES) SelectWorkspace(Transfer);
 }
 
 void CMainFrame::ExportPhotoFilingList()

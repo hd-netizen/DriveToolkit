@@ -243,6 +243,7 @@ public:
     void SendExplorerSelectionToAudit();
     void RunTransfer(bool verifyOnly = false, const std::wstring& resumeJob = {});
     void ExportPhotoFilingList();
+    void RunGeneralAudit();
     void RememberFilingList(const std::wstring& root, const std::wstring& path);
     void ChooseTransferMethod();
     std::wstring m_transferSource, m_transferTarget, m_filingList;

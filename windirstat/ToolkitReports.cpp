@@ -497,6 +497,145 @@ ReportResult ExportFilingList(std::vector<CItem*> roots, const std::wstring& sco
     return limited ? ReportResult::Partial : ReportResult::Complete;
 }
 
+GeneralAuditPlan PlanGeneralAudit(const CItem& root, const GeneralAuditOptions& options,
+    const std::function<bool(const CItem&)>& selected, CProgressDlg* progress)
+{
+    const bool percentage = options.method == AuditMethod::RandomPercentage || options.method == AuditMethod::SystematicPercentage;
+    const bool systematic = options.method == AuditMethod::SystematicPercentage || options.method == AuditMethod::SystematicCount;
+    if (!options.amount || (percentage && options.amount > 100))
+        throw std::invalid_argument("Choose a valid sample size.");
+    if (options.grouping == AuditGrouping::CustomFolders && options.folders.empty())
+        throw std::invalid_argument("Enter at least one folder for custom strata.");
+    for (const auto& folder : options.folders)
+        if (folder.empty() || !IsFilingListPath(L"C:\\" + folder) || folder.ends_with(L'\\'))
+            throw std::invalid_argument("Custom strata must be valid relative folder paths.");
+
+    GeneralAuditPlan plan;
+    const std::filesystem::path source(root.GetPath());
+    Walk(root, progress, [&](const CItem& item, size_t)
+    {
+        const bool eligible = !Exclusion(item) || (item.SupportsFilesystemApis() && item.IsTypeOrFlag(ITRP_CLOUD));
+        if (!item.IsTypeOrFlag(IT_FILE)) return eligible;
+        if (!selected(item)) return true;
+        if (!eligible) { ++plan.excluded; return true; }
+
+        const auto relative = std::filesystem::path(item.GetPath()).lexically_relative(source);
+        if (relative.empty() || !IsFilingListPath(L"C:\\" + relative.native()))
+        {
+            ++plan.excluded;
+            return true;
+        }
+        std::wstring group = L"All files";
+        switch (options.grouping)
+        {
+            case AuditGrouping::Folder:
+                group = relative.has_parent_path() ? relative.parent_path().native() : L"(root)";
+                break;
+            case AuditGrouping::ModifiedYear:
+            {
+                SYSTEMTIME modified{};
+                const auto time = item.GetLastChange();
+                group = FileTimeToSystemTime(&time, &modified) && modified.wYear > 1601 ?
+                    std::to_wstring(modified.wYear) : L"(unknown)";
+                break;
+            }
+            case AuditGrouping::Extension:
+                group = item.GetExtension();
+                if (group.empty()) group = L"(no extension)";
+                break;
+            case AuditGrouping::CustomFolders:
+                group = L"(other folders)";
+                for (const auto& folder : options.folders)
+                {
+                    const auto& path = relative.native();
+                    if (path.size() > folder.size() && path[folder.size()] == L'\\' &&
+                        CompareStringOrdinal(path.c_str(), static_cast<int>(folder.size()), folder.c_str(),
+                            static_cast<int>(folder.size()), TRUE) == CSTR_EQUAL)
+                    {
+                        group = folder;
+                        break;
+                    }
+                }
+                break;
+            case AuditGrouping::None: break;
+        }
+        plan.groups[std::move(group)].push_back({relative.native(), item.GetSizeLogical()});
+        ++plan.population;
+        return true;
+    });
+    if (Cancelled(progress)) return {};
+    for (auto& [group, rows] : plan.groups)
+    {
+        if (Cancelled(progress)) return {};
+        std::ranges::sort(rows, {}, &GeneralAuditPlan::Row::relative);
+        const auto amount = percentage ? AuditPercentage(rows.size(), options.amount) :
+            std::min(rows.size(), static_cast<size_t>(options.amount));
+        const auto indices = systematic ? SystematicSample(rows.size(), amount, options.seed) :
+            RandomSample(rows.size(), amount, options.seed, Utf8(group));
+        for (const auto index : indices)
+        {
+            if (plan.selected < 6) plan.examples += L"\n" + rows[index].relative;
+            rows[index].selected = true;
+            ++plan.selected;
+        }
+    }
+    return plan;
+}
+
+bool ExportGeneralAudit(const CItem& root, const std::wstring& destination, const GeneralAuditOptions& options,
+    const GeneralAuditPlan& audit, CProgressDlg* progress)
+{
+    const auto dir = CreateOutputDirectory(destination);
+    ReportParts population(dir, "Population_Register.csv", 250000, "stratum,relative_path,logical_bytes,selected");
+    ReportParts sample(dir, "Selected_Sample.csv", 250000, "stratum,relative_path,logical_bytes,selected");
+    ReportParts strata(dir, "Strata.csv", 250000, "stratum,population,selected");
+    std::vector<PlannedCopy> plan;
+    plan.reserve(audit.selected);
+    const std::filesystem::path source(root.GetPath());
+    for (const auto& [group, rows] : audit.groups)
+    {
+        const auto stratum = CsvField(Utf8(group));
+        size_t count = 0;
+        for (const auto& item : rows)
+        {
+            if (Cancelled(progress)) return false;
+            const auto record = std::format("{},{},{},{}", stratum, CsvField(Utf8(item.relative)), item.bytes, item.selected);
+            population.Write(record);
+            if (!item.selected) continue;
+            sample.Write(record);
+            plan.push_back({(source / item.relative).native(), {}});
+            ++count;
+        }
+        strata.Write(std::format("{},{},{}", stratum, rows.size(), count));
+    }
+    population.Finish();
+    sample.Finish();
+    strata.Finish();
+    WriteRelativeFilingList(source.native(), (dir / L"Sample_Filing_List.tsv").native(), plan,
+        [progress] { return Cancelled(progress); });
+    if (Cancelled(progress)) return false;
+    const std::array methods{"random-percentage", "random-count", "systematic-percentage", "systematic-count"};
+    const std::array groups{"none", "parent-folder", "modification-year", "extension", "custom-folders"};
+    std::string custom;
+    for (const auto& folder : options.folders)
+        custom += (custom.empty() ? "" : ", ") + JsonString(Utf8(folder));
+    const std::array reports{&population, &sample, &strata};
+    PublishManifest(dir, L"Export_Manifest.json", std::format(
+        "{{\n  \"schema\": \"drivetoolkit-general-audit/1\",\n  \"source\": {},"
+        "\n  \"method\": {},\n  \"grouping\": {},\n  \"custom_folders\": [{}],"
+        "\n  \"algorithm\": \"mt19937-64-fisher-yates-or-systematic-v1\","
+        "\n  \"ordering\": \"ordinal relative paths within strata\","
+        "\n  \"rounding\": \"nearest, halves up within each stratum; counts capped at population\","
+        "\n  \"amount_per_stratum\": {},\n  \"seed\": {},\n  \"population\": {},"
+        "\n  \"sample\": {},\n  \"unsupported_selected_entries\": {},"
+        "\n  \"extraction\": \"pending; see the Transfer job receipt after copying\","
+        "\n  \"export_complete\": true,\n  \"reports\": {}\n}}\n",
+        JsonString(Utf8(source.native())), JsonString(methods[static_cast<size_t>(options.method)]),
+        JsonString(groups[static_cast<size_t>(options.grouping)]), custom, options.amount, options.seed,
+        audit.population, audit.selected, audit.excluded, ReportsJson(reports)));
+    return true;
+}
+
 PhotoAuditCounts PreviewPhotoAudit(const CItem& root, const PhotoAuditOptions& options, CProgressDlg* progress)
 {
     PhotoAuditCounts counts;

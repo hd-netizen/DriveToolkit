@@ -22,6 +22,10 @@ public:
     std::vector<const CItem*> AuditImages(const CItem& folder, unsigned percentage) const;
     void SetAuditSelectionOnly(bool value) { m_auditSelectionOnly = value; InvalidateInventory(); }
     bool IsAuditSelectionOnly() const { return m_auditSelectionOnly; }
+    bool IncludesInAudit(const CItem& item) const
+    {
+        return !m_auditSelectionOnly || MatchesSelection(item.GetPath(), m_otherSelection, m_otherExcluded);
+    }
     static bool IsPicture(const CItem& item);
     void ChangeLayer(bool expand);
     void FocusSelection();

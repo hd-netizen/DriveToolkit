@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 #include "TransferFiles.h"
@@ -19,6 +20,36 @@ struct InventoryOptions
     bool redactPaths = false;
     bool aiReview = false;
 };
+
+enum class AuditMethod { RandomPercentage, RandomCount, SystematicPercentage, SystematicCount };
+enum class AuditGrouping { None, Folder, ModifiedYear, Extension, CustomFolders };
+
+struct GeneralAuditOptions
+{
+    AuditMethod method = AuditMethod::RandomPercentage;
+    AuditGrouping grouping = AuditGrouping::None;
+    unsigned amount = 20;
+    std::uint64_t seed = 0;
+    std::vector<std::wstring> folders;
+};
+
+struct GeneralAuditPlan
+{
+    struct Row
+    {
+        std::wstring relative;
+        std::uint64_t bytes;
+        bool selected = false;
+    };
+    std::map<std::wstring, std::vector<Row>> groups;
+    std::uint64_t population = 0, selected = 0, excluded = 0;
+    std::wstring examples;
+};
+
+GeneralAuditPlan PlanGeneralAudit(const CItem& root, const GeneralAuditOptions& options,
+    const std::function<bool(const CItem&)>& selected, CProgressDlg* progress);
+bool ExportGeneralAudit(const CItem& root, const std::wstring& destination, const GeneralAuditOptions& options,
+    const GeneralAuditPlan& audit, CProgressDlg* progress);
 
 struct PhotoAuditOptions
 {

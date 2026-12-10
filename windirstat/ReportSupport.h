@@ -111,15 +111,13 @@ inline size_t PhotoSampleSize(size_t count, unsigned percentage)
 
 // Photo Cleaner used random.sample. A partial Fisher-Yates shuffle preserves its
 // sampling without replacement. Implement the bounded draw explicitly for cross-build reproducibility.
-inline std::vector<size_t> PhotoSample(size_t count, unsigned percentage, std::uint64_t seed,
-    std::string_view folder)
+inline std::vector<size_t> RandomSample(size_t count, size_t selected, std::uint64_t seed, std::string_view folder)
 {
     for (const unsigned char byte : folder)
         seed = (seed ^ byte) * UINT64_C(1099511628211);
     std::mt19937_64 random(seed);
     std::vector<size_t> order(count);
     for (size_t i = 0; i < count; ++i) order[i] = i;
-    const size_t selected = PhotoSampleSize(count, percentage);
     for (size_t i = 0; i < selected; ++i)
     {
         const auto range = static_cast<std::uint64_t>(count - i);
@@ -132,4 +130,33 @@ inline std::vector<size_t> PhotoSample(size_t count, unsigned percentage, std::u
     std::ranges::sort(order);
     return order;
 }
+
+inline std::vector<size_t> PhotoSample(size_t count, unsigned percentage, std::uint64_t seed, std::string_view folder)
+{
+    return RandomSample(count, PhotoSampleSize(count, percentage), seed, folder);
+}
+
+inline size_t AuditPercentage(size_t count, unsigned percentage)
+{
+    return count / 100 * percentage + ((count % 100) * percentage + 50) / 100;
+}
+
+inline std::vector<size_t> SystematicSample(size_t count, size_t selected, std::uint64_t seed)
+{
+    std::vector<size_t> result;
+    if (selected == 0) return result;
+    result.reserve(selected);
+    auto position = static_cast<size_t>(seed % count);
+    for (size_t i = 0; i < count; ++i)
+    {
+        if (position < count - selected) position += selected;
+        else
+        {
+            position -= count - selected;
+            result.push_back(i);
+        }
+    }
+    return result;
+}
+
 }

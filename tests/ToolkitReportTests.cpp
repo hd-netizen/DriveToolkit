@@ -29,6 +29,17 @@ int main()
     assert(sample != PhotoSample(1000, 20, 43, "C:\\source"));
     assert(sample != PhotoSample(1000, 20, 42, "C:\\another-source"));
 
+    assert(AuditPercentage(1, 100) == 1);
+    assert(AuditPercentage(1, 49) == 0);
+    assert(AuditPercentage(1, 50) == 1);
+    assert(AuditPercentage(3, 100) == 3);
+    assert(RandomSample(1, 1, 42, "singleton") == std::vector<size_t>{0});
+    assert(RandomSample(100, 8, 42, "documents") == RandomSample(100, 8, 42, "documents"));
+    const auto systematic = SystematicSample(100, 11, 74);
+    assert(systematic.size() == 11 && systematic.back() < 100);
+    assert(std::ranges::adjacent_find(systematic) == systematic.end());
+    assert(SystematicSample(3, 3, 9) == (std::vector<size_t>{0, 1, 2}));
+
     const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
     const auto dir = std::filesystem::temp_directory_path() / ("drivetoolkit-test-" + std::to_string(suffix));
     assert(std::filesystem::create_directory(dir));
