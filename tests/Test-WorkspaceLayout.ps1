@@ -206,7 +206,7 @@ public static class WorkspaceUi {
     $selectionMenu = [WorkspaceUi]::GetDlgItem($explorer, 33227)
     $copySelected = [WorkspaceUi]::GetDlgItem($explorer, 33225)
     $review = [WorkspaceUi]::GetDlgItem($explorer, 33222)
-    if (![WorkspaceUi]::IsWindowVisible($review) -or [WorkspaceUi]::IsWindowVisible($selectionMenu) -or [WorkspaceUi]::IsWindowVisible($copySelected)) { throw 'Unexpected filing list actions.' }
+    if (![WorkspaceUi]::IsWindowVisible($review) -or ![WorkspaceUi]::IsWindowVisible($selectionMenu) -or (Get-ControlText $selectionMenu) -ne 'Check layer…' -or [WorkspaceUi]::IsWindowVisible($copySelected)) { throw 'Unexpected filing list actions.' }
     Save-WorkspacePreview 'explorer-details.png'
     $photos = [WorkspaceUi]::GetDlgItem($window, 33004)
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33004, $photos)
@@ -291,6 +291,17 @@ public static class WorkspaceUi {
     if (Compare-Object $expected $records[2..($records.Count - 2)] -CaseSensitive) {
         throw 'The Explorer filing list did not match the exact checked folders and files.'
     }
+    [void][WorkspaceUi]::PostMessage($explorer,0x0111,[IntPtr]33222,$review)
+    Wait-For { (Get-ControlText $review) -eq 'Back to files' -and (Get-RowCount $details) -gt 2048 }
+    Save-WorkspacePreview 'checked-preview.png'
+    [void][WorkspaceUi]::PostMessage($explorer,0x0111,[IntPtr]33222,$review)
+    Wait-For { (Get-ControlText $review) -eq 'Review checked' }
+    [void][WorkspaceUi]::PostMessage($window,0x0111,[IntPtr]33003,[IntPtr]::Zero)
+    $copyTree = [WorkspaceUi]::GetDlgItem($window,33190)
+    Wait-For { [WorkspaceUi]::IsWindowVisible($copyTree) -and [int][WorkspaceUi]::Message($copyTree,0x1105,[IntPtr]::Zero,[IntPtr]::Zero) -ge 2050 }
+    Save-WorkspacePreview 'copy-filing-list.png'
+    [void][WorkspaceUi]::PostMessage($window,0x0111,[IntPtr]33002,$selectStep)
+    Wait-For { [WorkspaceUi]::IsWindowVisible($details) }
     [void][WorkspaceUi]::PostMessage($explorer, 0x0111, [IntPtr]33223, $clear)
     Wait-For { ![WorkspaceUi]::IsWindowEnabled($exportList) }
     [void][WorkspaceUi]::PostMessage($explorer, 0x0111, [IntPtr]33213, $toggleTree)
