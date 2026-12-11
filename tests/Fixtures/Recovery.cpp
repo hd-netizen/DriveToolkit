@@ -367,6 +367,17 @@ void CheckTransfer(const std::wstring& fixture)
         Require(copied.copied == 1 && copied.failed == 0, "snapshot plan copies after reconnecting");
         Require(ReadBytes((fs::path(copied.outputFolder) / L"Albums\\2000\\01\\photo.jpg").wstring()) == bytes,
             "snapshot photo lands at its planned path");
+        for (const unsigned threshold : {1u, 3u})
+        {
+            const auto preview = DriveToolkit::PreviewFilingList(list.wstring(),threshold);
+            Require(preview.root == offline.wstring() && preview.paths == L"Albums_2000_01_photo.jpg\r\n",
+                "offline layout preview uses the recorded root and flattened filename");
+            const auto flat = DriveToolkit::CopySelection(list.wstring(), destination.wstring(), true,
+                [] { return false; }, {}, {.sourceScope = offline.wstring(), .flattenThreshold = threshold});
+            Require(flat.copied == 1 && flat.failed == 0 &&
+                ReadBytes((fs::path(flat.outputFolder) / L"Albums_2000_01_photo.jpg").wstring()) == bytes,
+                "verified output matches the flatten preview");
+        }
     });
     Test("relative filing list validates root and checks persisted copies", [&]
     {

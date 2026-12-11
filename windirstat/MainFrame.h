@@ -250,7 +250,8 @@ public:
     void ChooseTransferMethod();
     void RunMultiDestinationTransfer();
     std::wstring m_transferSource, m_transferTarget, m_filingList;
-    CEdit m_copyPreview;
+    CWnd m_copyPreview;
+    bool m_photoWorkspace = false;
     unsigned m_flattenThreshold = 0;
     void RefreshCopyPreview();
     bool m_transferInitialized = false;

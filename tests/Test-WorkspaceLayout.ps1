@@ -92,6 +92,10 @@ public static class WorkspaceUi {
             if (& $condition) { return }
             Start-Sleep -Milliseconds 100
         }
+        if ($details) {
+            Write-Host "details=$([WorkspaceUi]::IsWindowVisible($details)) tree=$([WorkspaceUi]::IsWindowVisible($tree)) peek=$([WorkspaceUi]::IsWindowVisible($peek)) rows=$(Get-RowCount $details)/$(Get-RowCount $peek) breadcrumb=$(Get-ControlText $breadcrumb)"
+            Save-WorkspacePreview 'failed-layout.png'
+        }
         throw "Timed out waiting for layout: $condition"
     }
     function Get-ControlText([IntPtr]$control) {
@@ -208,6 +212,9 @@ public static class WorkspaceUi {
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33004, $photos)
     Wait-For { [WorkspaceUi]::IsWindowVisible([WorkspaceUi]::GetDlgItem($window,33023)) -and ![WorkspaceUi]::IsWindowVisible($folderMap) }
     Save-WorkspacePreview 'audit.png'
+    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33011, [WorkspaceUi]::GetDlgItem($window,33011))
+    Wait-For { [WorkspaceUi]::IsWindowVisible($folderMap) }
+    Save-WorkspacePreview 'photo-selection.png'
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33001, [IntPtr]::Zero)
     Wait-For { [WorkspaceUi]::IsWindowVisible($folderMap) }
     Save-WorkspacePreview 'analysis.png'

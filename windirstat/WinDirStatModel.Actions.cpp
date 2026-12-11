@@ -7,6 +7,7 @@
 #include "pch.h"
 #include "CsvLoader.h"
 #include <shlobj.h>
+#include <map>
 #include "FileTreeView.h"
 #include "FileTopControl.h"
 #include "FileSearchControl.h"
@@ -421,38 +422,57 @@ void CWinDirStatModel::VerifyInventory()
 {
     const auto* newroot = GetRootItem();
     if (!IsScanSettled() || !newroot || m_snapshotPath.empty()) return;
-    size_t checked = 0, changed = 0;
-    CProgressDlg(0, CProgressDlg::Flags::NoCancel, GetMainWindow(), [&](CProgressDlg*)
+    size_t checked = 0, changed = 0, added = 0, unavailable = 0;
+    CProgressDlg verification(0, CProgressDlg::Flags::None, GetMainWindow(), [&](CProgressDlg* progress)
     {
-        // A quick, bounded check keeps opening a large saved inventory inexpensive.
-        auto entries = newroot->GetChildren() | std::views::reverse;
-        std::vector<const CItem*> pending(entries.begin(), entries.end());
-        while (!pending.empty() && checked < 512)
+        std::vector<const CItem*> pending{newroot};
+        while (!pending.empty() && !progress->IsCancelled())
         {
-            const auto* item = pending.back();
+            const auto* folder = pending.back();
             pending.pop_back();
-            if (item->IsTypeOrFlag(IT_DIRECTORY, IT_DRIVE))
-                pending.append_range(item->GetChildren() | std::views::reverse);
-            if (!item->IsTypeOrFlag(IT_FILE)) continue;
-            auto filename = item->GetPath();
-            if (!DriveToolkit::IsFilingListPath(filename)) continue;
-            filename = item->GetPathLong();
-            WIN32_FILE_ATTRIBUTE_DATA current{};
-            const auto savedTime = item->GetLastChange();
-            ++checked;
-            if (!GetFileAttributesExW(filename.c_str(), GetFileExInfoStandard, &current) ||
-                (current.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ||
-                ((static_cast<ULONGLONG>(current.nFileSizeHigh) << 32) | current.nFileSizeLow) != item->GetSizeLogical() ||
-                std::bit_cast<ULONGLONG>(current.ftLastWriteTime) / 10000000 != std::bit_cast<ULONGLONG>(savedTime) / 10000000)
-                ++changed;
+            if (folder->IsTypeOrFlag(IT_MYCOMPUTER)) { pending.append_range(folder->GetChildren()); continue; }
+            if (!folder->IsTypeOrFlag(IT_DIRECTORY, IT_DRIVE) || !folder->SupportsFilesystemApis()) continue;
+            const auto path = std::filesystem::path(folder->GetPathLong());
+            const auto attributes = GetFileAttributesW(path.c_str());
+            if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_REPARSE_POINT)) { ++unavailable; continue; }
+            std::map<std::wstring,const CItem*> expected;
+            for (const auto* item : folder->GetChildren())
+                if (item->IsTypeOrFlag(IT_FILE, IT_DIRECTORY)) expected.emplace(item->GetName(),item);
+            WIN32_FIND_DATAW data{};
+            const auto find = FindFirstFileW((path / L"*").c_str(), &data);
+            if (find == INVALID_HANDLE_VALUE)
+            {
+                if (GetLastError() == ERROR_FILE_NOT_FOUND) changed += expected.size();
+                else ++unavailable;
+                continue;
+            }
+            do
+            {
+                if (progress->IsCancelled()) break;
+                if (wcscmp(data.cFileName,L".") == 0 || wcscmp(data.cFileName,L"..") == 0) continue;
+                const auto it = expected.find(data.cFileName);
+                if (it == expected.end()) { ++added; continue; }
+                const auto* item = it->second;
+                expected.erase(it);
+                ++checked;
+                const bool directory = (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+                if (directory != item->IsTypeOrFlag(IT_DIRECTORY)) { ++changed; continue; }
+                if (directory) pending.push_back(item);
+                else if (((static_cast<ULONGLONG>(data.nFileSizeHigh) << 32) | data.nFileSizeLow) != item->GetSizeLogical() ||
+                    std::bit_cast<ULONGLONG>(data.ftLastWriteTime)/10000000 != std::bit_cast<ULONGLONG>(item->GetLastChange())/10000000) ++changed;
+            } while (FindNextFileW(find,&data));
+            if (GetLastError() != ERROR_NO_MORE_FILES) ++unavailable;
+            else changed += expected.size();
+            FindClose(find);
         }
-    }).ShowModal();
-
-    const auto text = std::format(
-        L"Opened a saved inventory. Checked {} existing records. {} changed, missing, or inaccessible.\n\n"
-        L"New files and unchecked records can differ from the saved view. Refresh from disk now?", checked, changed);
+    });
+    verification.ShowModal();
+    if (verification.WasCancelled()) return;
+    const auto text = std::format(L"{} entries checked. {} changed or missing. {} on disk but absent from the scan. "
+        L"{} folders inaccessible or skipped.\n\nScan the source again and save an updated inventory?",
+        checked, changed, added, unavailable);
     if (ShowMessageBox(GetMainWindowHandle(), text, L"Saved inventory",
-        MB_YESNO | MB_DEFBUTTON2 | (changed ? MB_ICONWARNING : MB_ICONINFORMATION)) == IDYES)
+        MB_YESNO | MB_DEFBUTTON2 | (changed || added || unavailable ? MB_ICONWARNING : MB_ICONINFORMATION)) == IDYES)
         OnRefreshAll();
 }
 

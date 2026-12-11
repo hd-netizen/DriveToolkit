@@ -18,6 +18,7 @@
 #include "TransferFiles.h"
 #include <random>
 #include <future>
+#include <map>
 #include <sstream>
 #include <shellapi.h>
 #include <cstring>
@@ -296,7 +297,9 @@ bool CMainFrame::CreateWorkspace()
         if (!button.Create(Workspaces[i].title, style, CRect(), this, NavFirst + Workspaces[i].id))
             return false;
     }
-    if (!m_copyPreview.Create(WS_CHILD | WS_TABSTOP | WS_VSCROLL | WS_HSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOHSCROLL, CRect(), this, 33190)) return false;
+    m_navigation[1].EnableWindow(false);
+    m_navigation[3].EnableWindow(false);
+    if (!m_copyPreview.CreateEx(WS_EX_CLIENTEDGE, WC_TREEVIEWW, L"Destination preview", WS_CHILD | WS_TABSTOP | TVS_HASLINES | TVS_LINESATROOT | TVS_HASBUTTONS | TVS_SHOWSELALWAYS, CRect(), this, 33190)) return false;
     m_scanButton.active = true;
     m_copyButton.active = true;
     if (!m_watcherFilter.Create(WS_CHILD | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL, CRect(), this, ID_WATCHER_FILTER))
@@ -377,6 +380,7 @@ void CMainFrame::LayoutClient(const CRect& client)
     for (auto* button : {&m_layoutButton, &m_expandLayer, &m_collapseLayer, &m_fitGraph, &m_advancedButton})
         button->ShowWindow(SW_HIDE);
     if (files) put(m_importButton, right - ScaleForDpi(135), top + ScaleForDpi(65), ScaleForDpi(135), true);
+    if (photos && m_photoWorkspace) put(m_layoutButton,x,y,w,true);
     const int col = (available - 2 * gap) / 3;
     if (copy)
     {
@@ -398,7 +402,7 @@ void CMainFrame::LayoutClient(const CRect& client)
     m_explorer.SetWindowPos(nullptr, x, body, available, std::max(1, int(client.bottom) - body - pad),
         position | (files ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
     m_folderGraph.SetWindowPos(nullptr, x, top + ScaleForDpi(255), available, std::max(1, int(client.bottom) - top - ScaleForDpi(255) - pad),
-        position | (scan && ready ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
+        position | ((scan && ready) || (photos && m_photoWorkspace) ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
     Invalidate(false);
 }
 
@@ -407,8 +411,7 @@ void CMainFrame::SelectWorkspace(UINT page)
     if ((page == Explorer || page == Audit) && !CWinDirStatModel::Get()->IsScanSettled()) return;
     if (page == Audit && m_workspacePage != Audit)
     {
-        auto* folder = m_explorer.Folder();
-        if (!folder) folder = CWinDirStatModel::Get()->GetRootItem();
+        auto* folder = CWinDirStatModel::Get()->GetRootItem();
         m_folderGraph.SetScope(folder);
         m_folderGraph.SetAuditSelectionOnly(false);
     }
@@ -418,6 +421,7 @@ void CMainFrame::SelectWorkspace(UINT page)
         m_transferSource = COptions::LastFilingRoot.Obj();
         m_transferTarget = COptions::LastTransferDestination.Obj();
     }
+    m_photoWorkspace = false;
     m_workspacePage = page;
     if (page == Transfer) RefreshCopyPreview();
     m_folderGraph.SetExplorerInteractions(page == Explorer);
@@ -1278,7 +1282,17 @@ void CMainFrame::RunMultiDestinationTransfer()
 
 void CMainFrame::RefreshCopyPreview()
 {
-    if (m_filingList.empty()) { m_copyPreview.SetText(L"Choose a filing list to preview its files."); return; }
+    const auto tree = m_copyPreview.Handle();
+    TreeView_DeleteAllItems(tree);
+    auto insert = [&](HTREEITEM parent,const std::wstring& name) {
+        TVINSERTSTRUCTW item{};
+        item.hParent = parent;
+        item.hInsertAfter = TVI_LAST;
+        item.item.mask = TVIF_TEXT;
+        item.item.pszText = const_cast<wchar_t*>(name.c_str());
+        return TreeView_InsertItem(tree,&item);
+    };
+    if (m_filingList.empty()) { insert(TVI_ROOT,L"Choose a filing list to preview its files."); return; }
     DriveToolkit::FilingPreview preview;
     std::wstring error;
     CProgressDlg(0,CProgressDlg::Flags::NoCancel,this,[&](auto*) {
@@ -1286,7 +1300,26 @@ void CMainFrame::RefreshCopyPreview()
         catch (const std::exception& e) { error = Localization::ConvertToWideString(e.what()); }
     }).ShowModal();
     if (!preview.root.empty()) m_transferSource = preview.root;
-    m_copyPreview.SetText(error.empty() ? preview.paths : error);
+    if (!error.empty()) insert(TVI_ROOT,error);
+    std::map<std::wstring,HTREEITEM> nodes;
+    std::wistringstream lines(preview.paths);
+    ::SendMessageW(tree,WM_SETREDRAW,FALSE,0);
+    for (std::wstring line;std::getline(lines,line);)
+    {
+        if (line.ends_with(L'\r')) line.pop_back();
+        std::filesystem::path path;
+        HTREEITEM parent = TVI_ROOT;
+        for (const auto& part : std::filesystem::path(line))
+        {
+            if (part.empty()) continue;
+            path /= part;
+            auto [it,created] = nodes.try_emplace(path.native());
+            if (created) it->second = insert(parent,part.native());
+            parent = it->second;
+        }
+    }
+    ::SendMessageW(tree,WM_SETREDRAW,TRUE,0);
+    m_copyPreview.Invalidate(false);
     m_layoutButton.active = m_flattenThreshold == 0;
     m_expandLayer.active = m_flattenThreshold == 1;
     m_collapseLayer.active = m_flattenThreshold == 3;
@@ -1419,7 +1452,9 @@ void CMainFrame::OnWorkspaceCommand(UINT id)
     else if (m_workspacePage == Explorer && id == ImportInventory) CWinDirStatModel::Get()->VerifyInventory();
     else if (m_workspacePage == Audit && IsAuditReady())
     {
-        if (id == FolderOptions)
+        if (id == LayoutButton && m_photoWorkspace) { m_photoWorkspace = false; RefreshWorkspace(); UpdateLayout(); }
+        if (id == FolderOptions && m_photoWorkspace) ShowFolderOptions();
+        if (id == FolderOptions && !m_photoWorkspace)
         {
             auto* root = model->GetRootItem();
             CItem* scope = m_folderGraph.Scope();
@@ -1443,8 +1478,12 @@ void CMainFrame::OnWorkspaceCommand(UINT id)
                 else break;
             }
         }
-        if (id == QuickActions) RunGeneralAudit();
-        if (id == ExportButton) ExportPhotoFilingList();
+        if (id == QuickActions) { if (m_photoWorkspace) ExportPhotoFilingList(true); else RunGeneralAudit(); }
+        if (id == ExportButton)
+        {
+            if (m_photoWorkspace) ExportPhotoFilingList();
+            else { m_photoWorkspace = true; RefreshWorkspace(); UpdateLayout(); }
+        }
     }
     else if (m_workspacePage == Transfer)
     {
@@ -1456,7 +1495,13 @@ void CMainFrame::OnWorkspaceCommand(UINT id)
         if (id == ExportButton)
         {
             const auto list = CDialog::PickFile(CDialog::FilePickerMode::Open, L"Filing lists (*.tsv;*.txt)|*.tsv;*.txt||", this);
-            if (list) { m_filingList = *list; m_transferSource = *list == COptions::LastFilingList.Obj() ? COptions::LastFilingRoot.Obj() : std::wstring{}; m_randomPercent = 0; RefreshCopyPreview(); }
+            if (list)
+            {
+                m_filingList = *list;
+                m_transferSource = *list == COptions::LastFilingList.Obj() ? COptions::LastFilingRoot.Obj() : std::wstring{};
+                RefreshCopyPreview();
+                RememberFilingList(m_transferSource,*list);
+            }
         }
         if (id == ScanButton)
             if (auto source = CDialog::PickFolder(this, m_transferSource)) m_transferSource = *source;
@@ -1476,7 +1521,7 @@ void CMainFrame::RefreshWorkspace()
 {
     if (!m_advancedButton.Handle()) return;
     const auto* model = CWinDirStatModel::Get();
-    if (model && model->IsScanSettled() && !model->IsLoadedInventory() && (m_workspacePage == Analyzer || m_workspacePage == Explorer)) CWinDirStatModel::Get()->AutoSaveInventory();
+    if (model && model->IsScanSettled() && !model->IsLoadedInventory() && ::IsWindowVisible(Handle())) CWinDirStatModel::Get()->AutoSaveInventory();
     const bool settled = model && model->IsScanSettled();
     const bool running = model && model->IsScanRunning();
     const auto label = [](CWorkspaceButton& button, const wchar_t* text)
@@ -1485,7 +1530,7 @@ void CMainFrame::RefreshWorkspace()
     };
     label(m_scanButton, m_workspacePage == Transfer ? L"Choose source…" : running ? L"Stop scan" : L"Scan drive or folder…");
     label(m_importButton, ShowsExplorer() ? L"Verify / update…" : L"Open saved scan…");
-    label(m_exportButton, m_workspacePage == Transfer ? L"Import filing list…" : m_workspacePage == Audit ? L"Export photo list…" : L"Save scan…");
+    label(m_exportButton, m_workspacePage == Transfer ? L"Import filing list…" : m_workspacePage == Audit ? (m_photoWorkspace ? L"Export photo list…" : L"Photo sampling…") : L"Save scan…");
     if (m_workspacePage == Transfer)
     {
         label(m_layoutButton,L"Keep folders");
@@ -1493,8 +1538,9 @@ void CMainFrame::RefreshWorkspace()
         label(m_collapseLayer,L"Flatten folders with ≤3 files");
     }
     label(m_extraButton, L"Set destination…");
-    label(m_quickButton, L"Sample and export…");
-    label(m_folderOptions, L"Choose scope…");
+    if (m_workspacePage == Audit) label(m_layoutButton,L"Back to audit");
+    label(m_quickButton, m_photoWorkspace ? L"Preview paths" : L"Sample and export…");
+    label(m_folderOptions, m_photoWorkspace ? L"Photo options…" : L"Choose scope…");
     m_scanButton.active = m_workspacePage == Analyzer && !running && !settled;
     m_exportButton.active = m_workspacePage == Audit || (m_workspacePage == Transfer && m_filingList.empty());
     m_navigation[1].EnableWindow(settled && model->IsLoadedInventory());
@@ -1538,7 +1584,7 @@ void CMainFrame::OnWorkspacePaint()
         const GdiObjectSelection titleFont(hdc, &heading);
         DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(48), ShowsExplorer() ? right - ScaleForDpi(170) : right, top + ScaleForDpi(84)),
             m_workspacePage == Start ? L"Connected drives" : m_workspacePage == Analyzer ? L"Analysis" : m_workspacePage == Transfer ? L"Copy from a filing list" :
-            m_workspacePage == Audit ? L"Audit" : L"Select files and folders", text);
+            m_workspacePage == Audit ? (m_photoWorkspace ? L"Photo sampling" : L"Audit") : L"Select files and folders", text);
     }
     if (ShowsExplorer() && !m_explorerDetails)
     {

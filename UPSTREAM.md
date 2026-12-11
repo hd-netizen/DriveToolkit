@@ -7,3 +7,5 @@ Set the tracking remote in a clone with `git remote add upstream https://github.
 Downstream changes add portable packaging, isolated preferences, the inventory package and a native port of the provided Photo Cleaner sampling rules. Version 2.0 adds destination read-back verification, transfer receipts and per-file progress. The native scanner and upstream snapshot format remain in use. Destructive cleanup command routes are disabled in the app shell.
 
 The simplified desktop workspace separates scanning, Explorer selection and verified copy. Photo samples can include custom destination folders in the exported plan.
+
+Version 2.8 adds a connected-drive overview, timestamped scan snapshots, saved-inventory Explorer, scoped audit samples and verified copy with sparse-folder flattening.
