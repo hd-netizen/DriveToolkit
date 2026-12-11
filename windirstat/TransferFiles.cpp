@@ -1021,6 +1021,7 @@ FilingPreview PreviewFilingList(const std::wstring& file, unsigned threshold)
 {
     FilingPreview result;
     std::ifstream stream(fs::path(file), std::ios::binary);
+    if (!stream.is_open()) throw std::runtime_error("The filing list is unavailable. Choose a saved filing list.");
     std::string header, line;
     if (!ReadListLine(stream,header)) Error(ERROR_INVALID_DATA);
     if (header.starts_with("\xef\xbb\xbf")) header.erase(0,3);

@@ -372,7 +372,9 @@ void CheckTransfer(const std::wstring& fixture)
             const auto preview = DriveToolkit::PreviewFilingList(list.wstring(),threshold);
             Require(preview.root == offline.wstring() && preview.paths == L"Albums_2000_01_photo.jpg\r\n",
                 "offline layout preview uses the recorded root and flattened filename");
-            const auto flat = DriveToolkit::CopySelection(list.wstring(), destination.wstring(), true,
+            const auto flatDestination = destination / std::to_wstring(threshold);
+            fs::create_directory(flatDestination);
+            const auto flat = DriveToolkit::CopySelection(list.wstring(), flatDestination.wstring(), true,
                 [] { return false; }, {}, {.sourceScope = offline.wstring(), .flattenThreshold = threshold});
             Require(flat.copied == 1 && flat.failed == 0 &&
                 ReadBytes((fs::path(flat.outputFolder) / L"Albums_2000_01_photo.jpg").wstring()) == bytes,

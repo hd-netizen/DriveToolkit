@@ -1008,11 +1008,6 @@ void CExplorerPane::Sort(FileList& list)
 {
     std::ranges::sort(list.rows, [&](const CItem* left, const CItem* right)
     {
-        if (m_reviewing && &list == &m_main)
-        {
-            const bool a = m_graph.ExtractionState(*left) == 2, b = m_graph.ExtractionState(*right) == 2;
-            if (a != b) return a;
-        }
         if (IsFolder(left) != IsFolder(right)) return IsFolder(left);
         const auto compare = [](const auto& a, const auto& b) { return a < b ? -1 : b < a ? 1 : 0; };
         int order = 0;
@@ -1030,6 +1025,8 @@ void CExplorerPane::Sort(FileList& list)
         if (!order) order = TextOrder(left->GetNameView(), right->GetNameView());
         return list.descending ? order > 0 : order < 0;
     });
+    if (m_reviewing && &list == &m_main)
+        std::stable_partition(list.rows.begin(),list.rows.end(),[&](const auto* item){ return m_graph.ExtractionState(*item) == 2; });
     const auto header = ListView_GetHeader(list.window);
     for (int i = 0; i < Header_GetItemCount(header); ++i)
     {
@@ -1341,7 +1338,7 @@ void CExplorerPane::ShowSelection()
         auto* item = pending.back();
         pending.pop_back();
         if (IsFolder(item)) pending.append_range(item->GetChildren());
-        else if (item->IsTypeOrFlag(IT_FILE)) m_main.rows.push_back(item);
+        if (item->IsTypeOrFlag(IT_FILE) || (IsFolder(item) && item != m_root && m_graph.ExtractionState(*item) == 2)) m_main.rows.push_back(item);
     }
     SetWindowTextW(m_address, L"← Back to files");
     SetWindowTextW(m_matches, L"Checked list");

@@ -265,7 +265,7 @@ void CWorkspaceButton::DrawItem(LPDRAWITEMSTRUCT item)
     face.Deflate(ScaleForDpi(2), ScaleForDpi(2));
     {
         const GdiObjectSelection fill(item->hDC, brush);
-        const CPen outline(PS_SOLID, 1, DarkMode::Color(DarkMode::ColorRole::Edge));
+        const CPen outline(PS_SOLID, 1, DarkMode::Color(DarkMode::ColorRole::Shadow));
         const GdiObjectSelection border(item->hDC, !nav && !selected ? outline.Handle() : GetStockObject(NULL_PEN));
         RoundRect(item->hDC, face.left, face.top, face.right, face.bottom, ScaleForDpi(7), ScaleForDpi(7));
     }
@@ -379,6 +379,15 @@ void CMainFrame::LayoutClient(const CRect& client)
     put(m_quickButton, x + 2 * (w + gap), y, w, photos);
     for (auto* button : {&m_layoutButton, &m_expandLayer, &m_collapseLayer, &m_fitGraph, &m_advancedButton})
         button->ShowWindow(SW_HIDE);
+    if (m_workspacePage == Start)
+    {
+        const int width = std::min(ScaleForDpi(185),(available-gap)/2);
+        put(m_scanButton,x,top+ScaleForDpi(91),width,true);
+        put(m_importButton,x+width+gap,top+ScaleForDpi(91),width,true);
+    }
+    if (photos && !m_photoWorkspace) put(m_folderOptions,x,y,w,true);
+    if (photos && !m_photoWorkspace) put(m_quickButton,x+w+gap,y,w,true);
+    if (photos && !m_photoWorkspace) put(m_exportButton,x+2*(w+gap),y,w,true);
     if (files) put(m_importButton, right - ScaleForDpi(135), top + ScaleForDpi(65), ScaleForDpi(135), true);
     if (photos && m_photoWorkspace) put(m_layoutButton,x,y,w,true);
     const int col = (available - 2 * gap) / 3;
@@ -1541,7 +1550,7 @@ void CMainFrame::RefreshWorkspace()
     if (m_workspacePage == Audit) label(m_layoutButton,L"Back to audit");
     label(m_quickButton, m_photoWorkspace ? L"Preview paths" : L"Sample and export…");
     label(m_folderOptions, m_photoWorkspace ? L"Photo options…" : L"Choose scope…");
-    m_scanButton.active = m_workspacePage == Analyzer && !running && !settled;
+    m_scanButton.active = m_workspacePage == Start || (m_workspacePage == Analyzer && !running && !settled);
     m_exportButton.active = m_workspacePage == Audit || (m_workspacePage == Transfer && m_filingList.empty());
     m_navigation[1].EnableWindow(settled && model->IsLoadedInventory());
     m_navigation[3].EnableWindow(settled);
@@ -1594,7 +1603,7 @@ void CMainFrame::OnWorkspacePaint()
     }
     if (m_workspacePage == Start)
     {
-        struct Volume { std::wstring path; ULONGLONG size, free; };
+        struct Volume { std::wstring label; ULONGLONG size, free; };
         static std::vector<Volume> volumes;
         static std::future<std::vector<Volume>> reading;
         static ULONGLONG nextRead = 0;
@@ -1612,21 +1621,37 @@ void CMainFrame::OnWorkspacePaint()
                     path[0] += static_cast<wchar_t>(i);
                     ULARGE_INTEGER total{}, free{};
                     GetDiskFreeSpaceExW(path.c_str(), nullptr, &total, &free);
-                    result.push_back({path, total.QuadPart, free.QuadPart});
+                    wchar_t label[MAX_PATH]{};
+                    GetVolumeInformationW(path.c_str(),label,MAX_PATH,nullptr,nullptr,nullptr,nullptr,0);
+                    const auto type = GetDriveTypeW(path.c_str());
+                    const std::wstring name = *label ? label : type == DRIVE_REMOVABLE ? L"Removable drive" :
+                        type == DRIVE_REMOTE ? L"Network drive" : type == DRIVE_CDROM ? L"Optical drive" : L"Local disk";
+                    result.push_back({name + L" (" + path.substr(0,2) + L")", total.QuadPart, free.QuadPart});
                 }
                 return result;
             });
         }
-        int y = top + ScaleForDpi(209);
-        for (const auto& drive : volumes)
+        const int columns = right-x >= ScaleForDpi(560) ? 2 : 1;
+        const int width = std::min(ScaleForDpi(410),(right-x-gap*(columns-1))/columns);
+        const int height = ScaleForDpi(86);
+        const int first = top+ScaleForDpi(145);
+        if (volumes.empty()) DrawWorkspaceText(hdc,CRect(x,first,right,first+ScaleForDpi(28)),
+            reading.valid() ? L"Reading drive capacities…" : L"No connected drives found.",text);
+        for (size_t i=0; i<volumes.size(); ++i)
         {
-            const int end = std::min(right, x + ScaleForDpi(520));
-            DrawWorkspaceText(hdc, CRect(x, y, end, y + ScaleForDpi(24)), drive.path + L"    " +
-                (drive.size ? FormatBytes(drive.free) + L" free of " + FormatBytes(drive.size) : L"Capacity unavailable"), text);
-            y += ScaleForDpi(26);
-            dc.FillSolidRect(CRect(x,y,end,y+ScaleForDpi(6)), DarkMode::Color(DarkMode::ColorRole::Edge));
-            if (drive.size) dc.FillSolidRect(CRect(x,y,x+static_cast<int>((end-x)*(1.0-double(drive.free)/drive.size)),y+ScaleForDpi(6)), RGB(52,125,185));
-            y += ScaleForDpi(22);
+            const auto& drive = volumes[i];
+            const int left = x+static_cast<int>(i%columns)*(width+gap), y = first+static_cast<int>(i/columns)*(height+gap);
+            const CRect card(left,y,left+width,y+height);
+            dc.FillSolidRect(card,DarkMode::Color(DarkMode::ColorRole::Window));
+            const CBrush outline(DarkMode::Color(DarkMode::ColorRole::Shadow));
+            FrameRect(hdc,&card,outline);
+            const int inner = left+2*gap, end = left+width-2*gap;
+            DrawWorkspaceText(hdc,CRect(inner,y+gap,end,y+ScaleForDpi(31)),drive.label,text);
+            const int bar = y+ScaleForDpi(39);
+            dc.FillSolidRect(CRect(inner,bar,end,bar+ScaleForDpi(6)),DarkMode::Color(DarkMode::ColorRole::Control));
+            if (drive.size) dc.FillSolidRect(CRect(inner,bar,inner+static_cast<int>((end-inner)*(1.0-double(drive.free)/drive.size)),bar+ScaleForDpi(6)),Accent());
+            DrawWorkspaceText(hdc,CRect(inner,bar+gap,end,y+height-gap),
+                drive.size ? FormatBytes(drive.free)+L" free of "+FormatBytes(drive.size) : L"Capacity unavailable",text);
         }
         return;
     }
