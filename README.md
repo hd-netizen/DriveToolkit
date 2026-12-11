@@ -14,6 +14,6 @@ Download **DriveToolkit-portable-x64.zip** from [GitHub Releases](https://github
 
 ## Sample photos
 
-Use the photo sampling view to preview thumbnails and choose a sample by folder layer. Export a filing list that keeps the original layout, retains a chosen number of folder layers, or places the selected photos in one folder. Import that list when you are ready to copy.
+Use the photo sampling view to preview thumbnails and choose a sample by folder layer. Export a filing list that keeps the original layout, retains a chosen number of folder layers, flattens the selection into one folder, or groups it using a pattern such as `Albums/{year}/{month}`. Use **Preview paths** to check the destination layout before exporting. Import that list when you are ready to copy.
 
 See [Architecture](ARCHITECTURE.md) for file formats and [Testing](TESTING.md) for validation. DriveToolkit builds from `windirstat.sln` with Visual Studio. See [Upstream](UPSTREAM.md) for WinDirStat attribution and [License](LICENSE.md) for GPL terms.

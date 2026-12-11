@@ -40,8 +40,8 @@ HFONT GetAppFont(const HWND window)
     if (!SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0))
         GetObjectW(GetStockObject(DEFAULT_GUI_FONT), sizeof(LOGFONTW), &metrics.lfMessageFont);
 
-    // System font sizes can retain a different text scale after RDP reconnects. Use a stable 9-point baseline.
-    metrics.lfMessageFont.lfHeight = -MulDiv(9 * percent, dpi, 72 * 100);
+    // System font sizes can retain a different text scale after RDP reconnects. Use a stable 14-pixel baseline at 96 DPI.
+    metrics.lfMessageFont.lfHeight = -MulDiv(14 * percent, dpi, 96 * 100);
     metrics.lfMessageFont.lfWidth = 0;
     // Keep fonts alive for controls that still use them, and reuse identical metrics after a settings broadcast.
     static std::map<std::array<BYTE, sizeof(LOGFONTW)>, CFont> fonts;

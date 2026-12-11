@@ -14,6 +14,7 @@ inline constexpr std::string_view FilingListHeader = "DriveToolkit Filing List v
 
 inline constexpr std::string_view RelativeFilingListHeader = "DriveToolkit Filing List v2";
 
+inline constexpr std::string_view SnapshotFilingListHeader = "DriveToolkit Snapshot Filing List v1";
 inline constexpr std::string_view IdentityFilingListHeader = "DriveToolkit Filing List v3";
 
 inline constexpr std::string_view FilingListFooter = "DriveToolkit Filing List End";
@@ -103,7 +104,7 @@ std::vector<TransferDestinationResult> CopyFilingListToDestinations(const std::w
     const TransferProgress& progress = {}, const std::function<void(const TransferTotals&)>& overall = {});
 
 void WriteRelativeFilingList(const std::wstring& root, const std::wstring& output,
-    const std::vector<PlannedCopy>& entries, const std::function<bool()>& cancelled);
+    const std::vector<PlannedCopy>& entries, const std::function<bool()>& cancelled, bool snapshot = false);
 bool IsFilingListPath(std::wstring_view path);
 std::string EncodeFilingPath(std::wstring_view path);
 TransferResult CopySelection(const std::wstring& source, const std::wstring& destination,

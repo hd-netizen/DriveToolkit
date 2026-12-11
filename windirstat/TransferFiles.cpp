@@ -804,10 +804,11 @@ std::string EncodeFilingPath(std::wstring_view path)
 }
 
 void WriteRelativeFilingList(const std::wstring& root, const std::wstring& output,
-    const std::vector<PlannedCopy>& entries, const std::function<bool()>& cancelled)
+    const std::vector<PlannedCopy>& entries, const std::function<bool()>& cancelled, bool snapshot)
 {
     const auto source = LongPath(root);
-    const auto pins = OpenTransferFolder(root, "filing list source");
+    const auto pins = snapshot ? std::vector<Handle>{} : OpenTransferFolder(root, "filing list source");
+    const auto metadata = snapshot ? "root\t" + EncodeFilingPath(PlainPath(source.native())) : RootMetadata(source, pins.back());
     auto destination = LongPath(output);
     const auto outputPins = OpenTransferFolder(destination.parent_path().native(), "filing list output");
     std::ofstream list;
@@ -819,7 +820,7 @@ void WriteRelativeFilingList(const std::wstring& root, const std::wstring& outpu
         throw std::system_error(code ? static_cast<int>(code) : ERROR_OPEN_FAILED, std::system_category(),
             "Creating filing list " + EncodeFilingPath(output));
     }
-    list << IdentityFilingListHeader << '\n' << RootMetadata(source, pins.back()) << '\n';
+    list << (snapshot ? SnapshotFilingListHeader : IdentityFilingListHeader) << '\n' << metadata << '\n';
     for (const auto& entry : entries)
     {
         if (cancelled()) return;
@@ -1017,14 +1018,27 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
         if (!ReadListLine(list, line)) Error(ERROR_INVALID_DATA);
         if (line.starts_with("\xef\xbb\xbf")) line.erase(0, 3);
         const bool identity = line == IdentityFilingListHeader;
-        relativeList = identity || line == RelativeFilingListHeader;
+        const bool snapshot = line == SnapshotFilingListHeader;
+        relativeList = snapshot || identity || line == RelativeFilingListHeader;
         transfer.retryHeader = line;
         if (!relativeList && line != FilingListHeader) Error(ERROR_INVALID_DATA);
         if (relativeList)
         {
             if (!ReadListLine(list, line) || !line.starts_with("root\t"))
                 Error(ERROR_INVALID_DATA, "The filing list has missing or invalid source-folder metadata");
-            if (scopePins.empty() || line != RootMetadata(LongPath(options.sourceScope), scopePins.back(), identity))
+            if (scopePins.empty()) Error(ERROR_BAD_PATHNAME);
+            const auto selectedRoot = LongPath(options.sourceScope);
+            bool matches;
+            if (snapshot)
+            {
+                const auto recorded = DecodeLine(std::string_view(line).substr(5));
+                const auto chosen = PlainPath(selectedRoot.native());
+                matches = IsFilingListPath(recorded) && CompareStringOrdinal(
+                    recorded.c_str(), static_cast<int>(recorded.size()),
+                    chosen.c_str(), static_cast<int>(chosen.size()), TRUE) == CSTR_EQUAL;
+            }
+            else matches = line == RootMetadata(selectedRoot, scopePins.back(), identity);
+            if (!matches)
                 Error(ERROR_BAD_PATHNAME);
             transfer.retryRoot = PlainPath(LongPath(options.sourceScope).native());
             transfer.retryMetadata = line;

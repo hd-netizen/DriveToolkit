@@ -494,28 +494,27 @@ void CExplorerPane::Layout()
     const int mainX = left ? left + split : 0;
     const int mainWidth = std::max(1, (right ? peekX - split : width) - mainX);
 
-    const int nav = ScaleForDpi(27), view = ScaleForDpi(94), toggle = ScaleForDpi(55);
+    const int nav = ScaleForDpi(32), toggle = ScaleForDpi(55);
     place(control(Back), 0, 0, nav, row);
     place(control(Forward), nav + gap, 0, nav, row);
     place(control(Up), 2 * (nav + gap), 0, nav, row);
-    const int toolbarEnd = std::max(3 * nav + 4 * gap, width - view - (live ? toggle : 2 * toggle) - (live ? 2 : 3) * gap);
+    const int toolbarEnd = std::max(3 * nav + 4 * gap, width - (live ? toggle + gap : 2 * (toggle + gap)));
     place(m_address, 3 * (nav + gap), 0, toolbarEnd - 3 * (nav + gap), row, !m_editingAddress);
     place(m_addressEdit, 3 * (nav + gap), 0, toolbarEnd - 3 * (nav + gap), row, m_editingAddress);
     ::EnableWindow(control(Back), live ? !m_liveBack[0].empty() : m_reviewing || !m_mainBack.empty());
     ::EnableWindow(control(Forward), live ? !m_liveForward[0].empty() : !m_mainForward.empty());
     ::EnableWindow(control(Up), live ? !m_liveFolders[0].empty() : m_mainFolder && m_mainFolder->GetParent());
-    place(m_view, toolbarEnd + gap, 0, view, 6 * row);
-    place(control(ToggleTree), toolbarEnd + view + 2 * gap, 0, toggle, row, !live);
+    ::ShowWindow(m_view, SW_HIDE);
+    place(control(ToggleTree), toolbarEnd + gap, 0, toggle, row, !live);
     place(control(TogglePeek), width - toggle, 0, toggle, row);
-    const int filter = ScaleForDpi(70), scope = ScaleForDpi(105), counts = width > ScaleForDpi(410) ? ScaleForDpi(100) : 0;
-    const int search = std::max(40, width - (live ? 0 : scope + 2 * filter + 3 * gap) - counts - gap);
+    const int scope = ScaleForDpi(105), counts = width > ScaleForDpi(410) ? ScaleForDpi(100) : 0;
+    const int search = std::max(40, width - (live ? 0 : scope + gap) - counts - gap);
     const int clearWidth = ScaleForDpi(25);
     place(m_search, 0, row + gap, std::max(1, search - clearWidth - gap), row);
     place(control(ClearSearch), search - clearWidth, row + gap, clearWidth, row, !Text(m_search).empty());
     place(m_scope, search + gap, row + gap, scope, 6 * row, !live);
-    place(control(Filter), search + scope + 2 * gap, row + gap, filter, row, !live);
-    SetWindowTextW(control(Columns), IsGraph() ? L"Graph…" : L"Columns");
-    place(control(Columns), search + scope + filter + 3 * gap, row + gap, filter, row, !live && m_mode != 2);
+    ::ShowWindow(control(Filter), SW_HIDE);
+    ::ShowWindow(control(Columns), SW_HIDE);
     place(m_matches, width - counts, row + gap + ScaleForDpi(6), counts, row, counts != 0);
     place(m_tree, 0, m_body.top, left, m_body.Height(), left != 0);
     place(m_main.window, mainX, m_body.top, mainWidth, m_body.Height(), m_mode == 0 || live);
@@ -560,17 +559,16 @@ void CExplorerPane::Layout()
     }
     place(m_peekGraph.Handle(), peekX, peekY, right, bottom - peekY, right != 0 && structure);
     const int footer = bottom + gap;
-    const int copyWidth = ScaleForDpi(112), selectionWidth = ScaleForDpi(96), exportWidth = ScaleForDpi(88);
-    const int actions = live ? copyWidth : copyWidth + selectionWidth + exportWidth + 2 * gap;
+    const int actionWidth = ScaleForDpi(128);
+    const int actions = live ? actionWidth : 2 * actionWidth + gap;
     place(m_summary, 0, footer, std::max(1, width - actions - gap), row);
-    SetWindowTextW(control(SelectResults), live ? L"Scan folder" : L"Checked ▾");
+    SetWindowTextW(control(SelectResults), L"Scan this folder");
     SetWindowTextW(control(Review), m_reviewing ? L"Back to files" : L"Review checked");
-    SetWindowTextW(control(Export), L"Export list");
-    SetWindowTextW(control(Transfer), L"Copy checked");
-    place(control(SelectResults), live ? width - copyWidth : width - actions, footer, live ? copyWidth : selectionWidth, row);
-    place(control(Export), width - copyWidth - exportWidth - gap, footer, exportWidth, row, !live);
-    place(control(Transfer), width - copyWidth, footer, copyWidth, row, !live);
-    for (auto id : {Clear, Review, Audit}) place(control(id), 0, footer, 1, row, false);
+    SetWindowTextW(control(Export), L"Export filing list");
+    place(control(SelectResults), width - actionWidth, footer, actionWidth, row, live);
+    place(control(Review), width - actions, footer, actionWidth, row, !live);
+    place(control(Export), width - actionWidth, footer, actionWidth, row, !live);
+    for (auto id : {Clear, Transfer, Audit}) ::ShowWindow(control(id), SW_HIDE);
     Invalidate(false);
 }
 
@@ -1331,7 +1329,7 @@ void CExplorerPane::RefreshSelection()
     if (!Handle()) return;
     if (m_mode == 3)
     {
-        SetWindowTextW(m_summary, L"Live files · scan for folder sizes or copying");
+        SetWindowTextW(m_summary, L"Open a folder, then scan it to choose files for export.");
         return;
     }
     std::uint64_t files = 0, folders = 0, bytes = 0;
@@ -1347,7 +1345,7 @@ void CExplorerPane::RefreshSelection()
     }
     const auto summary = files || folders ? std::format(L"Checked: {} {}  ·  {} {}  ·  {}",
         FormatCount(files), files == 1 ? L"file" : L"files", FormatCount(folders), folders == 1 ? L"folder" : L"folders",
-        FormatBytes(bytes)) : L"Tick boxes to export or copy files";
+        FormatBytes(bytes)) : L"Click a row to peek. Tick a box to include it in the filing list.";
     SetWindowTextW(m_summary, summary.c_str());
     for (const auto id : {Review, Clear, Export, Transfer, Audit})
         ::EnableWindow(::GetDlgItem(Handle(), id), files != 0 || folders != 0);
@@ -1477,6 +1475,8 @@ void CExplorerPane::OnTimer(UINT_PTR timer)
 bool CExplorerPane::OnCommand(WPARAM wParam, LPARAM lParam)
 {
     const auto id = LOWORD(wParam), notification = HIWORD(wParam);
+    if (id == Filter || id == Columns || id == View || id == Transfer || id == Audit ||
+        (id == SelectResults && m_mode != 3)) return true;
     if (id == Search && notification == EN_CHANGE)
         ::ShowWindow(::GetDlgItem(Handle(), ClearSearch), Text(m_search).empty() ? SW_HIDE : SW_SHOWNA);
     if (m_mode == 3 && id == Search && notification == EN_CHANGE) { FilterLive(); return true; }

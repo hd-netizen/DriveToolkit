@@ -351,6 +351,23 @@ void CheckTransfer(const std::wstring& fixture)
         Require(ReadBytes((fs::path(result.outputFolder) / L"flattened.txt").wstring()) == bytes, "flattened output verified");
         Require(ReadBytes(outside.wstring()) == bytes, "out-of-scope source remains intact");
     });
+    Test("plan a snapshot selection before its source is available", [&]
+    {
+        const auto offline = base / L"disconnected-source";
+        const auto photo = offline / L"photo.jpg";
+        const auto list = base / L"snapshot.tsv";
+        const auto destination = target / L"snapshot-output";
+        DriveToolkit::WriteRelativeFilingList(offline.wstring(), list.wstring(),
+            {{photo.wstring(), L"Albums\\2000\\01\\photo.jpg"}}, [] { return false; }, true);
+        fs::create_directories(offline);
+        fs::copy_file(chosen, photo);
+        fs::create_directories(destination);
+        const auto copied = DriveToolkit::CopySelection(list.wstring(), destination.wstring(), true,
+            [] { return false; }, {}, {offline.wstring()});
+        Require(copied.copied == 1 && copied.failed == 0, "snapshot plan copies after reconnecting");
+        Require(ReadBytes((fs::path(copied.outputFolder) / L"Albums/2000/01/photo.jpg").wstring()) == bytes,
+            "snapshot photo lands at its planned path");
+    });
     Test("relative filing list validates root and checks persisted copies", [&]
     {
         const auto destination = target / L"history";

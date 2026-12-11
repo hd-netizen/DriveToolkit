@@ -33,6 +33,7 @@
 #define IDD_CLOUD_CONNECTION            123
 #define IDD_TOOLKIT_INVENTORY            126
 #define IDD_TOOLKIT_PHOTO_AUDIT          127
+#define IDD_TOOLKIT_PHOTO_PATTERN        131
 #define IDD_TOOLKIT_NUMBER               129
 #define IDD_TOOLKIT_GENERAL_AUDIT        130
 #define IDC_TOOLKIT_AUDIT_METHOD        1237
@@ -468,7 +469,7 @@
 //
 #ifdef APSTUDIO_INVOKED
 #ifndef APSTUDIO_READONLY_SYMBOLS
-#define _APS_NEXT_RESOURCE_VALUE        131
+#define _APS_NEXT_RESOURCE_VALUE        132
 #define _APS_NEXT_COMMAND_VALUE         32977
 #define _APS_NEXT_CONTROL_VALUE         1210
 #define _APS_NEXT_SYMED_VALUE           126

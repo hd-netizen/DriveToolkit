@@ -242,7 +242,7 @@ public:
     void ExportFilingList(bool transfer = false);
     void SendExplorerSelectionToAudit();
     void RunTransfer(bool verifyOnly = false, const std::wstring& resumeJob = {});
-    void ExportPhotoFilingList();
+    void ExportPhotoFilingList(bool preview = false);
     void RunGeneralAudit();
     void RunSnapshotComparison();
     void LoadExplorerBackupStatus(const std::wstring& report);
@@ -252,11 +252,12 @@ public:
     std::wstring m_transferSource, m_transferTarget, m_filingList;
     bool m_transferInitialized = false;
     unsigned m_randomPercent = 0;
+    std::wstring m_photoPattern;
     int m_flattenDepth = -1;
     bool IsAuditReady() const;
     bool m_workspaceScanSettled = false;
     bool m_workspaceHasRoot = false;
-    unsigned m_workspacePage = 1;
+    unsigned m_workspacePage = 1; // Scan
     CRect m_workspace;
     bool CreateWorkspace();
     bool ShowsExplorer() const;

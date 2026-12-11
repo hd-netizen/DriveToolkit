@@ -535,7 +535,7 @@ RecoveryPreview PreviewRecoverySelection(const CItem& root, const std::wstring& 
     return result;
 }
 
-ReportResult ExportFilingList(std::vector<CItem*> roots, const std::wstring& scope, const std::wstring& filePath, CProgressDlg* progress)
+ReportResult ExportFilingList(std::vector<CItem*> roots, const std::wstring& scope, const std::wstring& filePath, CProgressDlg* progress, bool snapshot)
 {
     CItem::PruneNested(roots);
     std::vector<PlannedCopy> entries;
@@ -560,7 +560,7 @@ ReportResult ExportFilingList(std::vector<CItem*> roots, const std::wstring& sco
             return true;
         })) return ReportResult::Cancelled;
     }
-    WriteRelativeFilingList(scope, filePath, entries, [progress] { return Cancelled(progress); });
+    WriteRelativeFilingList(scope, filePath, entries, [progress] { return Cancelled(progress); }, snapshot);
     if (Cancelled(progress)) return ReportResult::Cancelled;
     return limited ? ReportResult::Partial : ReportResult::Complete;
 }

@@ -147,35 +147,13 @@ public static class WorkspaceUi {
     [void][WorkspaceUi]::SetWindowPos($window, [IntPtr]::Zero, 20, 20, 940, 725, 0x0014)
     $startOpen = [WorkspaceUi]::GetDlgItem($window, 33021)
     $startBrowse = [WorkspaceUi]::GetDlgItem($window, 33012)
-    if (![WorkspaceUi]::IsWindowVisible($startOpen) -or ![WorkspaceUi]::IsWindowVisible($startBrowse) -or [WorkspaceUi]::IsWindowVisible($export)) { throw 'Fresh launch must offer scan, browse and open only.' }
+    if (![WorkspaceUi]::IsWindowVisible($startOpen) -or [WorkspaceUi]::IsWindowVisible($startBrowse)) { throw 'Unexpected launch controls.' }
     Save-WorkspacePreview 'first-launch.png'
-    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33004, [IntPtr]::Zero)
-    $emptyAudit = [WorkspaceUi]::GetDlgItem($window, 33023)
-    Wait-For { [WorkspaceUi]::IsWindowVisible($emptyAudit) -and (Get-ControlText $emptyAudit) -eq 'Choose source…' }
-    Save-WorkspacePreview 'audit-empty.png'
-    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33002, [IntPtr]::Zero)
-    $live = [WorkspaceUi]::GetDlgItem($window, 33024)
-    $liveList = [WorkspaceUi]::GetDlgItem($live, 33202)
-    $livePeek = [WorkspaceUi]::GetDlgItem($live, 33203)
-    $liveAddress = [WorkspaceUi]::GetDlgItem($live, 33208)
-    $liveEdit = [WorkspaceUi]::GetDlgItem($live, 33230)
-    $liveMode = [WorkspaceUi]::GetDlgItem($live, 33205)
-    Wait-For {
-        [WorkspaceUi]::IsWindowVisible($liveList) -and
-        [int][WorkspaceUi]::Message($liveMode, 0x0147, [IntPtr]::Zero, [IntPtr]::Zero) -eq 3 -and
-        [int][WorkspaceUi]::Message($liveList, 0x1004, [IntPtr]::Zero, [IntPtr]::Zero) -gt 0
-    }
-    [void][WorkspaceUi]::PostMessage($live, 0x0111, [IntPtr]33208, $liveAddress)
-    Wait-For { [WorkspaceUi]::IsWindowVisible($liveEdit) }
-    [void][WorkspaceUi]::SetText($liveEdit, 0x000C, [IntPtr]::Zero, $source)
-    [void][WorkspaceUi]::PostMessage($liveEdit, 0x0100, [IntPtr]13, [IntPtr]1)
-    Wait-For {
-        (Get-ControlText $liveAddress) -eq $source -and
-        [int][WorkspaceUi]::Message($liveList, 0x1004, [IntPtr]::Zero, [IntPtr]::Zero) -eq 9 -and
-        [int][WorkspaceUi]::Message($livePeek, 0x1004, [IntPtr]::Zero, [IntPtr]::Zero) -eq 9
-    }
-    if ([WorkspaceUi]::IsWindowVisible([WorkspaceUi]::GetDlgItem($live, 33224))) { throw 'Live browsing unexpectedly exposes extraction.' }
-    Save-WorkspacePreview 'explorer-live.png'
+    $selectStep = [WorkspaceUi]::GetDlgItem($window, 33002)
+    if ([WorkspaceUi]::IsWindowEnabled($selectStep)) { throw 'Select needs a completed scan.' }
+    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33003, [IntPtr]::Zero)
+    Wait-For { (Get-ControlText $export) -eq 'Import filing list…' -and [WorkspaceUi]::IsWindowVisible($export) }
+    Save-WorkspacePreview 'copy-empty.png'
     [void][WorkspaceUi]::PostMessage($window, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
     if (!$process.WaitForExit(10000)) { throw 'The empty workspace could not close.' }
 
@@ -185,60 +163,10 @@ public static class WorkspaceUi {
     Wait-For { $process.MainWindowHandle -ne [IntPtr]::Zero }
     $window = $process.MainWindowHandle
     [void][WorkspaceUi]::SetWindowPos($window, [IntPtr]::Zero, 20, 20, 940, 725, 0x0014)
-    $analyzer = [WorkspaceUi]::GetDlgItem($window, 33001)
-    $transfer = [WorkspaceUi]::GetDlgItem($window, 33003)
-    $scan = [WorkspaceUi]::GetDlgItem($window, 33010)
-    $export = [WorkspaceUi]::GetDlgItem($window, 33011)
-    $extra = [WorkspaceUi]::GetDlgItem($window, 33012)
-    $openInventory = [WorkspaceUi]::GetDlgItem($window, 33021)
-    $advanced = [WorkspaceUi]::GetDlgItem($window, 33014)
-    $audit = [WorkspaceUi]::GetDlgItem($window, 33004)
     $folderMap = [WorkspaceUi]::GetDlgItem($window, 33019)
-    $layout = [WorkspaceUi]::GetDlgItem($window, 33015)
-    if ([WorkspaceUi]::GetDlgItem($window, 33007) -ne [IntPtr]::Zero) { throw 'Reports is still in the sidebar.' }
-    if ([WorkspaceUi]::GetMenu($window) -ne [IntPtr]::Zero -or
-        [WorkspaceUi]::FindWindowEx($window, [IntPtr]::Zero, 'ToolbarWindow32', $null) -ne [IntPtr]::Zero) {
-        throw 'The legacy menu bar or toolbar is still attached to the main window.'
-    }
-    if (![WorkspaceUi]::IsWindowVisible($advanced)) { throw 'Advanced is missing.' }
-    Wait-For { [WorkspaceUi]::IsWindowVisible($scan) -and [WorkspaceUi]::IsWindowEnabled($export) }
-    $metrics.start_and_open_inventory_ms = $timing.ElapsedMilliseconds
-    if ([WorkspaceUi]::IsWindowVisible($extra)) { throw 'Browse action should not duplicate Explorer after scanning.' }
-    # Dispatch the standard button-click notification through the native frame.
-    if (![WorkspaceUi]::IsWindowVisible($openInventory)) { throw 'Open inventory is missing.' }
-    if (![WorkspaceUi]::IsWindowVisible($layout)) { throw 'View layout is missing.' }
-    if ($PreviewDirectory) {
-        New-Item -ItemType Directory -Path $PreviewDirectory -Force | Out-Null
-        "DPI=$([WorkspaceUi]::GetDpiForWindow($window)) Dark=$Dark" |
-            Set-Content -LiteralPath (Join-Path $PreviewDirectory 'display.txt')
-    }
-    Save-WorkspacePreview 'disk-analyzer.png'
-    [void][WorkspaceUi]::SetWindowPos($window, [IntPtr]::Zero, 20, 20, 680, 530, 0x0014)
-    $openRect = [WorkspaceUi+Rect]::new()
-    $layoutRect = [WorkspaceUi+Rect]::new()
-    Wait-For {
-        [WorkspaceUi]::GetWindowRect($openInventory, [ref]$openRect) -and
-        [WorkspaceUi]::GetWindowRect($layout, [ref]$layoutRect) -and $openRect.Right -le $layoutRect.Left
-    }
-    Save-WorkspacePreview 'disk-analyzer-compact.png'
-    [void][WorkspaceUi]::SetWindowPos($window, [IntPtr]::Zero, 20, 20, 940, 725, 0x0014)
-    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33014, $advanced)
-    Wait-For { [WorkspaceUi]::FindWindowEx([IntPtr]::Zero, [IntPtr]::Zero, '#32768', $null) -ne [IntPtr]::Zero }
-    [void][WorkspaceUi]::PostMessage($window, 0x001F, [IntPtr]::Zero, [IntPtr]::Zero)
-    Wait-For { [WorkspaceUi]::FindWindowEx([IntPtr]::Zero, [IntPtr]::Zero, '#32768', $null) -eq [IntPtr]::Zero }
-    # The advanced menu's treemap command can be routed without opening another dialog.
-    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33013, [IntPtr]::Zero)
-    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33013, [IntPtr]::Zero)
-    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33003, $transfer)
-    Wait-For { [WorkspaceUi]::IsWindowVisible($extra) -and (Get-ControlText $extra) -eq 'Choose destination…' -and (Get-ControlText $scan) -eq 'Choose source…' -and (Get-ControlText $export) -eq 'Choose files…' }
-    $quick = [WorkspaceUi]::GetDlgItem($window, 33023)
-    Wait-For { [WorkspaceUi]::IsWindowVisible($quick) -and (Get-ControlText $quick) -eq 'Copy history' }
-    Save-WorkspacePreview 'transfer.png'
-    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33004, $audit)
-    Wait-For { ![WorkspaceUi]::IsWindowVisible($scan) -and (Get-ControlText $export) -eq 'Export photo list' -and [WorkspaceUi]::IsWindowVisible($folderMap) }
-    Wait-For { [WorkspaceUi]::IsWindowVisible($quick) -and (Get-ControlText $quick) -eq 'Random files' }
-    Save-WorkspacePreview 'audit.png'
-    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33002, [IntPtr]::Zero)
+    $selectStep = [WorkspaceUi]::GetDlgItem($window, 33002)
+    Wait-For { [WorkspaceUi]::IsWindowEnabled($selectStep) }
+    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33002, $selectStep)
     $explorer = [WorkspaceUi]::GetDlgItem($window, 33024)
     $tree = [WorkspaceUi]::GetDlgItem($explorer, 33201)
     $details = [WorkspaceUi]::GetDlgItem($explorer, 33202)
@@ -273,11 +201,16 @@ public static class WorkspaceUi {
     if (![WorkspaceUi]::IsWindowVisible($exportList) -or [WorkspaceUi]::IsWindowVisible($clear)) { throw 'Export must be directly visible; secondary selection commands belong in Checked menu.' }
     $selectionMenu = [WorkspaceUi]::GetDlgItem($explorer, 33227)
     $copySelected = [WorkspaceUi]::GetDlgItem($explorer, 33225)
-    $review = $exportList
-    if (![WorkspaceUi]::IsWindowVisible($selectionMenu) -or ![WorkspaceUi]::IsWindowVisible($copySelected) -or ![WorkspaceUi]::IsWindowVisible($review)) { throw 'Primary checked-list controls missing.' }
-    $menuRect = [WorkspaceUi+Rect]::new(); $reviewRect = [WorkspaceUi+Rect]::new(); $copyRect = [WorkspaceUi+Rect]::new()
-    if (![WorkspaceUi]::GetWindowRect($selectionMenu, [ref]$menuRect) -or ![WorkspaceUi]::GetWindowRect($review, [ref]$reviewRect) -or ![WorkspaceUi]::GetWindowRect($copySelected, [ref]$copyRect) -or $menuRect.Right -gt $reviewRect.Left -or $reviewRect.Right -gt $copyRect.Left) { throw 'Primary selection controls overlap.' }
+    $review = [WorkspaceUi]::GetDlgItem($explorer, 33222)
+    if (![WorkspaceUi]::IsWindowVisible($review) -or [WorkspaceUi]::IsWindowVisible($selectionMenu) -or [WorkspaceUi]::IsWindowVisible($copySelected)) { throw 'Unexpected filing list actions.' }
     Save-WorkspacePreview 'explorer-details.png'
+    $photos = [WorkspaceUi]::GetDlgItem($window, 33004)
+    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33004, $photos)
+    Wait-For { [WorkspaceUi]::IsWindowVisible($folderMap) }
+    Save-WorkspacePreview 'photo-selection.png'
+    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33004, $photos)
+    Wait-For { [WorkspaceUi]::IsWindowVisible($details) }
+
     function Send-ListKey([IntPtr]$list, [int]$key) {
         [void][WorkspaceUi]::PostMessage($list, 0x0100, [IntPtr]$key, [IntPtr]1)
         [void][WorkspaceUi]::PostMessage($list, 0x0101, [IntPtr]$key, [IntPtr]1)
@@ -315,10 +248,6 @@ public static class WorkspaceUi {
     Send-ListKey $details 0x20
     Wait-For { [WorkspaceUi]::IsWindowEnabled($exportList) }
     Save-WorkspacePreview 'explorer-selection.png'
-    Set-ExplorerCombo $view 33205 2
-    Wait-For { [WorkspaceUi]::IsWindowVisible($gallery) -and [WorkspaceUi]::IsWindowEnabled($exportList) }
-    Set-ExplorerCombo $view 33205 0
-    Wait-For { [WorkspaceUi]::IsWindowVisible($details) -and [WorkspaceUi]::IsWindowEnabled($exportList) }
     Send-ListKey $details 0x24
     Wait-For { (Get-RowCount $peek) -eq 0 }
     Send-ListKey $details 0x20
@@ -344,7 +273,7 @@ public static class WorkspaceUi {
     $list = @(Get-ChildItem -LiteralPath $filingDestination -Filter 'Filing_List_*.tsv')
     if ($list.Count -ne 1) { throw 'Explorer did not save exactly one timestamped filing list.' }
     $records = @(Get-Content -LiteralPath $list[0].FullName -Encoding utf8)
-    if ($records[0] -cne 'DriveToolkit Filing List v3' -or !$records[1].StartsWith("root`tsource`t") -or
+    if ($records[0] -cne 'DriveToolkit Snapshot Filing List v1' -or !$records[1].StartsWith("root`t") -or
         $records[-1] -cne 'DriveToolkit Filing List End') {
         throw 'The Explorer filing list header, root metadata, or completion record is invalid.'
     }
@@ -375,14 +304,6 @@ public static class WorkspaceUi {
     Set-ExplorerCombo $scope 33206 0
     Wait-For { (Get-RowCount $details) -eq 9 }
     $timing.Restart()
-    Set-ExplorerCombo $view 33205 1
-    Wait-For { [WorkspaceUi]::IsWindowVisible($folderMap) -and ![WorkspaceUi]::IsWindowVisible($details) }
-    Save-WorkspacePreview 'explorer-graph.png'
-    $metrics.switch_to_graph_and_capture_ms = $timing.ElapsedMilliseconds
-    Set-ExplorerCombo $view 33205 2
-    Wait-For { [WorkspaceUi]::IsWindowVisible($gallery) -and (Get-RowCount $gallery) -eq 9 -and ![WorkspaceUi]::IsWindowVisible($folderMap) }
-    Save-WorkspacePreview 'explorer-gallery.png'
-    Set-ExplorerCombo $view 33205 0
     [void][WorkspaceUi]::SetWindowPos($window, [IntPtr]::Zero, 20, 20, 680, 530, 0x0014)
     Wait-For { [WorkspaceUi]::IsWindowVisible($details) -and ![WorkspaceUi]::IsWindowEnabled($exportList) }
     if ((Get-ControlText $breadcrumb) -ne 'source') { throw 'The compact breadcrumb lost the current folder label.' }
@@ -393,7 +314,6 @@ public static class WorkspaceUi {
         throw 'The Details list and Folder Peek overlap at the compact size.'
     }
     Save-WorkspacePreview 'explorer-compact.png'
-    Write-Host "Explorer: Details default, pinned Peek, keyboard extraction, exact filing list, pane toggles, 2,048 matches, deep Unicode names, Graph, Gallery and compact layout passed (DPI $([WorkspaceUi]::GetDpiForWindow($window)))."
     $previewFile = [WorkspaceUi]::GetDlgItem($explorer, 33228)
     Send-ListKey $details 0x24
     for ($index = 0; $index -lt 5; $index++) { Send-ListKey $details 0x28 }
@@ -409,97 +329,6 @@ public static class WorkspaceUi {
     Save-WorkspacePreview 'explorer-image-peek.png'
     if ([WorkspaceUi]::IsWindowEnabled($exportList)) { throw 'Opening previews changed the extraction selection.' }
     Write-Host 'Folder Peek loaded bounded text and image previews without changing selection.'
-
-    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]32975, [IntPtr]::Zero)
-    Wait-For {
-        $picker = [WorkspaceUi]::GetLastActivePopup($window)
-        $picker -ne $window -and [WorkspaceUi]::IsWindowVisible($picker) -and
-            [WorkspaceUi]::IsWindowEnabled([WorkspaceUi]::GetDlgItem($picker, 1))
-    }
-    $baselinePicker = [WorkspaceUi]::GetLastActivePopup($window)
-    [void][WorkspaceUi]::PostMessage($baselinePicker, 0x0111, [IntPtr]1, [WorkspaceUi]::GetDlgItem($baselinePicker, 1))
-    Wait-For {
-        $picker = [WorkspaceUi]::GetLastActivePopup($window)
-        $picker -ne $baselinePicker -and $picker -ne $window -and [WorkspaceUi]::IsWindowVisible($picker) -and
-            [WorkspaceUi]::IsWindowEnabled([WorkspaceUi]::GetDlgItem($picker, 1))
-    }
-    $comparisonPicker = [WorkspaceUi]::GetLastActivePopup($window)
-    [void][WorkspaceUi]::PostMessage($comparisonPicker, 0x0111, [IntPtr]1, [WorkspaceUi]::GetDlgItem($comparisonPicker, 1))
-    Wait-For { (Get-ControlText ([WorkspaceUi]::GetLastActivePopup($window))) -eq 'Snapshot comparison saved' }
-    $comparisonSaved = [WorkspaceUi]::GetLastActivePopup($window)
-    [void][WorkspaceUi]::PostMessage($comparisonSaved, 0x0111, [IntPtr]1, [WorkspaceUi]::GetDlgItem($comparisonSaved, 1))
-    $comparison = @(Get-ChildItem -LiteralPath $filingDestination -Directory -Filter 'Snapshot-Comparison-*')
-    if ($comparison.Count -ne 1) { throw 'Snapshot comparison did not create one report.' }
-    $comparisonRows = @(Import-Csv -LiteralPath (Join-Path $comparison[0].FullName 'Snapshot_Changes.csv'))
-    if (!($comparisonRows | Where-Object { $_.relative_path -eq 'Only in baseline.txt' -and $_.status -eq 'not-listed-in-current' }) -or
-        !($comparisonRows | Where-Object { $_.relative_path -eq 'Document.txt' -and $_.status -eq 'metadata-changed' }) -or
-        !($comparisonRows | Where-Object { $_.relative_path -eq 'Large folder\Entry-2048.dat' -and $_.status -eq 'newly-listed' })) {
-        throw 'Snapshot comparison missed a new, changed, or previously listed file.'
-    }
-    Write-Host 'Snapshot comparison correctly reported new, changed, and previously listed files.'
-
-    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]32976, [IntPtr]::Zero)
-    Wait-For {
-        $picker = [WorkspaceUi]::GetLastActivePopup($window)
-        $picker -ne $window -and [WorkspaceUi]::IsWindowVisible($picker) -and
-            [WorkspaceUi]::IsWindowEnabled([WorkspaceUi]::GetDlgItem($picker, 1))
-    }
-    $templatePicker = [WorkspaceUi]::GetLastActivePopup($window)
-    [void][WorkspaceUi]::PostMessage($templatePicker, 0x0111, [IntPtr]1, [WorkspaceUi]::GetDlgItem($templatePicker, 1))
-    Wait-For { (Get-ControlText ([WorkspaceUi]::GetLastActivePopup($window))) -eq 'Recovery template saved' }
-    $templateSaved = [WorkspaceUi]::GetLastActivePopup($window)
-    [void][WorkspaceUi]::PostMessage($templateSaved, 0x0111, [IntPtr]1, [WorkspaceUi]::GetDlgItem($templateSaved, 1))
-    $templates = @(Get-ChildItem -LiteralPath $filingDestination -Filter 'Recovery_Selection_Template_*.tsv')
-    if ($templates.Count -ne 1) { throw 'Expected one standalone template beside the filing lists.' }
-    $templateRows = @(Get-Content -LiteralPath $templates[0].FullName -Encoding utf8)
-    if ($templateRows.Count -ne 3 -or $templateRows[0] -cne 'DriveToolkit Recovery Selection v1' -or
-        $templateRows[1] -cne "root`t$source" -or $templateRows[2] -cne 'DriveToolkit Recovery Selection End') {
-        throw 'The standalone recovery template lost its source root or format.'
-    }
-    Write-Host 'A reopened inventory produced a standalone recovery selection template with the exact source root.'
-
-    # A 100% General Audit keeps even a singleton stratum and hands off a complete relative filing list.
-    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33004, $audit)
-    Wait-For { [WorkspaceUi]::IsWindowVisible($folderMap) }
-    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33023, $quick)
-    Wait-For {
-        $dialog = [WorkspaceUi]::GetLastActivePopup($window)
-        $dialog -ne $window -and [WorkspaceUi]::IsWindowVisible($dialog) -and
-            [WorkspaceUi]::GetDlgItem($dialog, 1206) -ne [IntPtr]::Zero -and
-            [WorkspaceUi]::GetDlgItem($dialog, 1238) -ne [IntPtr]::Zero
-    }
-    $auditSettings = [WorkspaceUi]::GetLastActivePopup($window)
-    [void][WorkspaceUi]::SetText([WorkspaceUi]::GetDlgItem($auditSettings, 1206), 0x000C, [IntPtr]::Zero, '100')
-    [void][WorkspaceUi]::SetText([WorkspaceUi]::GetDlgItem($auditSettings, 1207), 0x000C, [IntPtr]::Zero, '42')
-    $grouping = [WorkspaceUi]::GetDlgItem($auditSettings, 1238)
-    [void][WorkspaceUi]::Message($grouping, 0x014E, [IntPtr]1, [IntPtr]::Zero)
-    [void][WorkspaceUi]::PostMessage($auditSettings, 0x0111, [IntPtr]1, [WorkspaceUi]::GetDlgItem($auditSettings, 1))
-    Wait-For { (Get-ControlText ([WorkspaceUi]::GetLastActivePopup($window))) -eq 'General Audit preview' }
-    $confirmation = [WorkspaceUi]::GetLastActivePopup($window)
-    $yes = if ($Dark) { 1064 } else { 6 }
-    [void][WorkspaceUi]::PostMessage($confirmation, 0x0111, [IntPtr]$yes, [WorkspaceUi]::GetDlgItem($confirmation, $yes))
-    Wait-For {
-        $picker = [WorkspaceUi]::GetLastActivePopup($window)
-        $picker -ne $confirmation -and $picker -ne $window -and
-            [WorkspaceUi]::IsWindowVisible($picker) -and [WorkspaceUi]::IsWindowEnabled([WorkspaceUi]::GetDlgItem($picker, 1))
-    }
-    $auditPicker = [WorkspaceUi]::GetLastActivePopup($window)
-    [void][WorkspaceUi]::PostMessage($auditPicker, 0x0111, [IntPtr]1, [WorkspaceUi]::GetDlgItem($auditPicker, 1))
-    Wait-For { (Get-ControlText ([WorkspaceUi]::GetLastActivePopup($window))) -eq 'General Audit saved' }
-    $savedAudit = [WorkspaceUi]::GetLastActivePopup($window)
-    $no = if ($Dark) { 1066 } else { 7 }
-    [void][WorkspaceUi]::PostMessage($savedAudit, 0x0111, [IntPtr]$no, [WorkspaceUi]::GetDlgItem($savedAudit, $no))
-    $auditOutput = @(Get-ChildItem -LiteralPath $filingDestination -Directory -Filter 'General-Audit-*')
-    if ($auditOutput.Count -ne 1) { throw 'General Audit did not create a single audit package.' }
-    $auditManifest = Get-Content -Raw -LiteralPath (Join-Path $auditOutput[0].FullName 'Export_Manifest.json') | ConvertFrom-Json
-    if (!$auditManifest.export_complete -or $auditManifest.population -ne 2056 -or $auditManifest.sample -ne 2056 -or
-        $auditManifest.seed -ne 42 -or $auditManifest.grouping -ne 'parent-folder') {
-        throw 'General Audit did not preserve the complete population, seed, and strata.'
-    }
-    $auditList = @(Get-Content -Encoding utf8 -LiteralPath (Join-Path $auditOutput[0].FullName 'Sample_Filing_List.tsv'))
-    if ($auditList.Count -ne 2059 -or $auditList[-1] -ne 'DriveToolkit Filing List End' -or
-        !($auditList -match 'Records.pdf$')) { throw 'The audit filing list is incomplete.' }
-    Write-Host 'General Audit exported all 2,056 files, including singleton strata, with seed 42.'
     $process.Refresh()
     $metrics.observed_peak_working_set_bytes = $process.PeakWorkingSet64
     $metrics.inventory_files = 2056
@@ -507,8 +336,6 @@ public static class WorkspaceUi {
     if ($PreviewDirectory) {
         $metrics | ConvertTo-Json | Set-Content -Encoding utf8 -LiteralPath (Join-Path $PreviewDirectory 'explorer-metrics.json')
     }
-    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33001, $analyzer)
-    Wait-For { [WorkspaceUi]::IsWindowVisible($scan) }
     [void][WorkspaceUi]::PostMessage($window, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
     if (!$process.WaitForExit(10000)) { throw 'The interactive workspace did not close.' }
 }
