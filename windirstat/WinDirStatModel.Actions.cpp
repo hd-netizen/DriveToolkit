@@ -6,6 +6,7 @@
 
 #include "pch.h"
 #include "CsvLoader.h"
+#include <shlobj.h>
 #include "FileTreeView.h"
 #include "FileTopControl.h"
 #include "FileSearchControl.h"
@@ -378,12 +379,51 @@ void CWinDirStatModel::OnLoadResults()
     if (!path) return;
 
     CItem* newroot = nullptr;
+    CProgressDlg(0, CProgressDlg::Flags::NoCancel, GetMainWindow(), [&](CProgressDlg*)
+    { newroot = LoadResults(*path); }).ShowModal();
+    if (!newroot)
+    {
+        ShowMessageBox(GetMainWindowHandle(), L"DriveToolkit could not open this inventory. Choose a saved CSV, JSON or snapshot TXT file.",
+            L"Open inventory", MB_OK | MB_ICONERROR);
+        return;
+    }
+
+    Get()->OpenLoadedScan(newroot, *path);
+}
+
+void CWinDirStatModel::AutoSaveInventory()
+{
+    if (!IsScanSettled() || m_loadedInventory || m_saveAttempted || !GetRootItem()) return;
+    m_saveAttempted = true;
+    PWSTR downloads = nullptr;
+    bool saved = false;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Downloads, KF_FLAG_DEFAULT, nullptr, &downloads)))
+    {
+        const std::filesystem::path folder(downloads);
+        CoTaskMemFree(downloads);
+        SYSTEMTIME now{};
+        GetLocalTime(&now);
+        const auto path = folder / std::format(L"DriveToolkit_Scan_{:04}{:02}{:02}_{:02}{:02}{:02}_{:03}.txt",
+            now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond, now.wMilliseconds);
+        CItem* loaded = nullptr;
+        CProgressDlg(0, CProgressDlg::Flags::NoCancel, GetMainWindow(), [&](CProgressDlg*)
+        {
+            saved = SaveResults(path.native(), GetRootItem());
+            if (saved) loaded = LoadResults(path.native());
+        }).ShowModal();
+        if (loaded) { OpenLoadedScan(loaded, path.native()); return; }
+    }
+    ShowMessageBox(GetMainWindowHandle(), L"Could not save and reopen the scan in Downloads. Use Save scan to choose a location.",
+        L"Save inventory", MB_OK | MB_ICONERROR);
+}
+
+void CWinDirStatModel::VerifyInventory()
+{
+    const auto* newroot = GetRootItem();
+    if (!IsScanSettled() || !newroot || m_snapshotPath.empty()) return;
     size_t checked = 0, changed = 0;
     CProgressDlg(0, CProgressDlg::Flags::NoCancel, GetMainWindow(), [&](CProgressDlg*)
     {
-        newroot = LoadResults(*path);
-        if (!newroot) return;
-
         // A quick, bounded check keeps opening a large saved inventory inexpensive.
         auto entries = newroot->GetChildren() | std::views::reverse;
         std::vector<const CItem*> pending(entries.begin(), entries.end());
@@ -396,7 +436,7 @@ void CWinDirStatModel::OnLoadResults()
             if (!item->IsTypeOrFlag(IT_FILE)) continue;
             auto filename = item->GetPath();
             if (!DriveToolkit::IsFilingListPath(filename)) continue;
-            if (!filename.starts_with(L"\\\\?\\")) filename.insert(0, L"\\\\?\\");
+            filename = item->GetPathLong();
             WIN32_FILE_ATTRIBUTE_DATA current{};
             const auto savedTime = item->GetLastChange();
             ++checked;
@@ -408,14 +448,6 @@ void CWinDirStatModel::OnLoadResults()
         }
     }).ShowModal();
 
-    if (!newroot)
-    {
-        ShowMessageBox(GetMainWindowHandle(), L"DriveToolkit could not open this inventory. Choose a saved CSV, JSON or snapshot TXT file.",
-            L"Open inventory", MB_OK | MB_ICONERROR);
-        return;
-    }
-
-    Get()->OpenLoadedScan(newroot);
     const auto text = std::format(
         L"Opened a saved inventory. Checked {} existing records. {} changed, missing, or inaccessible.\n\n"
         L"New files and unchecked records can differ from the saved view. Refresh from disk now?", checked, changed);

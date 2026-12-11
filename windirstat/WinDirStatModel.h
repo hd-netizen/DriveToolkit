@@ -87,7 +87,10 @@ public:
     void ClearScanState();
     bool ResetScan();
     bool StartScan(const std::wstring& pathSpec);
-    bool OpenLoadedScan(CItem* loadedRoot);
+    bool OpenLoadedScan(CItem* loadedRoot, const std::wstring& filename);
+    const std::wstring& SnapshotPath() const { return m_snapshotPath; }
+    void AutoSaveInventory();
+    void VerifyInventory();
     bool IsLoadedInventory() const noexcept { return m_loadedInventory; }
     void SetScanPathSpec(const std::wstring& pathSpec);
     const std::wstring& GetScanPathSpec() const { return m_scanPathSpec; }
@@ -156,6 +159,8 @@ private:
 
     std::wstring m_scanPathSpec;
     std::wstring m_scanTitle;
+    std::wstring m_snapshotPath;
+    bool m_saveAttempted = false;
     bool m_loadedInventory = false;
 
     CItem* m_rootItem = nullptr; // The very root item

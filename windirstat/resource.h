@@ -475,3 +475,5 @@
 #define _APS_NEXT_SYMED_VALUE           126
 #endif
 #endif
+
+#define IDC_TOOLKIT_AUDIT_EXTENSIONS 3908

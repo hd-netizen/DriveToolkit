@@ -749,7 +749,7 @@ GeneralAuditPlan PlanGeneralAudit(const CItem& root, const GeneralAuditOptions& 
 }
 
 bool ExportGeneralAudit(const CItem& root, const std::wstring& destination, const GeneralAuditOptions& options,
-    const GeneralAuditPlan& audit, CProgressDlg* progress)
+    const GeneralAuditPlan& audit, CProgressDlg* progress, bool snapshot)
 {
     const auto dir = CreateOutputDirectory(destination);
     ReportParts population(dir, "Population_Register.csv", 250000, "stratum,relative_path,logical_bytes,selected");
@@ -778,7 +778,7 @@ bool ExportGeneralAudit(const CItem& root, const std::wstring& destination, cons
     sample.Finish();
     strata.Finish();
     WriteRelativeFilingList(source.native(), (dir / L"Sample_Filing_List.tsv").native(), plan,
-        [progress] { return Cancelled(progress); });
+        [progress] { return Cancelled(progress); }, snapshot);
     if (Cancelled(progress)) return false;
     const std::array methods{"random-percentage", "random-count", "systematic-percentage", "systematic-count"};
     const std::array groups{"none", "parent-folder", "modification-year", "extension", "custom-folders"};

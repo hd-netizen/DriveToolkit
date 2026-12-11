@@ -365,7 +365,7 @@ void CheckTransfer(const std::wstring& fixture)
         const auto copied = DriveToolkit::CopySelection(list.wstring(), destination.wstring(), true,
             [] { return false; }, {}, {offline.wstring()});
         Require(copied.copied == 1 && copied.failed == 0, "snapshot plan copies after reconnecting");
-        Require(ReadBytes((fs::path(copied.outputFolder) / L"Albums/2000/01/photo.jpg").wstring()) == bytes,
+        Require(ReadBytes((fs::path(copied.outputFolder) / L"Albums\\2000\\01\\photo.jpg").wstring()) == bytes,
             "snapshot photo lands at its planned path");
     });
     Test("relative filing list validates root and checks persisted copies", [&]

@@ -86,6 +86,9 @@ private:
     HIMAGELIST m_icons = nullptr, m_states = nullptr, m_largeIcons = nullptr;
     FileList m_main, m_peek;
     CItem* m_root = nullptr;
+    std::array<HWND, 5> m_crumbButtons{};
+    std::array<CItem*, 5> m_crumbFolders{};
+    static LRESULT CALLBACK CheckClick(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
     CItem* m_mainFolder = nullptr;
     CItem* m_peekFolder = nullptr;
     CItem* m_peekFile = nullptr;

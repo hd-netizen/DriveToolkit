@@ -472,7 +472,7 @@ bool CDirStatApp::InitInstance()
     {
         if (CItem* newroot = LoadResults(m_loadFromPath); newroot != nullptr)
         {
-            CWinDirStatModel::Get()->OpenLoadedScan(newroot);
+            CWinDirStatModel::Get()->OpenLoadedScan(newroot, m_loadFromPath);
         }
         return true;
     }

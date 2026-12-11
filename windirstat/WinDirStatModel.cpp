@@ -37,6 +37,8 @@ CWinDirStatModel* CWinDirStatModel::s_singleton = nullptr;
 
 void CWinDirStatModel::ClearScanState()
 {
+    m_snapshotPath.clear();
+    m_saveAttempted = false;
     m_loadedInventory = false;
     CWaitCursor wc;
 
@@ -167,7 +169,7 @@ bool CWinDirStatModel::StartScan(const std::wstring& pathSpec)
     return true;
 }
 
-bool CWinDirStatModel::OpenLoadedScan(CItem* loadedRoot)
+bool CWinDirStatModel::OpenLoadedScan(CItem* loadedRoot, const std::wstring& filename)
 {
     CMainFrame::Get()->ExpandFileTabbedView();
 
@@ -200,6 +202,7 @@ bool CWinDirStatModel::OpenLoadedScan(CItem* loadedRoot)
 
     m_rootItem = loadedRoot;
     m_loadedInventory = true;
+    m_snapshotPath = filename;
     m_zoomItem = m_rootItem;
 
     NotifyPanes(MODEL_CHANGE_NEW_ROOT);

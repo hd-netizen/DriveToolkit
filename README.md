@@ -8,12 +8,11 @@ Download **DriveToolkit-portable-x64.zip** from [GitHub Releases](https://github
 
 ## Scan, select, and copy
 
-1. **Scan** a drive or folder, or open a saved scan. Save the inventory if you want to review it later.
-2. **Select** files and folders in Explorer. Click a row to see it in Folder Peek. Tick its checkbox to include it in the filing list, then export the list as a TSV.
-3. **Copy** by importing the filing list and choosing the original source folder and a destination. DriveToolkit creates a copy job and records verification results in a receipt.
+1. **Start** shows connected drives, their capacity and free space. Choose a drive or folder to scan, or open an existing inventory.
+2. **Analysis** shows the scanned root. A completed scan is saved in Downloads with a timestamp.
+3. **Explorer** reviews the saved inventory. Click a row to peek inside. Tick a checkbox to include it in the filing list. You can check several highlighted rows together, review the checked files, and export a TSV.
+4. **Copy** opens the last filing list. Confirm the source and destination, then review the proposed paths. Keep the folders or flatten folders containing at most one or three selected files. DriveToolkit copies into a new job folder and verifies the files with SHA-256.
 
-## Sample photos
-
-Use the photo sampling view to preview thumbnails and choose a sample by folder layer. Export a filing list that keeps the original layout, retains a chosen number of folder layers, flattens the selection into one folder, or groups it using a pattern such as `Albums/{year}/{month}`. Use **Preview paths** to check the destination layout before exporting. Import that list when you are ready to copy.
+**Audit** creates a filing list from a sample. Choose a folder in the inventory, select random or systematic sampling, and optionally filter by extension. Open the exported list in Copy.
 
 See [Architecture](ARCHITECTURE.md) for file formats and [Testing](TESTING.md) for validation. DriveToolkit builds from `windirstat.sln` with Visual Studio. See [Upstream](UPSTREAM.md) for WinDirStat attribution and [License](LICENSE.md) for GPL terms.

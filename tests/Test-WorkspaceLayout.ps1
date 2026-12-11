@@ -206,9 +206,12 @@ public static class WorkspaceUi {
     Save-WorkspacePreview 'explorer-details.png'
     $photos = [WorkspaceUi]::GetDlgItem($window, 33004)
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33004, $photos)
+    Wait-For { [WorkspaceUi]::IsWindowVisible([WorkspaceUi]::GetDlgItem($window,33023)) -and ![WorkspaceUi]::IsWindowVisible($folderMap) }
+    Save-WorkspacePreview 'audit.png'
+    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33001, [IntPtr]::Zero)
     Wait-For { [WorkspaceUi]::IsWindowVisible($folderMap) }
-    Save-WorkspacePreview 'photo-selection.png'
-    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33004, $photos)
+    Save-WorkspacePreview 'analysis.png'
+    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33002, $selectStep)
     Wait-For { [WorkspaceUi]::IsWindowVisible($details) }
 
     function Send-ListKey([IntPtr]$list, [int]$key) {

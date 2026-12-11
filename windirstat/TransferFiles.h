@@ -71,7 +71,11 @@ struct TransferOptions
     std::wstring reconciliationReport;
     std::wstring resumeJob;
     std::function<void(const TransferTotals&)> overall;
+    unsigned flattenThreshold = 0;
 };
+
+struct FilingPreview { std::wstring root, paths; };
+FilingPreview PreviewFilingList(const std::wstring& file, unsigned threshold);
 
 struct ExpectedSourceFile
 {

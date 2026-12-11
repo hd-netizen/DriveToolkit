@@ -10,6 +10,7 @@
 #include <fstream>
 #include <random>
 #include <map>
+#include <set>
 
 #pragma comment(lib, "ole32.lib")
 
@@ -922,6 +923,60 @@ bool SampleMetadata(std::string_view line)
     return line.starts_with("sample\tfnv1a-path-v1\t");
 }
 
+std::vector<RelativePlanEntry> LayoutEntries(std::istream& list, unsigned threshold, const std::function<bool()>& cancelled)
+{
+    std::vector<RelativePlanEntry> entries;
+    std::map<std::wstring, size_t> counts;
+    auto key = [](const fs::path& path) {
+        auto name = path.native();
+        for (auto& c : name) c = static_cast<wchar_t>(towlower(c));
+        return name;
+    };
+    std::string line;
+    bool complete = false;
+    while (!cancelled() && ReadListLine(list, line))
+    {
+        if (line == FilingListFooter) { complete = true; break; }
+        if (line.empty() || SampleMetadata(line)) continue;
+        auto entry = ParsePlanEntry(line);
+        if (threshold && !entry.directory)
+            for (auto dir = fs::path(entry.layout).parent_path(); !dir.empty(); dir = dir.parent_path()) ++counts[key(dir)];
+        entries.push_back(std::move(entry));
+    }
+    if (cancelled()) return {};
+    if (!complete || ReadListLine(list,line)) Error(ERROR_INVALID_DATA);
+    if (!threshold) return entries;
+    std::set<std::wstring> occupied;
+    for (const auto& entry : entries)
+        for (auto dir = fs::path(entry.layout).parent_path(); !dir.empty(); dir = dir.parent_path())
+            if (counts[key(dir)] > threshold) occupied.insert(key(dir));
+    for (const auto& entry : entries) if (entry.directory) occupied.insert(key(entry.layout));
+    std::erase_if(entries, [&](const auto& entry) {
+        const auto n = counts[key(entry.layout)];
+        return entry.directory && n && n <= threshold;
+    });
+    for (auto& entry : entries)
+    {
+        if (cancelled()) return {};
+        if (entry.directory) continue;
+        const fs::path original(entry.layout);
+        auto dir = original.parent_path();
+        std::wstring prefix;
+        while (!dir.empty() && counts[key(dir)] <= threshold)
+        {
+            prefix = dir.filename().native() + L"_" + prefix;
+            dir = dir.parent_path();
+        }
+        const auto stem = prefix + original.stem().native();
+        auto dest = dir / (stem + original.extension().native());
+        unsigned suffix = 2;
+        while (!occupied.insert(key(dest)).second)
+            dest = dir / (stem + L"_" + std::to_wstring(suffix++) + original.extension().native());
+        entry.layout = dest.native();
+    }
+    return entries;
+}
+
 TransferTotals MeasurePlan(std::istream& plan, const fs::path& root, const fs::path& destination,
     std::wstring_view scope, const std::function<bool()>& cancelled)
 {
@@ -960,6 +1015,29 @@ void ReadJobLine(std::istream& file, std::string& line, std::string_view name)
     if (!ReadListLine(file, line) || !line.starts_with(name)) Error(ERROR_INVALID_DATA, "The saved transfer job is incomplete");
     line.erase(0, name.size());
 }
+}
+
+FilingPreview PreviewFilingList(const std::wstring& file, unsigned threshold)
+{
+    FilingPreview result;
+    std::ifstream stream(fs::path(file), std::ios::binary);
+    std::string header, line;
+    if (!ReadListLine(stream,header)) Error(ERROR_INVALID_DATA);
+    if (header.starts_with("\xef\xbb\xbf")) header.erase(0,3);
+    if (header == FilingListHeader)
+    {
+        if (threshold) Error(ERROR_NOT_SUPPORTED, "Flattening requires a relative filing list");
+        while (ReadListLine(stream,line) && line != FilingListFooter)
+            result.paths += DecodeLine(line) + L"\r\n";
+        return result;
+    }
+    if (header != SnapshotFilingListHeader && header != IdentityFilingListHeader && header != RelativeFilingListHeader)
+        Error(ERROR_INVALID_DATA);
+    if (!ReadListLine(stream,line) || !line.starts_with("root\t")) Error(ERROR_INVALID_DATA);
+    if (header == SnapshotFilingListHeader) result.root = DecodeLine(std::string_view(line).substr(5));
+    for (const auto& entry : LayoutEntries(stream,threshold,[]{return false;}))
+        result.paths += entry.layout + (entry.directory ? L"\\\r\n" : L"\r\n");
+    return result;
 }
 
 TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring& destinationPath,
@@ -1133,6 +1211,8 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
         jobIdentity = GetJobIdentity(*jobPin);
         const bool persistent = !sourceIdentity.empty() && !destinationIdentity.empty() && !jobIdentity.empty() &&
             (!fromFilingList || relativeList);
+        if (options.flattenThreshold && (!persistent || !relativeList))
+            Error(ERROR_NOT_SUPPORTED, "Flattening requires a relative list and a destination with stable file identities");
         if (persistent)
         {
             jobLock.emplace(CloseHandle, CreateFileW((job / L"Job.lock").c_str(), GENERIC_READ, 0, nullptr,
@@ -1207,7 +1287,12 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
                     plan << IdentityFilingListHeader << '\n' << RootMetadata(root, rootPins.back()) << '\n';
                     if (fromFilingList)
                     {
-                        while (!cancelled() && ReadListLine(list, line) && line != FilingListFooter)
+                        if (options.flattenThreshold)
+                        {
+                            for (const auto& entry : LayoutEntries(list, options.flattenThreshold, cancelled))
+                                WritePlanRow(plan, entry.source, entry.layout, entry.directory);
+                        }
+                        else while (!cancelled() && ReadListLine(list, line) && line != FilingListFooter)
                             plan << line << '\n';
                     }
                     else if (options.plan)

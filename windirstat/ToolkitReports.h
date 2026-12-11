@@ -50,7 +50,7 @@ struct GeneralAuditPlan
 GeneralAuditPlan PlanGeneralAudit(const CItem& root, const GeneralAuditOptions& options,
     const std::function<bool(const CItem&)>& selected, CProgressDlg* progress);
 bool ExportGeneralAudit(const CItem& root, const std::wstring& destination, const GeneralAuditOptions& options,
-    const GeneralAuditPlan& audit, CProgressDlg* progress);
+    const GeneralAuditPlan& audit, CProgressDlg* progress, bool snapshot = false);
 bool ExportSnapshotComparison(const CItem& current, const std::wstring& baseline, const std::wstring& destination,
     CProgressDlg* progress);
 
