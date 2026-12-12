@@ -97,6 +97,9 @@ public static class WorkspaceUi {
         if ($details) {
             Write-Host "details=$([WorkspaceUi]::IsWindowVisible($details)) tree=$([WorkspaceUi]::IsWindowVisible($tree)) peek=$([WorkspaceUi]::IsWindowVisible($peek)) rows=$(Get-RowCount $details)/$(Get-RowCount $peek) breadcrumb=$(Get-ControlText $breadcrumb)"
             Save-WorkspacePreview 'failed-layout.png'
+            $active = [WorkspaceUi]::GetLastActivePopup($window)
+            Write-Host "Active popup $(Get-ControlText $active)"
+            if ($active -ne $window) { Save-WorkspacePreview 'failed-dialog.png' $active }
         }
         throw "Timed out waiting for layout: $condition"
     }
@@ -339,16 +342,17 @@ public static class WorkspaceUi {
     if ($plan -notmatch '2,?048 files' -or $plan -notmatch '2.*MiB') { throw "Wrong confirmation plan $plan" }
     Save-WorkspacePreview 'copy-confirm.png' $dialog
     [void][WorkspaceUi]::PostMessage($dialog,0x0111,[IntPtr]1236,[WorkspaceUi]::GetDlgItem($dialog,1236))
-    Wait-For { (Get-ControlText ([WorkspaceUi]::GetDlgItem($dialog,2))) -in 'Stop','Close' }
+    Wait-For { (Get-ControlText ([WorkspaceUi]::GetDlgItem($dialog,2))) -eq 'Stop' -or (Get-ControlText ([WorkspaceUi]::GetDlgItem($dialog,1))) -eq 'Close' }
     Start-Sleep -Milliseconds 400
     Save-WorkspacePreview 'copy-progress.png' $dialog
     for ($wait = 0; $wait -lt 900; ++$wait) {
-        if ((Get-ControlText ([WorkspaceUi]::GetDlgItem($dialog,2))) -eq 'Close') { break }
+        if ((Get-ControlText ([WorkspaceUi]::GetDlgItem($dialog,1))) -eq 'Close') { break }
         Start-Sleep -Milliseconds 100
     }
     if ($wait -eq 900) { throw 'The copy window did not reach completion.' }
     Save-WorkspacePreview 'copy-finished.png' $dialog
-    [void][WorkspaceUi]::PostMessage($dialog,0x0111,[IntPtr]2,[WorkspaceUi]::GetDlgItem($dialog,2))
+    [void][WorkspaceUi]::PostMessage([WorkspaceUi]::GetDlgItem($dialog,1),0x00F5,[IntPtr]::Zero,[IntPtr]::Zero)
+    Wait-For { ![WorkspaceUi]::IsWindowVisible($dialog) }
     Wait-For { [WorkspaceUi]::IsWindowEnabled($window) }
     if (@(Get-ChildItem $filingDestination -Recurse -Filter 'Entry-*.dat').Count -ne 2048) { throw 'Incorrect number of copied files.' }
     [void][WorkspaceUi]::PostMessage($window,0x0111,[IntPtr]33002,$selectStep)

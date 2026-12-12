@@ -467,6 +467,7 @@ void CMainFrame::SelectWorkspace(UINT page)
     if (page == Audit) RefreshSample();
     RefreshWorkspace();
     UpdateLayout();
+    UpdatePaneText();
 }
 
 void CMainFrame::ShowQuickActions()
@@ -1529,8 +1530,14 @@ void CMainFrame::RunTransfer(bool verifyOnly, const std::wstring& resumeJob)
         text += L"\n\nThe retry list could not be completed.";
     if (!logged) text += L"\n\nCould not write the portable log.";
     RefreshWorkspace();
-    if (logged && !report.failed && !report.cancelled && !report.capacityBlocked && !report.unverified &&
-        report.receiptComplete && report.historyComplete) return;
+    if (!report.failed && !report.cancelled && !report.capacityBlocked && !report.unverified)
+    {
+        m_copyStatus = FormatCount(report.copied) + L" verified · " + FormatBytes(report.totals.verifiedBytes);
+        if (!logged) m_copyStatus += L" · Log unavailable";
+        if (!report.receiptComplete || !report.historyComplete) m_copyStatus += L" · Incomplete records";
+        UpdatePaneText();
+        return;
+    }
     ShowMessageBox(Handle(), text, L"Copy results", MB_OK | (report.failed || report.cancelled || report.capacityBlocked || report.unverified ? MB_ICONWARNING : MB_ICONINFORMATION));
 }
 
@@ -1690,6 +1697,7 @@ void CMainFrame::RefreshWorkspace()
         m_visualizationPane->Invalidate(false);
         m_folderGraph.Invalidate(false);
     }
+    UpdatePaneText();
     ::InvalidateRect(Handle(), &m_workspace, FALSE);
 }
 
@@ -1908,7 +1916,8 @@ void CMainFrame::UpdatePaneText()
     CClientDC dc(this);
     const GdiObjectSelection selectFont(&dc,GetAppFont(m_hWnd));
     SetStatusPaneText(dc,CStatusBar::PaneId::Idle,status);
-    SetStatusPaneText(dc,CStatusBar::PaneId::Size,summary,100);
+    SetStatusPaneText(dc,CStatusBar::PaneId::Size,summary,150);
+    m_wndStatusBar.SetPaneText(CStatusBar::PaneId::Ram,L"",0);
     LayoutProgress();
 }
 

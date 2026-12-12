@@ -474,7 +474,7 @@ void CMainFrame::SetStatusPaneText(const CDC& cdc, const CStatusBar::PaneId pane
 {
     // set status path width and then set text
     const auto cx = cdc.GetTextExtent(text).cx;
-    m_wndStatusBar.SetPaneText(pane, text, std::max(static_cast<int>(cx), ScaleForDpi(minWidth)));
+    m_wndStatusBar.SetPaneText(pane, text, std::max(static_cast<int>(cx) + ScaleForDpi(20), ScaleForDpi(minWidth)));
 }
 
 int CMainFrame::OnCreate(const LPCREATESTRUCT lpCreateStruct)

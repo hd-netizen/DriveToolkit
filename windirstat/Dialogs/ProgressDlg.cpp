@@ -275,14 +275,23 @@ void CProgressDlg::UpdateDisplay()
         UpdateCopyClock(paused,verified,bytes,partial);
         if (!m_startedAt)
         {
-            m_messageCtrl.SetText(ready ? L"Ready to copy into a new job folder" : L"Reading file sizes…");
+            m_messageCtrl.SetText(ready ? L"Ready to copy and verify" : L"Reading file sizes…");
             return;
         }
     }
 
     // Work without a total shows the generic message over a marquee
     std::wstring progressText;
-    if (total == 0)
+    if (!m_source.empty() && files)
+    {
+        const double partial = verifying.has_value() ? (current + (*verifying ? double(total) : 0.0))/2 : 0;
+        const double fraction = bytes ? (verified+partial)/bytes : double(attempted)/files;
+        m_progressCtrl.SetMarquee(false,0);
+        m_progressCtrl.ModifyStyle(PBS_MARQUEE,0);
+        m_progressCtrl.SetPos(static_cast<int>(std::clamp(fraction*100,0.0,99.0)));
+        progressText = L"Preparing files…";
+    }
+    else if (total == 0)
     {
         if (m_progressCtrl.ModifyStyle(0, PBS_MARQUEE)) m_progressCtrl.SetMarquee(true, 30);
         m_progressCtrl.Invalidate(false);
@@ -381,7 +390,9 @@ void CProgressDlg::OnOK()
         m_progressCtrl.ModifyStyle(PBS_MARQUEE,0);
         m_progressCtrl.SetPos(m_success ? 100 : 0);
         m_messageCtrl.SetText(m_result);
+        GetDlgItem(33409).SetText(L"Verification finished. Close to return to the filing list.");
         GetDlgItem(IDC_TOOLKIT_TRANSFER_PAUSE).ShowWindow(SW_HIDE);
+        ::SetWindowLongPtrW(m_cancelButton.Handle(),GWLP_ID,IDOK);
         m_cancelButton.SetText(L"Close");
         return;
     }
