@@ -536,6 +536,19 @@ void CheckTransfer(const std::wstring& fixture)
             {.resumeJob=first.outputFolder,.cleanCompletedJob=true});
         Require(done.failed==0&&done.finalized&&done.cleanupComplete&&!fs::exists(job/L".DriveToolkit-state"),"resume finalizes and removes interrupted scratch");
     });
+    Test("cleanup retains unknown files in a job state directory", [&]
+    {
+        const auto destination=target/L"clean-unknown";fs::create_directory(destination);
+        bool stop=false;
+        const auto first=DriveToolkit::CopySelection(source.wstring(),destination.wstring(),false,[&]{return stop;},
+            [&](bool,auto,auto){stop=true;},{.cleanCompletedJob=true});
+        const auto state=fs::path(first.outputFolder)/L".DriveToolkit-state";
+        const auto unknown=state/L"user-notes.txt";
+        WriteBytes(unknown.wstring(),bytes);
+        const auto done=DriveToolkit::CopySelection(source.wstring(),destination.wstring(),false,[]{return false;},{},
+            {.resumeJob=first.outputFolder,.cleanCompletedJob=true});
+        Require(done.finalized&&!done.cleanupComplete&&ReadBytes(unknown.wstring())==bytes,"unrecognized state content is preserved");
+    });
     Test("sample plan survives cancellation and can be imported", [&]
     {
         const auto destination = target / L"sample-plan";

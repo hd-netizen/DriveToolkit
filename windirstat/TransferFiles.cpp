@@ -664,6 +664,15 @@ public:
         }
     }
 
+    void CheckReservedLayout(const fs::path& relative) const
+    {
+        if(stateRoot.empty()||relative.empty()) return;
+        const auto first=relative.begin()->native();
+        if(CompareStringOrdinal(first.c_str(),-1,StateFolder.data(),-1,TRUE)==CSTR_EQUAL||
+            CompareStringOrdinal(first.c_str(),-1,CopiedManifest.data(),-1,TRUE)==CSTR_EQUAL)
+            Error(ERROR_INVALID_NAME,"Destination path is reserved for DriveToolkit records");
+    }
+
     void CopyListedFile(std::wstring_view path, const fs::path& destination,
         std::wstring_view scope, std::wstring_view layout = {}, bool directory = false, bool verifyOnly = false)
     {
@@ -679,13 +688,7 @@ public:
         const auto fallback = plain.starts_with(L"\\\\") ? fs::path(plain.substr(2)) :
             fs::path(std::wstring(1, static_cast<wchar_t>(towupper(plain.front())))) / plain.substr(3);
         const auto relative = layout.empty() ? fallback : fs::path(layout);
-        if(!stateRoot.empty()&&!verifyOnly)
-        {
-            const auto first=relative.begin()->native();
-            if(CompareStringOrdinal(first.c_str(),-1,StateFolder.data(),-1,TRUE)==CSTR_EQUAL||
-                CompareStringOrdinal(first.c_str(),-1,CopiedManifest.data(),-1,TRUE)==CSTR_EQUAL)
-                Error(ERROR_INVALID_NAME,"Destination path is reserved for DriveToolkit records");
-        }
+        if(!verifyOnly) CheckReservedLayout(relative);
         auto [request, inserted] = outputs.try_emplace(relative.native(), source.native(), directory);
         if (!inserted)
         {
@@ -749,6 +752,7 @@ public:
 
     void CopyFolder(const fs::path& source, const fs::path& jobPath, const fs::path& name, HANDLE job)
     {
+        CheckReservedLayout(name);
         MakeDirectory(jobPath / name);
         WalkSource(source, job, [&](const fs::path& path, bool directory)
         {
@@ -1609,7 +1613,7 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
                 transfer.Failure(destination.native(), ERROR_DISK_FULL);
             }
         }
-        if (!result.capacityBlocked && !container.empty() && !cancelled()) MakeDirectory(job / container);
+        if (!result.capacityBlocked && !container.empty() && !cancelled()) { transfer.CheckReservedLayout(fs::path(container)); MakeDirectory(job / container); }
     }
     if (!result.capacityBlocked && (fromFilingList || !result.transferPlanPath.empty() || sample) && !cancelled())
     {

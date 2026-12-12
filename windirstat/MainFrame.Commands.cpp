@@ -1562,7 +1562,7 @@ void CMainFrame::RunTransfer(bool verifyOnly, const std::wstring& resumeJob)
             if (!verifyOnly)
                 progress->FinishCopy(std::format(L"{} copied and verified   ·   {} failed   ·   {} unverified",
                     FormatCount(report.copied),FormatCount(report.failed),FormatCount(report.unverified)),
-                    !report.failed && !report.unverified && !report.capacityBlocked && !report.cancelled);
+                    !report.failed && !report.unverified && !report.capacityBlocked && !report.cancelled && report.finalized && report.cleanupComplete);
         }
         catch (const std::exception& failure) { error = Localization::ConvertToWideString(failure.what()); }
     });
