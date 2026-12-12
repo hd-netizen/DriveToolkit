@@ -256,6 +256,7 @@ public:
     std::vector<std::wstring> m_extensions;
     std::wstring m_beforeLabel, m_afterLabel;
     bool m_comparePhotos = false;
+    std::vector<std::wstring> m_beforePhotos, m_afterPhotos;
     void RefreshSample();
     void SaveSample();
     void CompareSample(std::vector<std::filesystem::path>& before, std::vector<std::filesystem::path>& after,

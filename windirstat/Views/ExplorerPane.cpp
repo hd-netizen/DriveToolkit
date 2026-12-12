@@ -520,6 +520,7 @@ void CExplorerPane::LayoutPath(bool peek, int left, int top, int width)
         m_crumbFolders[base+i] = folder;
         auto name = folder ? FolderLabel(*folder) : std::wstring(L"…");
         for (auto pos = name.find(L'&'); pos != name.npos; pos = name.find(L'&',pos+2)) name.insert(pos,1,L'&');
+        if (!i && folder) name = L"▣   " + name;
         if (i+1 < count) name += L"   ›";
         SetWindowTextW(button, name.c_str());
         const int desired = folder ? ScaleForDpi(28 + 8 * static_cast<int>(name.size())) : ScaleForDpi(38);
@@ -1395,7 +1396,8 @@ void CExplorerPane::LoadBasket()
 
 void CExplorerPane::PopulatePreview(HWND tree, const std::vector<std::filesystem::path>& paths, const wchar_t* emptyText) const
 {
-    ::SendMessageW(tree,WM_SETREDRAW,FALSE,0);
+    const bool visible = (::GetWindowLongPtrW(tree,GWL_STYLE) & WS_VISIBLE) != 0;
+    if (visible) ::SendMessageW(tree,WM_SETREDRAW,FALSE,0);
     TreeView_DeleteAllItems(tree);
     TreeView_SetImageList(tree, m_icons, TVSIL_NORMAL);
     TreeView_SetItemHeight(tree, ScaleForDpi(24));
@@ -1434,7 +1436,7 @@ void CExplorerPane::PopulatePreview(HWND tree, const std::vector<std::filesystem
     for (const auto& [path,node] : folders)
         if (paths.size() <= 500 || !path.has_parent_path()) TreeView_Expand(tree,node,TVE_EXPAND);
     TreeView_SelectSetFirstVisible(tree,TreeView_GetRoot(tree));
-    ::SendMessageW(tree,WM_SETREDRAW,TRUE,0);
+    if (visible) ::SendMessageW(tree,WM_SETREDRAW,TRUE,0);
     ::InvalidateRect(tree,nullptr,TRUE);
 }
 
@@ -1463,6 +1465,7 @@ void CExplorerPane::ShowSelection()
         }
     }
     std::ranges::sort(paths);
+    paths.erase(std::unique(paths.begin(),paths.end()),paths.end());
     m_reviewing = true;
     ::KillTimer(Handle(), SearchTimer);
     m_searching = m_searchDebounced = false;
@@ -1817,6 +1820,28 @@ MessageResult CExplorerPane::OnNotify(WPARAM wParam, LPARAM lParam)
 {
     if (!lParam) return {};
     const auto* info = reinterpret_cast<NMHDR*>(lParam);
+    if (info->code == NM_CUSTOMDRAW && info->idFrom >= 33310 && info->idFrom < 33326 &&
+        !DarkMode::IsHighContrastActive())
+    {
+        const auto& draw = *reinterpret_cast<const NMCUSTOMDRAW*>(lParam);
+        if (draw.dwDrawStage != CDDS_PREPAINT) return CDRF_DODEFAULT;
+        const bool hot = (draw.uItemState & (CDIS_HOT | CDIS_SELECTED)) != 0;
+        const bool dark = DarkMode::IsDarkModeActive();
+        const CBrush face(hot ? (dark ? RGB(42,79,112) : RGB(210,231,250)) :
+            (dark ? RGB(43,46,51) : RGB(242,246,250)));
+        RECT box = draw.rc;
+        FillRect(draw.hdc,&box,face);
+        const auto saved = SaveDC(draw.hdc);
+        const GdiObjectSelection font(draw.hdc,GetAppFont(info->hwndFrom));
+        SetBkMode(draw.hdc,TRANSPARENT);
+        SetTextColor(draw.hdc,DarkMode::Color(DarkMode::ColorRole::WindowText));
+        if (draw.uItemState & CDIS_FOCUS) DrawFocusRect(draw.hdc,&box);
+        InflateRect(&box,-ScaleForDpi(5),0);
+        DrawTextW(draw.hdc,Text(info->hwndFrom).c_str(),-1,&box,
+            DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_END_ELLIPSIS | DT_HIDEPREFIX);
+        RestoreDC(draw.hdc,saved);
+        return CDRF_SKIPDEFAULT;
+    }
     if (info->hwndFrom == ListView_GetHeader(m_main.window))
     {
         if (info->code == HDN_ENDTRACKW || info->code == HDN_ENDDRAG)
@@ -1836,39 +1861,38 @@ MessageResult CExplorerPane::OnNotify(WPARAM wParam, LPARAM lParam)
     if (m_mode == 3) return LiveNotify(info, lParam);
     const bool right = window == m_peek.window;
     auto& list = right ? m_peek : m_main;
-    if (info->code == NM_CUSTOMDRAW)
+    if (info->code == NM_CUSTOMDRAW && window != m_gallery && !DarkMode::IsHighContrastActive())
     {
-        auto* draw = reinterpret_cast<NMLVCUSTOMDRAW*>(lParam);
-        if (draw->nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
-        if (draw->nmcd.dwDrawStage == CDDS_ITEMPREPAINT)
+        const auto& draw = *reinterpret_cast<const NMCUSTOMDRAW*>(lParam);
+        if (draw.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYPOSTPAINT;
+        if (draw.dwDrawStage != CDDS_POSTPAINT || !list.folder || !list.folder->GetSizeLogical())
+            return CDRF_DODEFAULT;
+        // Paint just the visible size cells after the themed list has filled its rows.
+        const int first = ListView_GetTopIndex(window);
+        const int stop = std::min(static_cast<int>(list.rows.size()), first + ListView_GetCountPerPage(window) + 1);
+        const auto dc = draw.hdc;
+        const auto saved = SaveDC(dc);
+        const GdiObjectSelection font(dc,GetAppFont(window));
+        SetBkMode(dc,TRANSPARENT);
+        SetTextColor(dc,DarkMode::Color(DarkMode::ColorRole::WindowText));
+        const CBrush background(DarkMode::Color(DarkMode::ColorRole::Window));
+        const CBrush fill(DarkMode::IsDarkModeActive() ? RGB(35,78,121) : RGB(195,224,250));
+        for (int index = first; index >= 0 && index < stop; ++index)
         {
-            if (window != m_gallery) return CDRF_NOTIFYSUBITEMDRAW;
-        }
-        if (draw->nmcd.dwDrawStage == (CDDS_ITEMPREPAINT | CDDS_SUBITEM) && draw->iSubItem == 1)
-        {
-            const auto index = draw->nmcd.dwItemSpec;
-            if (index >= list.rows.size() || !list.folder || !list.folder->GetSizeLogical() ||
-                (draw->nmcd.uItemState & CDIS_SELECTED) || DarkMode::IsHighContrastActive()) return CDRF_DODEFAULT;
+            if (ListView_GetItemState(window,index,LVIS_SELECTED)) continue;
             RECT box{};
-            if (!ListView_GetSubItemRect(window, static_cast<int>(index), 1, LVIR_BOUNDS, &box)) return CDRF_DODEFAULT;
+            if (!ListView_GetSubItemRect(window,index,1,LVIR_BOUNDS,&box) || box.right <= box.left) continue;
             const auto size = list.rows[index]->GetSizeLogical();
             const double share = std::clamp(static_cast<double>(size) / list.folder->GetSizeLogical(),0.0,1.0);
-            const auto dc = draw->nmcd.hdc;
-            const CBrush background(DarkMode::Color(DarkMode::ColorRole::Window));
             FillRect(dc,&box,background);
-            InflateRect(&box,-3,-1);
+            InflateRect(&box,-3,-2);
             auto bar = box;
-            bar.right = bar.left + static_cast<LONG>((box.right - box.left) * share);
-            const CBrush fill(DarkMode::IsDarkModeActive() ? RGB(34,70,108) : RGB(210,230,249));
-            FillRect(dc,&bar,fill);
-            const auto saved = SaveDC(dc);
-            SetBkMode(dc,TRANSPARENT);
-            SetTextColor(dc,DarkMode::Color(DarkMode::ColorRole::WindowText));
+            bar.right = bar.left + static_cast<LONG>((box.right-box.left)*share);
+            if (bar.right > bar.left) FillRect(dc,&bar,fill);
             box.right -= ScaleForDpi(3);
-            DrawTextW(dc, FileSizeLabel(size).c_str(), -1, &box, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
-            RestoreDC(dc,saved);
-            return CDRF_SKIPDEFAULT;
+            DrawTextW(dc,FileSizeLabel(size).c_str(),-1,&box,DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
         }
+        RestoreDC(dc,saved);
         return CDRF_DODEFAULT;
     }
     if (info->code == LVN_GETDISPINFOW)

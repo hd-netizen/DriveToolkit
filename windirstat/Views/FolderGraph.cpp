@@ -520,7 +520,10 @@ void CFolderGraph::DrawOutline(HDC dc, const CRect& area, const CItem* root)
         }
         SetTextColor(dc, subtle);
         const GdiObjectSelection font(dc, &detail);
-        auto summary = std::format(L"{} folders   ·   {} files", FormatCount(row.item->GetFoldersCount()), FormatCount(row.item->GetFilesCount()));
+        const auto folders = row.item->GetFoldersCount();
+        const auto files = row.item->GetFilesCount();
+        auto summary = std::format(L"{} {}   ·   {} {}", FormatCount(folders), folders == 1 ? L"folder" : L"folders",
+            FormatCount(files), files == 1 ? L"file" : L"files");
         if (row.omitted) summary += std::format(L"   ·   {} more subfolders", FormatCount(row.omitted));
         DrawTextW(dc, summary.c_str(), -1, &stats, flags);
         DrawTextW(dc, FormatBytes(row.item->GetSizeLogical()).c_str(), -1, &size, flags | DT_RIGHT);
@@ -779,6 +782,16 @@ void CFolderGraph::OnLButtonDown(UINT keys, CPoint pt)
     {
         const int inset = ScaleForDpi(12);
         const int pitch = ScaleForDpi(58);
+        if (pt.x >= GetClientRect().right - 2*inset)
+        {
+            const int height = GetClientRect().Height();
+            const int page = std::max(1,(height-inset)/pitch);
+            const int track = std::max(1,height-2*inset);
+            m_firstRow = MulDiv(std::clamp(int(pt.y)-inset,0,track),
+                std::max(0,static_cast<int>(m_outline.size())-page),track);
+            Invalidate(false);
+            return;
+        }
         if (pt.y < inset || (pt.y - inset) % pitch >= pitch - ScaleForDpi(6)) return;
         const auto index = m_firstRow + (pt.y - inset) / pitch;
         if (index >= static_cast<int>(m_outline.size()) || !m_outline[index].expandable) return;

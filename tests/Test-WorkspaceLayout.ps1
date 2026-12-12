@@ -237,6 +237,10 @@ public static class WorkspaceUi {
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33011, [WorkspaceUi]::GetDlgItem($window,33011))
     Wait-For { [WorkspaceUi]::IsWindowVisible($folderMap) }
     Save-WorkspacePreview 'photo-selection.png'
+    [void][WorkspaceUi]::PostMessage($window,0x0111,[IntPtr]33023,[WorkspaceUi]::GetDlgItem($window,33023))
+    Wait-For { [WorkspaceUi]::IsWindowVisible($pane) -and ![WorkspaceUi]::IsWindowVisible($folderMap) -and [int][WorkspaceUi]::Message($pane,0x1105,[IntPtr]::Zero,[IntPtr]::Zero) -eq 1 }
+    Start-Sleep -Milliseconds 500
+    Save-WorkspacePreview 'photo-comparison.png'
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33001, [IntPtr]::Zero)
     Wait-For { [WorkspaceUi]::IsWindowVisible($folderMap) }
     Save-WorkspacePreview 'analysis.png'

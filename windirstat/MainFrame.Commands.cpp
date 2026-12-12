@@ -398,7 +398,7 @@ void CMainFrame::LayoutClient(const CRect& client)
     }
     if (files) put(m_importButton, right - ScaleForDpi(135), top + ScaleForDpi(65), ScaleForDpi(135), true);
     if (photos) put(m_layoutButton,m_photoWorkspace ? x : x+3*(w+gap),y,w,true);
-    const int half = (available-gap)/2, treeTop = top + ScaleForDpi(188);
+    const int half = (available-gap)/2, treeTop = top + ScaleForDpi(m_comparePhotos ? 254 : 188);
     const auto treeFlags = position | (photos && (!m_photoWorkspace || m_comparePhotos) ? SWP_SHOWWINDOW : SWP_HIDEWINDOW);
     const int height = std::max(1,int(client.bottom)-treeTop-pad);
     m_beforeTree.SetWindowPos(nullptr,x,treeTop,half,height,treeFlags);
@@ -1098,8 +1098,8 @@ void CMainFrame::RunGeneralAudit()
 void CMainFrame::CompareSample(std::vector<std::filesystem::path>& before, std::vector<std::filesystem::path>& after,
     uint64_t sourceBytes, uint64_t sampledBytes)
 {
-    m_beforeLabel = std::format(L"Before    {} files   ·   {}", FormatCount(before.size()), FormatBytes(sourceBytes));
-    m_afterLabel = std::format(L"After    {} files   ·   {}", FormatCount(after.size()), FormatBytes(sampledBytes));
+    m_beforeLabel = std::format(L"Before    {} {}   ·   {}", FormatCount(before.size()), before.size() == 1 ? L"file" : L"files", FormatBytes(sourceBytes));
+    m_afterLabel = std::format(L"After    {} {}   ·   {}", FormatCount(after.size()), after.size() == 1 ? L"file" : L"files", FormatBytes(sampledBytes));
     std::ranges::sort(before);
     std::ranges::sort(after);
     m_explorer.PopulatePreview(m_beforeTree.Handle(),before,L"No matching files");
@@ -1176,6 +1176,7 @@ void CMainFrame::ExportPhotoFilingList(bool preview)
     const auto* auditRoot = IsAuditReady() ? m_folderGraph.Scope() : nullptr;
     if (!auditRoot) return;
     const auto folder = auditRoot->GetPath();
+    std::vector<std::wstring> originals, sampled;
     std::wstring path;
     std::vector<std::filesystem::path> before, after;
     uint64_t sourceBytes = 0, sampledBytes = 0;
@@ -1210,11 +1211,13 @@ void CMainFrame::ExportPhotoFilingList(bool preview)
                         {
                             before.emplace_back(fs::path(photo->GetPath()).lexically_relative(folder));
                             sourceBytes += photo->GetSizeLogical();
+                            if (originals.size() < 8) originals.push_back(photo->GetPath());
                         }
                     const auto selected = m_folderGraph.AuditImages(*current, rates.contains(rateLayer) ? rates.at(rateLayer) : 100);
                     for (const auto* file : selected)
                     {
                         sampledBytes += file->GetSizeLogical();
+                        if (preview && sampled.size() < 8) sampled.push_back(file->GetPath());
                         const auto relative = fs::path(file->GetPath()).lexically_relative(folder);
                         fs::path output;
                         int kept = 0;
@@ -1267,6 +1270,8 @@ void CMainFrame::ExportPhotoFilingList(bool preview)
     if (!error.empty()) ShowMessageBox(Handle(), error, L"Photo filing list failed", MB_OK | MB_ICONERROR);
     else if (preview)
     {
+        m_beforePhotos = std::move(originals);
+        m_afterPhotos = std::move(sampled);
         m_comparePhotos = true;
         CompareSample(before,after,sourceBytes,sampledBytes);
     }
@@ -1751,6 +1756,25 @@ void CMainFrame::OnWorkspacePaint()
         if (!m_photoWorkspace || m_comparePhotos)
         {
             const int half = (right-x-gap)/2;
+            if (m_comparePhotos)
+            {
+                const auto strip = [&](int left,const std::vector<std::wstring>& photos) {
+                    const int size = ScaleForDpi(58);
+                    int offset = 0;
+                    for (const auto& path : photos)
+                    {
+                        if (offset+size > half) break;
+                        if (const auto picture = m_folderGraph.Thumbnail(path))
+                        {
+                            Gdiplus::Graphics graphics(hdc);
+                            graphics.DrawImage(picture.get(),left+offset,top+ScaleForDpi(186),size,size);
+                        }
+                        offset += size+gap;
+                    }
+                };
+                strip(x,m_beforePhotos);
+                strip(x+half+gap,m_afterPhotos);
+            }
             DrawWorkspaceText(hdc,CRect(x,top+ScaleForDpi(151),x+half,top+ScaleForDpi(184)),m_beforeLabel,text);
             DrawWorkspaceText(hdc,CRect(x+half+gap,top+ScaleForDpi(151),right,top+ScaleForDpi(184)),m_afterLabel,text);
         }
