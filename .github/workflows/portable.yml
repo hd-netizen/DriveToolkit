@@ -111,7 +111,11 @@ jobs:
           }
           $source = 'https://github.com/ArtifexSoftware/ghostpdl-downloads/releases/download/gs10081/ghostscript-10.08.1.tar.xz'
           @("Ghostscript 10.08.1, Copyright Artifex Software, Inc.", "GNU AGPL v3; unmodified upstream binary.", "Complete corresponding source: $source", "SHA-256 d0fd005b1c4bdefdc7f4810c944854475579cd0d64dfdb4aca45203d8744eca8", "License: https://www.gnu.org/licenses/agpl-3.0.html") | Set-Content package/tools/ghostscript/SOURCE.txt
-          Invoke-WebRequest 'https://www.gnu.org/licenses/agpl-3.0.txt' -OutFile package/tools/ghostscript/AGPL-3.0.txt
+          # Bundle the verbatim GNU licence without a separate network dependency.
+          $license = [IO.File]::ReadAllText((Resolve-Path 'setup/licenses/AGPL-3.0.txt').Path).Replace("`r`n","`n")
+          $licensePath = Join-Path $PWD 'package/tools/ghostscript/AGPL-3.0.txt'
+          [IO.File]::WriteAllText($licensePath, $license, [Text.UTF8Encoding]::new($false))
+          if ((Get-FileHash -LiteralPath $licensePath -Algorithm SHA256).Hash.ToLowerInvariant() -ne '0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0') { throw 'Ghostscript licence checksum mismatch' }
           & ./package/tools/ghostscript/bin/gswin64c.exe --version
           if ($LASTEXITCODE -ne 0) { throw 'Ghostscript engine cannot start' }
       - name: Exercise local PDF and Downloads utilities
