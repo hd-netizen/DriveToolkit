@@ -6,6 +6,7 @@
 
 #include "pch.h"
 #include "CsvLoader.h"
+#include "ToolkitReports.h"
 #include "FinderMtp.h"
 #include "FinderWsl.h"
 #include "StorageSource.h"
@@ -520,7 +521,8 @@ static CItem* LoadResultsJson(std::ifstream& reader)
     return newroot;
 }
 
-static constexpr std::string_view ScanHeader = "Type\tPath\tBytes\tDiskBytes\tModifiedUTC\tFlags\tStatus";
+static constexpr std::string_view ScanHeader = "Type\tPath\tBytes\tDiskBytes\tModifiedUTC\tFlags\tExtension\tCategory\tDirectFiles\tDirectFolders\tTotalFiles\tTotalFolders\tStatus";
+static constexpr std::string_view CompactScanHeader = "Type\tPath\tBytes\tDiskBytes\tModifiedUTC\tFlags\tStatus";
 static constexpr std::string_view ScanEnd = "DriveToolkit Scan End";
 static bool IsScanTsv(const std::wstring& path)
 {
@@ -544,7 +546,8 @@ static CItem* LoadScanTsv(std::ifstream& reader)
     CItem* root = nullptr;
     std::unordered_map<std::wstring, CItem*, string_hash, std::equal_to<>> parents;
     std::string line;
-    if (!std::getline(reader, line) || line != ScanHeader) return nullptr;
+    if (!std::getline(reader, line) || (line != ScanHeader && line != CompactScanHeader)) return nullptr;
+    const size_t width = line == ScanHeader ? 13 : 7;
     while (std::getline(reader, line))
     {
         if (line == ScanEnd && root && reader.peek() == EOF && !reader.bad())
@@ -558,15 +561,17 @@ static CItem* LoadScanTsv(std::ifstream& reader)
             static_cast<int>(line.size()), row.data(), static_cast<int>(row.size()));
         if (!n) break;
         row.resize(n);
-        std::array<std::wstring_view, 7> fields{};
+        std::array<std::wstring_view, 13> fields{};
         size_t count = 0;
         for (auto part : row | std::views::split(L'\t'))
         {
             if (count == fields.size()) { count = 0; break; }
             fields[count++] = std::wstring_view(part.begin(), part.end());
         }
-        if (count != fields.size()) break;
-        const auto& [kind, path, bytes, disk, modified, flags, status] = fields;
+        if (count != width) break;
+        // Analysis columns are derived. Rebuild counts from the actual tree on import.
+        const auto kind = fields[0], path = fields[1], bytes = fields[2], disk = fields[3];
+        const auto modified = fields[4], flags = fields[5], status = fields[width - 1];
         const auto type = std::ranges::find(scanTypes, kind, &ScanLabel::label);
         if (type == std::end(scanTypes) || path.empty() ||
             std::ranges::find(scanOutcomes, status) == scanOutcomes.end()) break;
@@ -824,11 +829,28 @@ static bool SaveScanTsv(std::ofstream& out, const std::vector<const CItem*>& ite
             if (item->IsTypeOrFlag(flag.value)) { flags += L'|'; flags += flag.label; }
         const auto adjustment = adjusted.find(item);
         const auto disk = item->GetSizePhysicalRaw() + (adjustment == adjusted.end() ? 0 : adjustment->second);
-        std::format_to(std::back_inserter(buffer), "\r\n{}\t{}\t{}\t{}\t{}\t{}\t{}",
+        const bool file = type->value == IT_FILE;
+        const auto ext = file ? item->GetExtension() : std::wstring{};
+        if (ext.find_first_of(L"\t\r\n") != std::wstring::npos) return false;
+        const auto category = file ? DriveToolkit::InventoryCategory(ext) :
+            item->IsLeaf() ? "volume-info" : "folder";
+        std::format_to(std::back_inserter(buffer), "\r\n{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t",
             WideToUtf8(type->label), WideToUtf8(path), item->GetSizeLogical(),
             item->HasSizePhysical() ? std::to_string(disk) : std::string{},
-            ToTimePoint(item->GetLastChange()), WideToUtf8(flags),
-            WideToUtf8(scanOutcomes[static_cast<size_t>(item->GetScanResult().outcome)]));
+            ToTimePoint(item->GetLastChange()), WideToUtf8(flags), WideToUtf8(ext), category);
+        if (item->IsLeaf()) buffer += "\t\t\t\t";
+        else
+        {
+            size_t files = 0, folders = 0;
+            for (const auto* child : item->GetChildren())
+            {
+                if (child->IsTypeOrFlag(IT_FILE)) ++files;
+                if (child->IsTypeOrFlag(IT_DIRECTORY)) ++folders;
+            }
+            std::format_to(std::back_inserter(buffer), "{}\t{}\t{}\t{}\t", files, folders,
+                item->GetFilesCount(), item->GetFoldersCount());
+        }
+        buffer += WideToUtf8(scanOutcomes[static_cast<size_t>(item->GetScanResult().outcome)]);
         if (!FlushReportBuffer(out, buffer)) return false;
     }
     buffer += "\r\n";

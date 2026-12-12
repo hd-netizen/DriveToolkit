@@ -24,7 +24,17 @@ Both files use **UTF-8 tab-separated text (.tsv)**. Keep the header and end mark
 | [Saved_Scan_Template.tsv](tool/Saved_Scan_Template.tsv) | Start | Reopen an offline inventory. The sample contains fictional data. |
 | [Filing_List_Template.tsv](tool/Filing_List_Template.tsv) | Copy | Choose what to copy and where to place it. |
 
-**Saved scan** — Use the timestamped scan in Downloads. Each row gives the type, full path, file length in bytes, allocated bytes on disk, last modification in UTC, Windows flags and scan status. Folder counts are calculated on opening. Check Status for gaps. The final `DriveToolkit Scan End` confirms the file finished writing, even if some folders were inaccessible.
+**Saved scan** — The timestamped TSV in Downloads supports offline analysis without opening the original files.
+
+| Columns | How to interpret them |
+| --- | --- |
+| Type, Path | F for file, D for directory. The full path preserves the folder hierarchy. |
+| Extension, Category | Lowercase extension and a suggested category based on it. A filename can suggest a topic but cannot establish the contents. |
+| DirectFiles, DirectFolders | Items immediately inside this folder. |
+| TotalFiles, TotalFolders | All descendants, including the direct children. Blank on file rows. |
+| Bytes, DiskBytes | File length and allocated space on the source. For overall file totals, sum F rows only to avoid counting folders twice. Hard links can share storage. |
+| ModifiedUTC, Flags | Last modification time and Windows attributes such as hidden, compressed or offline. |
+| Status | Check for incomplete folders before treating a count as final. The last line `DriveToolkit Scan End` confirms that writing finished. |
 
 **Filing list** — Replace `C:\REPLACE_WITH_SOURCE_FOLDER` and add rows above `DriveToolkit Filing List End`. Use real tabs between the fields. Lines starting with `#` are examples.
 
@@ -32,7 +42,7 @@ Both files use **UTF-8 tab-separated text (.tsv)**. Keep the header and end mark
 2. Enter the source path relative to the root.
 3. Optionally enter a destination path relative to the new copy folder, including the filename for files. Choose **Use filing list layout** to apply it. Omit this field to retain the source path.
 
-**Compatibility** — These TSV layouts are the compatibility baseline from 2.11.6 onward. Future changes must use separate formats and keep these readers. Older localized scans may require their original display language. CSV and JSON imports remain available. Copy also reads older v1/v2 lists and identity-bound v3 lists from live sources. Preserve their original root metadata. The verified output receipt `Copied-filing-list.tsv` is separate from the input list.
+**Compatibility** — These TSV layouts are the compatibility baseline from 2.11.7 onward. Future changes must use separate formats and keep these readers. Older localized scans may require their original display language. CSV and JSON imports remain available. Copy also reads older v1/v2 lists and identity-bound v3 lists from live sources. Preserve their original root metadata. The verified output receipt `Copied-filing-list.tsv` is separate from the input list.
 
 **Privacy** — Scans and lists can contain full paths and filenames. Review them before sharing.
 

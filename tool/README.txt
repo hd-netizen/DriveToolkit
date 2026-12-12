@@ -3,8 +3,12 @@ Saved_Scan_Template.tsv
 Open this fictional inventory in Start. Keep the header and DriveToolkit Scan End.
 Use UTF-8 and actual tabs. Put the root first, then parents before their children.
 D = directory, F = file. Bytes is file length. DiskBytes is allocated space.
-ModifiedUTC records UTC time. Flags identifies Windows attributes and special
+ModifiedUTC records UTC time. Flags identify Windows attributes and special
 storage types. Check Status for missing data. Edit the filing list to choose files.
+
+Direct counts cover immediate children. Total counts include all descendants.
+Sum only F rows for file totals. Category is inferred from the extension.
+The scan includes no document text or image content.
 
 Filing_List_Template.tsv
 
