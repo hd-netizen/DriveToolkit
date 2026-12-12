@@ -12,7 +12,8 @@ public:
     void Reset();
     void ResetViewport();
     void ExpandAll();
-    void InvalidateInventory() { m_contents.clear(); }
+    void InvalidateInventory() { m_contents.clear(); m_outline.clear(); }
+    void SetAnalysis(bool enabled) { m_analysis = enabled; }
     void SetPhotoMode(bool photos);
     void TogglePreview();
     bool IsPreviewEnabled() const { return m_preview; }
@@ -51,6 +52,20 @@ public:
     static std::span<const RouteEntry> Routes();
 
 private:
+    struct FolderRow
+    {
+        const CItem* item;
+        int depth;
+        bool expandable = false;
+        size_t omitted = 0;
+    };
+    bool m_analysis = false;
+    std::vector<FolderRow> m_outline;
+    std::unordered_set<const CItem*> m_collapsed;
+    int m_firstRow = 0;
+    void BuildOutline(const CItem* root);
+    void DrawOutline(HDC dc, const CRect& area, const CItem* root);
+
     struct Node
     {
         std::wstring path, label;

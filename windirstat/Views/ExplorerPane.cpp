@@ -22,7 +22,7 @@ enum Control
     Review, Clear, Export, Transfer, Audit, SelectResults, PreviewFile, Forward, ClearSearch = 33231
 };
 constexpr UINT_PTR SearchTimer = 1, PeekTimer = 2, GalleryTimer = 3, ColumnsTimer = 4, ImagePreviewTimer = 5, LiveTimer = 6;
-constexpr std::array columns{L"Name", L"Size", L"Modified", L"Files", L"Folders", L"Share", L"Type", L"Recovery", L"Backup", L"Path"};
+constexpr std::array columns{L"Name", L"Size", L"Modified", L"Files", L"Folders", L"", L"Type", L"Recovery", L"Backup", L"Path"};
 constexpr std::array initialWidths{170, 79, 119, 65, 0, 65, 0, 0, 0, 0};
 bool IsFolder(const CItem* item) { return item && item->IsTypeOrFlag(IT_DIRECTORY, IT_DRIVE, IT_MYCOMPUTER); }
 bool IsEntry(const CItem* item) { return IsFolder(item) || (item && item->IsTypeOrFlag(IT_FILE)); }
@@ -57,9 +57,16 @@ std::wstring Breadcrumb(const CItem* item)
     return path;
 }
 
-LRESULT CALLBACK DrawDarkHeader(HWND list, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR)
+std::wstring FileSizeLabel(std::uint64_t bytes)
 {
-    if (message != WM_NOTIFY || !lParam || !DarkMode::IsDarkModeActive() || DarkMode::IsHighContrastActive())
+    if (bytes < 1000000) return L"< 1 MB";
+    if (bytes < 1000000000) return std::format(L"{} MB", bytes / 1000000);
+    return std::format(L"{:.1f} GB", bytes / 1.0e9);
+}
+
+LRESULT CALLBACK DrawDarkHeader(HWND list, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR context)
+{
+    if (message != WM_NOTIFY || !lParam)
         return DefSubclassProc(list, message, wParam, lParam);
     const auto& header = *reinterpret_cast<const NMHDR*>(lParam);
     if (header.code != NM_CUSTOMDRAW || header.hwndFrom != ListView_GetHeader(list))
@@ -67,6 +74,8 @@ LRESULT CALLBACK DrawDarkHeader(HWND list, UINT message, WPARAM wParam, LPARAM l
     const auto& draw = *reinterpret_cast<const NMCUSTOMDRAW*>(lParam);
     if (draw.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
     if (draw.dwDrawStage != CDDS_ITEMPREPAINT) return CDRF_DODEFAULT;
+    const bool layer = context && draw.dwItemSpec == 0;
+    if (!layer && (!DarkMode::IsDarkModeActive() || DarkMode::IsHighContrastActive())) return CDRF_DODEFAULT;
     RECT box = draw.rc;
     const CBrush fill(DarkMode::Color(DarkMode::ColorRole::Window));
     const CBrush edge(DarkMode::Color(DarkMode::ColorRole::Edge));
@@ -82,6 +91,14 @@ LRESULT CALLBACK DrawDarkHeader(HWND list, UINT message, WPARAM wParam, LPARAM l
     SetBkMode(draw.hdc, TRANSPARENT);
     SetTextColor(draw.hdc, DarkMode::Color(DarkMode::ColorRole::WindowText));
     const auto label = std::wstring(title) + (item.fmt & HDF_SORTUP ? L"  ↑" : item.fmt & HDF_SORTDOWN ? L"  ↓" : L"");
+    if (layer)
+    {
+        const int size = ScaleForDpi(16, list);
+        const int state = *reinterpret_cast<const int*>(context);
+        ImageList_Draw(ListView_GetImageList(list, LVSIL_STATE), state, draw.hdc,
+            box.left, (box.top + box.bottom - size) / 2, ILD_TRANSPARENT);
+        box.left += size;
+    }
     InflateRect(&box, -5, 0);
     DrawTextW(draw.hdc, label.c_str(), -1, &box, DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS |
         ((item.fmt & HDF_JUSTIFYMASK) == HDF_RIGHT ? DT_RIGHT : DT_LEFT));
@@ -239,7 +256,14 @@ bool CExplorerPane::Create(CWnd* parent, std::function<void(Action)> action)
     if (!CWnd::Create(nullptr, L"Explorer workspace", WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, CRect(), parent, 33024))
         return false;
     m_action = std::move(action);
-    for (int i = 0; i < 5; ++i) m_crumbButtons[i] = AddControl(WC_BUTTONW, L"", WS_TABSTOP | BS_PUSHBUTTON, 33310 + i);
+    for (int i = 0; i < 16; ++i)
+    {
+        m_crumbButtons[i] = AddControl(WC_BUTTONW, L"", WS_TABSTOP | BS_PUSHBUTTON | BS_FLAT, 33310 + i);
+        if (!m_crumbButtons[i]) return false;
+    }
+    m_checkedTree = AddControl(WC_TREEVIEWW, L"Checked files and folders",
+        WS_TABSTOP | TVS_HASBUTTONS | TVS_HASLINES | TVS_LINESATROOT | TVS_SHOWSELALWAYS, 33330, WS_EX_CLIENTEDGE);
+    if (!m_checkedTree) return false;
     constexpr DWORD list = WS_TABSTOP | LVS_OWNERDATA | LVS_SHOWSELALWAYS | LVS_SHAREIMAGELISTS;
     m_tree = AddControl(WC_TREEVIEWW, L"Folders", WS_TABSTOP | TVS_HASBUTTONS | TVS_HASLINES | TVS_LINESATROOT | TVS_SHOWSELALWAYS | TVS_NOHSCROLL, Tree, WS_EX_CLIENTEDGE);
     m_main.window = AddControl(WC_LISTVIEWW, L"Files", list | LVS_REPORT, MainList, WS_EX_CLIENTEDGE);
@@ -285,6 +309,7 @@ bool CExplorerPane::Create(CWnd* parent, std::function<void(Action)> action)
         PutIcon(m_icons, id, SHGSI_SMALLICON);
         PutIcon(m_largeIcons, id, SHGSI_LARGEICON);
     }
+    PutIcon(m_icons, SIID_IMAGEFILES, SHGSI_SMALLICON);
     m_states = ImageList_Create(iconSize, iconSize, ILC_COLOR32 | ILC_MASK, 3, 0);
     for (int state = 0; state < 3; ++state) PutExtractionIcon(m_states, iconSize, state);
     TreeView_SetImageList(m_tree, m_icons, TVSIL_NORMAL);
@@ -300,7 +325,8 @@ bool CExplorerPane::Create(CWnd* parent, std::function<void(Action)> action)
     m_autoColumns = COptions::ExplorerColumns.Obj().size() != columns.size();
     AddColumns(m_main.window, false);
     AddColumns(m_peek.window, true);
-    SetWindowSubclass(m_main.window, DrawDarkHeader, 1, 0);
+    SetWindowSubclass(m_main.window, DrawDarkHeader, 1, reinterpret_cast<DWORD_PTR>(&m_layerState));
+    SetWindowSubclass(ListView_GetHeader(m_main.window), HeaderClick, 1, reinterpret_cast<DWORD_PTR>(this));
     SetWindowSubclass(m_peek.window, DrawDarkHeader, 1, 0);
     if (!m_peekGraph.Create(nullptr, L"Peek structure", WS_CHILD | WS_CLIPSIBLINGS, CRect(), this, 33270))
         return false;
@@ -327,6 +353,8 @@ void CExplorerPane::AddColumns(HWND window, bool peek)
         LVCOLUMNW column{LVCF_TEXT | LVCF_WIDTH | LVCF_FMT};
         column.pszText = const_cast<wchar_t*>(columns[i]);
         column.cx = ScaleForDpi(peek ? (i ? 81 : 128) : widths.size() == columns.size() ? widths[i] : initialWidths[i]);
+        if (i == 5) column.cx = 0;
+        if (i == 6 && !column.cx) column.cx = ScaleForDpi(64);
         column.fmt = i == 1 || (i >= 3 && i <= 5) ? LVCFMT_RIGHT : LVCFMT_LEFT;
         ListView_InsertColumn(window, i, &column);
     }
@@ -355,10 +383,10 @@ void CExplorerPane::FitColumns(int width)
     if (!m_autoColumns) return;
     const int available = std::max(1, width - ScaleForDpi(22));
     std::array<int, columns.size()> target{};
-    target[1] = ScaleForDpi(78);
+    target[1] = ScaleForDpi(86);
     target[6] = ScaleForDpi(64);
     if (available >= ScaleForDpi(360)) target[2] = ScaleForDpi(102);
-    if (available >= ScaleForDpi(540) && m_mode != 3) { target[3] = ScaleForDpi(68); target[5] = ScaleForDpi(64); }
+    if (available >= ScaleForDpi(540) && m_mode != 3) target[3] = ScaleForDpi(68);
     target[0] = std::max(ScaleForDpi(100), available - target[1] - target[2] - target[3] - target[5] - target[6]);
     for (size_t i = 0; i < target.size(); ++i)
         if (ListView_GetColumnWidth(m_main.window, static_cast<int>(i)) != target[i])
@@ -372,6 +400,8 @@ void CExplorerPane::RefreshTheme()
     const auto background = DarkMode::Color(DarkMode::ColorRole::Window);
     const auto text = DarkMode::Color(DarkMode::ColorRole::WindowText);
     if (!m_tree) return;
+    TreeView_SetBkColor(m_checkedTree, background);
+    TreeView_SetTextColor(m_checkedTree, text);
     TreeView_SetBkColor(m_tree, background);
     TreeView_SetTextColor(m_tree, text);
     for (auto window : {m_main.window, m_peek.window, m_gallery})
@@ -442,6 +472,8 @@ void CExplorerPane::ResetInventory()
     m_main.rows.clear();
     m_peek.rows.clear();
     m_main.folder = m_peek.folder = nullptr;
+    TreeView_DeleteAllItems(m_checkedTree);
+    m_crumbFolders.fill(nullptr);
     m_root = m_mainFolder = m_peekFolder = m_peekFile = m_peekBuilding = nullptr;
     m_peekNext = 0;
     m_peekBreakdown.clear();
@@ -463,6 +495,39 @@ void CExplorerPane::ResetInventory()
     SetWindowTextW(m_matches, L"0 files");
     ShowPeekSummary();
     RefreshSelection();
+}
+
+void CExplorerPane::LayoutPath(bool peek, int left, int top, int width)
+{
+    const int base = peek ? 8 : 0;
+    const int row = ScaleForDpi(30);
+    auto* current = peek ? m_peekFolder : m_mainFolder;
+    std::vector<CItem*> chain;
+    for (auto* item = current; item; item = item->GetParent()) chain.push_back(item);
+    const int count = std::min({8, static_cast<int>(chain.size()), std::max(2, width / ScaleForDpi(100))});
+    const bool overflow = static_cast<int>(chain.size()) > count;
+    int space = width;
+    for (int i = 0; i < 8; ++i)
+    {
+        const auto button = m_crumbButtons[base+i];
+        if (i >= count || width <= 0)
+        {
+            ::ShowWindow(button, SW_HIDE);
+            m_crumbFolders[base+i] = nullptr;
+            continue;
+        }
+        auto* folder = overflow && !i ? nullptr : chain[count-1-i];
+        m_crumbFolders[base+i] = folder;
+        auto name = folder ? FolderLabel(*folder) : std::wstring(L"…");
+        for (auto pos = name.find(L'&'); pos != name.npos; pos = name.find(L'&',pos+2)) name.insert(pos,1,L'&');
+        if (i+1 < count) name += L"   ›";
+        SetWindowTextW(button, name.c_str());
+        const int desired = folder ? ScaleForDpi(28 + 8 * static_cast<int>(name.size())) : ScaleForDpi(38);
+        const int span = std::min(desired, space / (count-i));
+        ::SetWindowPos(button,nullptr,left,top,std::max(1,span),row,SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        space -= span;
+        left += span;
+    }
 }
 
 void CExplorerPane::Layout()
@@ -498,27 +563,16 @@ void CExplorerPane::Layout()
     const int mainWidth = std::max(1, (right ? peekX - split : width) - mainX);
 
     const int nav = ScaleForDpi(32);
-    for (auto id : {Back, Forward, Up, ToggleTree, TogglePeek}) ::ShowWindow(control(id), SW_HIDE);
-    ::ShowWindow(m_view, SW_HIDE);
-    ::ShowWindow(m_address, SW_HIDE);
-    place(m_addressEdit, 0, 0, width, row, m_editingAddress);
-    std::vector<CItem*> parents;
-    for (auto* item = m_mainFolder; item; item = item->GetParent()) parents.push_back(item);
-    std::ranges::reverse(parents);
-    const int count = std::min({5, static_cast<int>(parents.size()), std::max(1, width / ScaleForDpi(90))});
-    int offset = 0;
-    for (int i = 0; i < 5; ++i)
-    {
-        if (i >= count || m_editingAddress) { ::ShowWindow(m_crumbButtons[i], SW_HIDE); continue; }
-        const bool overflow = i == 0 && parents.size() > static_cast<size_t>(count);
-        auto* item = parents[parents.size() - count + i];
-        m_crumbFolders[i] = overflow ? nullptr : item;
-        const auto title = overflow ? std::wstring(L"…") : FolderLabel(*item);
-        SetWindowTextW(m_crumbButtons[i], title.c_str());
-        const int segment = std::min(width / count, ScaleForDpi(std::clamp(22 + int(title.size()) * 8, 46, 220)));
-        place(m_crumbButtons[i], offset, 0, segment - gap, row);
-        offset += segment;
-    }
+    for (auto id : {Forward, ToggleTree, TogglePeek, PeekBack, PeekUp, Pin, ClosePeek, OpenMain, SelectResults})
+        ::ShowWindow(control(id), SW_HIDE);
+    for (auto window : {m_view,m_address,m_peekAddress,m_peekMode}) ::ShowWindow(window, SW_HIDE);
+    place(control(Back),0,0,nav,row);
+    place(control(Up),nav+gap,0,nav,row);
+    ::EnableWindow(control(Back), !m_mainBack.empty());
+    ::EnableWindow(control(Up), m_mainFolder && m_mainFolder->GetParent());
+    const int start = 2 * (nav + gap);
+    place(m_addressEdit, start, 0, width-start, row, m_editingAddress);
+    LayoutPath(false, start, 0, m_editingAddress ? 0 : width-start);
     const int scope = ScaleForDpi(105), counts = width > ScaleForDpi(410) ? ScaleForDpi(100) : 0;
     const int search = std::max(40, width - (live ? 0 : scope + gap) - counts - gap);
     const int clearWidth = ScaleForDpi(25);
@@ -539,28 +593,22 @@ void CExplorerPane::Layout()
         ::ScreenToClient(::GetParent(m_graph.Handle()), &inFrame);
         ::SetWindowPos(m_graph.Handle(), HWND_TOP, inFrame.x, inFrame.y, mainWidth, std::max(1, m_body.Height()), SWP_NOACTIVATE);
     }
-    const int pinWidth = ScaleForDpi(52);
-    place(control(PeekBack), peekX, m_body.top, nav, row, right != 0);
-    ::EnableWindow(control(PeekBack), live ? !m_liveBack[1].empty() : !m_peekBack.empty());
-    place(control(PeekUp), peekX + nav + gap, m_body.top, nav, row, false);
-    place(control(Pin), width - pinWidth, m_body.top, pinWidth, row, right != 0);
-    place(control(ClosePeek), width - nav, m_body.top, nav, row, false);
-    place(m_peekAddress, peekX + nav + gap, m_body.top, right - nav - pinWidth - 2 * gap, row, right != 0);
+    LayoutPath(true, peekX, m_body.top, right);
     const bool canPreviewImage = !live && CanPreviewImage(m_peekFile);
     const bool previewable = !live && (canPreviewImage || CanPreviewText(m_peekFile));
-    place(m_peekMode, peekX, m_body.top + row + gap, right / 2 - gap, 5 * row, right != 0 && !m_peekFile && !live);
-    place(control(PreviewFile), peekX, m_body.top + row + gap, right / 2 - gap, row, right != 0 && previewable);
+    // A file-specific action belongs under the metadata, outside the navigation strip.
+    place(control(PreviewFile), peekX + gap, bottom-row-gap, right-2*gap, row, right && previewable);
     SetWindowTextW(control(PreviewFile), (m_showText || m_peekImage) ? L"Metadata" :
         m_peekImagePolls ? L"Cancel preview" : canPreviewImage ? L"Preview image" : L"Preview text");
-    place(control(OpenMain), peekX + right / 2, m_body.top + row + gap, right / 2, row, right != 0);
-    const int peekY = m_body.top + 2 * (row + gap);
+    const int peekY = m_body.top + row + gap;
+    const int previewEnd = bottom - (previewable ? row + 2*gap : 0);
     const bool contents = live || (m_rightMode == 0 && !m_peekFile);
     const bool structure = !live && m_rightMode == 1 && !m_peekFile && m_peekFolder;
-    const int metaHeight = contents ? ScaleForDpi(42) : bottom - peekY;
-    m_imageArea = right && !live ? CRect(peekX + gap, peekY, width - gap, bottom) : CRect();
+    const int metaHeight = contents ? ScaleForDpi(42) : previewEnd - peekY;
+    m_imageArea = right && !live ? CRect(peekX + gap, peekY, width - gap, previewEnd) : CRect();
     place(m_peekText, peekX + gap, peekY, right - 2 * gap, metaHeight,
         right != 0 && (live || (!structure && !m_showText && !m_peekImage && !m_peekImagePolls)));
-    place(m_previewText, peekX + gap, peekY, right - 2 * gap, bottom - peekY, right != 0 && m_showText && !live);
+    place(m_previewText, peekX + gap, peekY, right - 2 * gap, previewEnd - peekY, right != 0 && m_showText && !live);
     place(m_peek.window, peekX, peekY + metaHeight, right, bottom - peekY - metaHeight, right != 0 && contents);
     if (right && contents)
     {
@@ -573,15 +621,24 @@ void CExplorerPane::Layout()
     const int footer = bottom + gap;
     const int actionWidth = ScaleForDpi(128);
     const int actions = 2 * actionWidth + gap;
-    const int summaryLeft = m_reviewing ? 0 : actionWidth + gap;
-    place(m_summary, summaryLeft, footer, std::max(1, width - actions - summaryLeft - gap), row);
-    SetWindowTextW(control(SelectResults), L"Check layer…");
+    place(m_summary, 0, footer + gap, std::max(1,width - actions - gap), row-gap);
     SetWindowTextW(control(Review), m_reviewing ? L"Back to files" : L"Review checked");
     SetWindowTextW(control(Export), L"Export filing list");
-    place(control(SelectResults), 0, footer, actionWidth, row, !m_reviewing);
+
     place(control(Review), width - actions, footer, actionWidth, row, !live);
     place(control(Export), width - actionWidth, footer, actionWidth, row, !live);
     for (auto id : {Clear, Transfer, Audit}) ::ShowWindow(control(id), SW_HIDE);
+    if (m_reviewing)
+    {
+        m_leftSplit = m_rightSplit = -1;
+        m_imageArea = CRect();
+        for (auto window : {m_tree,m_main.window,m_peek.window,m_search,m_scope,m_matches,m_previewText,
+            m_peekText,control(Back),control(Up),control(PreviewFile),control(ClearSearch),m_addressEdit})
+            ::ShowWindow(window,SW_HIDE);
+        for (auto window : m_crumbButtons) ::ShowWindow(window,SW_HIDE);
+    }
+    const int inset = std::max(gap,width/18);
+    place(m_checkedTree,inset,row+gap,width-2*inset,bottom-row-2*gap,m_reviewing);
     Invalidate(false);
 }
 
@@ -591,6 +648,20 @@ void CExplorerPane::OnPaint()
 {
     CPaintDC dc(this);
     dc.FillSolidRect(GetClientRect(), DarkMode::Color(DarkMode::ColorRole::Window));
+    if (m_reviewing)
+    {
+        const int inset = GetClientRect().Width()/18;
+        CRect band(0,0,GetClientRect().right,m_body.bottom);
+        dc.FillSolidRect(band, DarkMode::IsHighContrastActive() ? GetSysColor(COLOR_WINDOW) :
+            DarkMode::IsDarkModeActive() ? RGB(24,43,61) : RGB(220,234,248));
+        band.left = inset;
+        band.bottom = ScaleForDpi(34);
+        const GdiObjectSelection font(dc.Handle(),GetAppFont(Handle()));
+        SetTextColor(dc, DarkMode::Color(DarkMode::ColorRole::WindowText));
+        SetBkMode(dc,TRANSPARENT);
+        DrawTextW(dc,L"Checked files and folders", -1, &band, DT_VCENTER | DT_SINGLELINE);
+        return;
+    }
     const int grip = ScaleForDpi(6);
     for (int x : {m_leftSplit, m_rightSplit})
         if (x >= 0) dc.FillSolidRect(CRect(x + grip / 2, m_body.top, x + grip / 2 + 1, m_body.bottom),
@@ -1001,7 +1072,7 @@ void CExplorerPane::DisplayRows(FileList& list, bool preserveFocus)
         InvalidateRect(window, nullptr, FALSE);
     };
     apply(list.window);
-    if (&list == &m_main) apply(m_gallery);
+    if (&list == &m_main) { apply(m_gallery); UpdateLayerCheck(); }
     m_syncing = false;
 }
 
@@ -1026,8 +1097,7 @@ void CExplorerPane::Sort(FileList& list)
         if (!order) order = TextOrder(left->GetNameView(), right->GetNameView());
         return list.descending ? order > 0 : order < 0;
     });
-    if (m_reviewing && &list == &m_main)
-        std::stable_partition(list.rows.begin(),list.rows.end(),[&](const auto* item){ return m_graph.ExtractionState(*item) == 2; });
+
     const auto header = ListView_GetHeader(list.window);
     for (int i = 0; i < Header_GetItemCount(header); ++i)
     {
@@ -1123,7 +1193,7 @@ void CExplorerPane::BrowseBreadcrumb(bool right)
         appendLocations(bookmarks, bookmarkedItems, firstBookmark, L"Bookmarks in this scan");
         appendLocations(COptions::ExplorerRecent.Obj(), recentItems, firstRecent, L"Recent folders in this scan");
     }
-    const auto anchor = CRect(right ? m_peekAddress : m_address);
+    const auto anchor = CRect(m_crumbButtons[right ? 8 : 0]);
     const auto action = menu.ShowPopup(TPM_RETURNCMD | TPM_LEFTALIGN, POINT{anchor.left, anchor.bottom}, this);
     if (!right && action == enterPath) { BeginAddress(); return; }
     if (!right && action == toggleBookmark && m_mainFolder)
@@ -1323,30 +1393,115 @@ void CExplorerPane::LoadBasket()
     ShowSelection();
 }
 
+void CExplorerPane::PopulatePreview(HWND tree, const std::vector<std::filesystem::path>& paths, const wchar_t* emptyText) const
+{
+    ::SendMessageW(tree,WM_SETREDRAW,FALSE,0);
+    TreeView_DeleteAllItems(tree);
+    TreeView_SetImageList(tree, m_icons, TVSIL_NORMAL);
+    TreeView_SetItemHeight(tree, ScaleForDpi(24));
+    std::map<std::filesystem::path,HTREEITEM> folders;
+    const auto insert = [&](HTREEITEM parent, const std::wstring& name, int icon) {
+        TVINSERTSTRUCTW item{};
+        item.hParent = parent;
+        item.hInsertAfter = TVI_FIRST;
+        item.item.mask = TVIF_TEXT | TVIF_IMAGE | TVIF_SELECTEDIMAGE;
+        item.item.iImage = item.item.iSelectedImage = icon;
+        item.item.pszText = const_cast<wchar_t*>(name.c_str());
+        return TreeView_InsertItem(tree,&item);
+    };
+    if (paths.empty()) insert(TVI_ROOT,emptyText,I_IMAGENONE);
+    for (const auto& path : paths | std::views::reverse)
+    {
+        std::filesystem::path key;
+        HTREEITEM parent = TVI_ROOT;
+        for (const auto& part : path)
+        {
+            if (part.empty()) continue;
+            key /= part;
+            if (key == path && path.has_filename())
+            {
+                const auto ext = part.extension().wstring();
+                const bool photo = std::ranges::any_of(std::array{L".jpg",L".jpeg",L".png",L".webp",L".heic",L".gif",L".bmp",L".tif"},
+                    [&](const auto* value) { return _wcsicmp(ext.c_str(),value) == 0; });
+                insert(parent,part.native(),photo ? 2 : 1);
+                break;
+            }
+            auto [it,created] = folders.try_emplace(key);
+            if (created) it->second = insert(parent,part.native(),0);
+            parent = it->second;
+        }
+    }
+    for (const auto& [path,node] : folders)
+        if (paths.size() <= 500 || !path.has_parent_path()) TreeView_Expand(tree,node,TVE_EXPAND);
+    TreeView_SelectSetFirstVisible(tree,TreeView_GetRoot(tree));
+    ::SendMessageW(tree,WM_SETREDRAW,TRUE,0);
+    ::InvalidateRect(tree,nullptr,TRUE);
+}
+
 void CExplorerPane::ShowSelection()
 {
+    if (!m_root) return;
+    std::vector<std::filesystem::path> paths;
+    for (auto* selected : m_graph.Selection())
+    {
+        auto* root = selected;
+        while (root->GetParent() && !root->GetParent()->IsTypeOrFlag(IT_MYCOMPUTER)) root = root->GetParent();
+        const std::filesystem::path base(root->GetPath());
+        std::vector<CItem*> pending{selected};
+        while (!pending.empty())
+        {
+            auto* item = pending.back();
+            pending.pop_back();
+            if (!IsEntry(item)) continue;
+            auto relative = std::filesystem::path(item->GetPath()).lexically_relative(base);
+            if (IsFolder(item))
+            {
+                pending.append_range(item->GetChildren());
+                relative /= L"";
+            }
+            if (item != root) paths.push_back(std::move(relative));
+        }
+    }
+    std::ranges::sort(paths);
     m_reviewing = true;
     ::KillTimer(Handle(), SearchTimer);
     m_searching = m_searchDebounced = false;
     m_searchStack.clear();
-    m_mode = 0;
-    ::SendMessageW(m_view, CB_SETCURSEL, 0, 0);
-    m_main.rows.clear();
-    std::vector<CItem*> pending;
-    if (m_root) pending.push_back(m_root);
-    while (!pending.empty())
-    {
-        auto* item = pending.back();
-        pending.pop_back();
-        if (IsFolder(item)) pending.append_range(item->GetChildren());
-        if (item->IsTypeOrFlag(IT_FILE) || (IsFolder(item) && item != m_root && m_graph.ExtractionState(*item) == 2)) m_main.rows.push_back(item);
-    }
-    SetWindowTextW(m_address, L"← Back to files");
-    SetWindowTextW(m_matches, L"Checked list");
-    Sort(m_main);
-    DisplayRows(m_main);
-    if (m_action) m_action(Action::Layout);
+    PopulatePreview(m_checkedTree,paths,L"No files checked");
     Layout();
+    ::SetFocus(m_checkedTree);
+    if (m_action) m_action(Action::Layout);
+}
+
+void CExplorerPane::UpdateLayerCheck()
+{
+    int state = 0;
+    if (!m_main.rows.empty())
+    {
+        const auto initial = m_graph.ExtractionState(*m_main.rows.front());
+        state = initial - 1;
+        for (const auto* item : m_main.rows)
+            if (m_graph.ExtractionState(*item) != initial) { state = 2; break; }
+    }
+    if (state != std::exchange(m_layerState,state))
+        ::InvalidateRect(ListView_GetHeader(m_main.window),nullptr,FALSE);
+}
+
+LRESULT CALLBACK CExplorerPane::HeaderClick(HWND window, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR context)
+{
+    if (msg == WM_NCDESTROY) RemoveWindowSubclass(window,HeaderClick,id);
+    if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK)
+    {
+        RECT name{};
+        const int x = static_cast<short>(LOWORD(lp));
+        if (Header_GetItemRect(window,0,&name) && x >= name.left && x < name.left + ::ScaleForDpi(21,window))
+        {
+            auto* pane = reinterpret_cast<CExplorerPane*>(context);
+            if (msg == WM_LBUTTONDOWN) pane->OnCommand(MAKEWPARAM(SelectResults,BN_CLICKED),0);
+            return 0;
+        }
+    }
+    return DefSubclassProc(window,msg,wp,lp);
 }
 
 void CExplorerPane::RefreshSelection()
@@ -1357,6 +1512,7 @@ void CExplorerPane::RefreshSelection()
         SetWindowTextW(m_summary, L"Open a folder, then scan it to choose files for export.");
         return;
     }
+    UpdateLayerCheck();
     std::uint64_t files = 0, folders = 0, bytes = 0;
     for (const auto* entry : m_graph.Selection())
     {
@@ -1524,25 +1680,22 @@ void CExplorerPane::OnTimer(UINT_PTR timer)
 bool CExplorerPane::OnCommand(WPARAM wParam, LPARAM lParam)
 {
     const auto id = LOWORD(wParam), notification = HIWORD(wParam);
-    if (id >= 33310 && id < 33315)
+    if (id >= 33310 && id < 33326)
     {
-        if (auto* folder = m_crumbFolders[id - 33310]) SetMain(folder);
-        else BrowseBreadcrumb(false);
+        const bool peek = id >= 33318;
+        auto* folder = m_crumbFolders[id - 33310];
+        if (!folder) BrowseBreadcrumb(peek);
+        else if (peek) SetPeek(folder,nullptr,true);
+        else SetMain(folder);
         return true;
     }
     if (id == SelectResults)
     {
-        auto menu = CMenu::CreatePopup();
-        menu.Append(MF_STRING, 1, L"Check all items in this view");
-        menu.Append(MF_STRING, 2, L"Uncheck all items in this view");
-        const CRect box(::GetDlgItem(Handle(), id));
-        const auto choice = menu.ShowPopup(TPM_RETURNCMD, POINT{box.left,box.top}, this);
-        if (choice)
-        {
-            m_graph.CheckpointExtraction();
-            for (const auto* item : m_main.rows) m_graph.SetExtraction(*item, choice == 1);
-            RefreshSelection();
-        }
+        if (m_searching || m_searchDebounced || m_main.rows.empty()) return true;
+        m_graph.CheckpointExtraction();
+        const bool check = m_layerState != 1;
+        for (const auto* item : m_main.rows) m_graph.SetExtraction(*item,check);
+        RefreshSelection();
         return true;
     }
     if (id == Filter || id == Columns || id == View || id == Transfer || id == Audit) return true;
@@ -1650,65 +1803,11 @@ bool CExplorerPane::OnCommand(WPARAM wParam, LPARAM lParam)
     case Filter: ShowFilters(); break;
     case PreviewFile: PreviewFileContents(); break;
     case Columns: ShowColumns(); break;
-    case Review: if (m_reviewing) SetMain(m_mainFolder, false); else ShowSelection(); break;
+    case Review: if (m_reviewing) { SetMain(m_mainFolder, false); ::SetFocus(m_main.window); } else ShowSelection(); break;
     case Clear: m_graph.CheckpointExtraction(); m_graph.ClearExtraction(); RefreshSelection(); break;
     case Export: case Transfer: case Audit:
         if (m_action) m_action(id == Export ? Action::Export : id == Transfer ? Action::Transfer : Action::Audit);
         break;
-    case SelectResults:
-    {
-        const bool resultsReady = !m_searching && !m_searchDebounced;
-        auto menu = CMenu::CreatePopup();
-        const auto mainWindow = m_mode == 2 ? m_gallery : m_main.window;
-        const UINT hasRows = resultsReady && !IsGraph() && ListView_GetSelectedCount(mainWindow) ? MF_STRING : MF_STRING | MF_GRAYED;
-        menu.Append(m_reviewing || !m_graph.Selection().empty() ? MF_STRING : MF_STRING | MF_GRAYED, 10,
-            m_reviewing ? L"Back to files" : L"Review checked files");
-        menu.Append(MF_SEPARATOR);
-        menu.Append(hasRows, 11, L"Check highlighted rows");
-        menu.Append(hasRows, 12, L"Uncheck highlighted rows");
-        menu.Append(resultsReady && !IsGraph() ? MF_STRING : MF_STRING | MF_GRAYED, 1, L"Check visible rows");
-        menu.Append(resultsReady ? MF_STRING : MF_STRING | MF_GRAYED, 2, L"Check all matching rows");
-        menu.Append(m_mainFolder && !m_mainFolder->IsTypeOrFlag(IT_MYCOMPUTER) ? MF_STRING : MF_STRING | MF_GRAYED,
-            3, L"Check this folder and all descendants");
-        menu.Append(MF_SEPARATOR);
-        menu.Append(m_root && !m_graph.Selection().empty() ? MF_STRING : MF_STRING | MF_GRAYED, 4, L"Save checked list…");
-        menu.Append(m_root ? MF_STRING : MF_STRING | MF_GRAYED, 5, L"Open checked list…");
-        menu.Append(MF_STRING, 6, L"Undo last check change");
-        const UINT selected = m_graph.Selection().empty() ? MF_STRING | MF_GRAYED : MF_STRING;
-        menu.Append(MF_SEPARATOR);
-        menu.Append(selected, 8, L"Send checked files to Audit");
-        menu.Append(selected, 9, L"Uncheck everything");
-        const auto anchor = CRect(::GetDlgItem(Handle(), SelectResults));
-        const auto action = menu.ShowPopup(TPM_RETURNCMD | TPM_BOTTOMALIGN, POINT{anchor.left, anchor.top}, this);
-        if (action == 4) { SaveBasket(); break; }
-        if (action == 5) { LoadBasket(); break; }
-        if (action == 6) { if (m_graph.UndoExtraction()) RefreshSelection(); break; }
-        if (action == 8) { if (m_action) m_action(Action::Audit); break; }
-        if (action == 10) { if (m_reviewing) { SetMain(m_mainFolder, false); RefreshSelection(); } else ShowSelection(); break; }
-        if (action == 11 || action == 12)
-        {
-            m_graph.CheckpointExtraction();
-            for (int row = -1; (row = ListView_GetNextItem(mainWindow, row, LVNI_SELECTED)) >= 0;)
-                if (static_cast<size_t>(row) < m_main.rows.size() && !m_main.rows[row]->IsTypeOrFlag(IT_MYCOMPUTER))
-                    m_graph.SetExtraction(*m_main.rows[row], action == 11);
-            RefreshSelection();
-            break;
-        }
-        if (action == 9) { m_graph.CheckpointExtraction(); m_graph.ClearExtraction(); RefreshSelection(); break; }
-        if (action >= 1 && action <= 3) m_graph.CheckpointExtraction();
-        auto window = m_mode == 2 ? m_gallery : m_main.window;
-        if (action == 1 && m_mode != 1)
-        {
-            const int top = std::max(0, ListView_GetTopIndex(window));
-            const int end = std::min(static_cast<int>(m_main.rows.size()), top + ListView_GetCountPerPage(window));
-            for (int i = top; i < end; ++i) m_graph.SetExtraction(*m_main.rows[i], true);
-        }
-        if (action == 2)
-            for (const auto* item : m_main.rows) m_graph.SetExtraction(*item, true);
-        if (action == 3 && m_mainFolder) m_graph.SetExtraction(*m_mainFolder, true);
-        if (action) RefreshSelection();
-        break;
-    }
     default: return CWnd::OnCommand(wParam, lParam);
     }
     return true;
@@ -1743,29 +1842,32 @@ MessageResult CExplorerPane::OnNotify(WPARAM wParam, LPARAM lParam)
         if (draw->nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
         if (draw->nmcd.dwDrawStage == CDDS_ITEMPREPAINT)
         {
-            if (!right && m_reviewing && draw->nmcd.dwItemSpec < list.rows.size() &&
-                m_graph.ExtractionState(*list.rows[draw->nmcd.dwItemSpec]) == 1 && !(draw->nmcd.uItemState & CDIS_SELECTED))
-                draw->clrText = DarkMode::Color(DarkMode::ColorRole::DisabledText);
-            if (!right && window == m_main.window) return CDRF_NOTIFYSUBITEMDRAW;
+            if (window != m_gallery) return CDRF_NOTIFYSUBITEMDRAW;
         }
-        if (draw->nmcd.dwDrawStage == (CDDS_ITEMPREPAINT | CDDS_SUBITEM) && draw->iSubItem == 5)
+        if (draw->nmcd.dwDrawStage == (CDDS_ITEMPREPAINT | CDDS_SUBITEM) && draw->iSubItem == 1)
         {
             const auto index = draw->nmcd.dwItemSpec;
-            if (index < list.rows.size() && list.folder && list.folder->GetSizeLogical() != 0 &&
-                !(draw->nmcd.uItemState & CDIS_SELECTED) && !DarkMode::IsHighContrastActive())
-            {
-                RECT box{};
-                if (ListView_GetSubItemRect(window, static_cast<int>(index), 5, LVIR_BOUNDS, &box))
-                {
-                    InflateRect(&box, -4, -3);
-                    const double share = std::clamp(static_cast<double>(list.rows[index]->GetSizeLogical()) /
-                        list.folder->GetSizeLogical(), 0.0, 1.0);
-                    box.right = box.left + static_cast<LONG>((box.right - box.left) * share);
-                    const auto brush = CreateSolidBrush(DarkMode::IsDarkModeActive() ? RGB(34, 70, 108) : RGB(210, 230, 249));
-                    FillRect(draw->nmcd.hdc, &box, brush);
-                    DeleteObject(brush);
-                }
-            }
+            if (index >= list.rows.size() || !list.folder || !list.folder->GetSizeLogical() ||
+                (draw->nmcd.uItemState & CDIS_SELECTED) || DarkMode::IsHighContrastActive()) return CDRF_DODEFAULT;
+            RECT box{};
+            if (!ListView_GetSubItemRect(window, static_cast<int>(index), 1, LVIR_BOUNDS, &box)) return CDRF_DODEFAULT;
+            const auto size = list.rows[index]->GetSizeLogical();
+            const double share = std::clamp(static_cast<double>(size) / list.folder->GetSizeLogical(),0.0,1.0);
+            const auto dc = draw->nmcd.hdc;
+            const CBrush background(DarkMode::Color(DarkMode::ColorRole::Window));
+            FillRect(dc,&box,background);
+            InflateRect(&box,-3,-1);
+            auto bar = box;
+            bar.right = bar.left + static_cast<LONG>((box.right - box.left) * share);
+            const CBrush fill(DarkMode::IsDarkModeActive() ? RGB(34,70,108) : RGB(210,230,249));
+            FillRect(dc,&bar,fill);
+            const auto saved = SaveDC(dc);
+            SetBkMode(dc,TRANSPARENT);
+            SetTextColor(dc,DarkMode::Color(DarkMode::ColorRole::WindowText));
+            box.right -= ScaleForDpi(3);
+            DrawTextW(dc, FileSizeLabel(size).c_str(), -1, &box, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
+            RestoreDC(dc,saved);
+            return CDRF_SKIPDEFAULT;
         }
         return CDRF_DODEFAULT;
     }
@@ -1786,13 +1888,7 @@ MessageResult CExplorerPane::OnNotify(WPARAM wParam, LPARAM lParam)
             switch (cell.iSubItem)
             {
             case 0: value = item.GetName(); break;
-            case 1:
-            {
-                const auto bytes = item.GetSizeLogical();
-                value = bytes < 1000000 ? L"< 1 MB" : bytes < 1000000000 ?
-                    std::format(L"{} MB", bytes / 1000000) : std::format(L"{:.1f} GB", bytes / 1.0e9);
-                break;
-            }
+            case 1: value = FileSizeLabel(item.GetSizeLogical()); break;
             case 2: value = Modified(item).substr(0, 10); break;
             case 3: if (IsFolder(&item)) value = FormatCount(item.GetFilesCount()); break;
             case 4: if (IsFolder(&item)) value = FormatCount(item.GetFoldersCount()); break;

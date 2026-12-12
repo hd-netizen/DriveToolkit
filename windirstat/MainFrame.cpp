@@ -608,6 +608,7 @@ void CMainFrame::UpdateAllPanes(CWnd* sender, const MODEL_CHANGE change, CItem* 
     {
         m_folderGraph.Reset();
         m_explorer.ResetInventory();
+        m_sample = {};
     }
     const std::array<CWinDirStatPane*, 3> panes{
         m_fileTabbedView.get(), m_extensionView.get(), m_visualizationPane.get()
@@ -797,7 +798,7 @@ LRESULT CMainFrame::OnCallbackRequest(WPARAM, const LPARAM lParam)
 void CMainFrame::OnAppearanceChanged()
 {
     const bool dark = DarkMode::IsDarkModeActive();
-    if (const auto tree = m_copyPreview.Handle())
+    for (const auto tree : {m_copyPreview.Handle(), m_beforeTree.Handle(), m_afterTree.Handle()}) if (tree)
     {
         ::SendMessageW(tree, TVM_SETBKCOLOR, 0, DarkMode::Color(DarkMode::ColorRole::Window));
         ::SendMessageW(tree, TVM_SETTEXTCOLOR, 0, DarkMode::Color(DarkMode::ColorRole::WindowText));

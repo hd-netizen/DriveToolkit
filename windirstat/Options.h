@@ -247,7 +247,7 @@ public:
     inline static Setting<bool> UseBackupRestore{ OptionsGeneral,
         L"UseBackupRestore", true, CheckboxBind(IDC_BACKUP_RESTORE) };
     inline static Setting<bool> UseDrawTextCache{ OptionsGeneral, L"UseDrawTextCache", true };
-    inline static Setting<bool> UseFastScanEngine{ OptionsGeneral, L"UseFastScanEngine", true };
+    inline static Setting<bool> UseFastScanEngine{ OptionsGeneral, L"UseFastScanEngine", false };
     inline static Setting<bool> UseWindowsLocaleSetting{ OptionsGeneral,
         L"UseWindowsLocaleSetting", true, CheckboxBind(IDC_USE_WINDOWS_LOCALE) };
     inline static Setting<bool> ShowTimeSeconds{ OptionsGeneral,
@@ -297,7 +297,7 @@ public:
     inline static Setting<double> SubSplitterPos{ OptionsGeneral, L"SubSplitterPos", -1.0, 0.0, 1.0 };
     inline static Setting<int> ConfigPage{ OptionsGeneral, L"ConfigPage", 0 };
     inline static Setting<int> UserDefinedCleanupCount{ OptionsCleanups, L"Count", 0, 0, std::numeric_limits<int>::max() };
-    inline static Setting<int> DarkMode{ OptionsGeneral, L"DarkMode", DM_USE_WINDOWS, DM_DISABLED, DM_USE_WINDOWS };
+    inline static Setting<int> DarkMode{ OptionsGeneral, L"DarkMode", DM_DISABLED, DM_DISABLED, DM_USE_WINDOWS };
     inline static Setting<int> FontSizePercent{ OptionsGeneral, L"FontSizePercent", 0, 0, 200 };
     inline static Setting<int> LanguageId{ OptionsGeneral, L"LanguageId", 0 };
     inline static Setting<int> ProcessPriority{ OptionsGeneral, L"ProcessPriority",

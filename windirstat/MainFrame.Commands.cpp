@@ -148,6 +148,9 @@ protected:
             ::SendMessageW(GetDlgItem(IDC_TOOLKIT_AUDIT_METHOD).Handle(), CB_SETCURSEL, static_cast<WPARAM>(options.method), 0);
             ::SendMessageW(GetDlgItem(IDC_TOOLKIT_AUDIT_GROUP).Handle(), CB_SETCURSEL, static_cast<WPARAM>(options.grouping), 0);
             GetDlgItem(IDC_TOOLKIT_SEED).SetText(std::to_wstring(options.seed));
+            std::wstring filter;
+            for (const auto& ext : extensions) filter += ext + L" ";
+            GetDlgItem(IDC_TOOLKIT_AUDIT_EXTENSIONS).SetText(filter);
             std::wstring folders;
             for (const auto& folder : options.folders) { if (!folders.empty()) folders += L"|"; folders += folder; }
             GetDlgItem(IDC_TOOLKIT_AUDIT_FOLDERS).SetText(folders);
@@ -300,6 +303,8 @@ bool CMainFrame::CreateWorkspace()
     m_navigation[1].EnableWindow(false);
     m_navigation[3].EnableWindow(false);
     if (!m_copyPreview.CreateEx(WS_EX_CLIENTEDGE, WC_TREEVIEWW, L"Destination preview", WS_CHILD | WS_TABSTOP | TVS_HASLINES | TVS_LINESATROOT | TVS_HASBUTTONS | TVS_SHOWSELALWAYS, CRect(), this, 33190)) return false;
+    if (!m_beforeTree.CreateEx(WS_EX_CLIENTEDGE, WC_TREEVIEWW, L"Before sampling", WS_CHILD | WS_TABSTOP | TVS_HASLINES | TVS_LINESATROOT | TVS_HASBUTTONS | TVS_SHOWSELALWAYS, CRect(), this, 33191)) return false;
+    if (!m_afterTree.CreateEx(WS_EX_CLIENTEDGE, WC_TREEVIEWW, L"After sampling", WS_CHILD | WS_TABSTOP | TVS_HASLINES | TVS_LINESATROOT | TVS_HASBUTTONS | TVS_SHOWSELALWAYS, CRect(), this, 33192)) return false;
     m_scanButton.active = true;
     m_copyButton.active = true;
     if (!m_watcherFilter.Create(WS_CHILD | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL, CRect(), this, ID_WATCHER_FILTER))
@@ -351,7 +356,7 @@ void CMainFrame::LayoutClient(const CRect& client)
     if (!m_explorer.Handle()) return CFrameWnd::LayoutClient(client);
     m_workspace = client;
     const int pad = ScaleForDpi(20), gap = ScaleForDpi(8), row = ScaleForDpi(32);
-    const int x = client.left + pad, top = client.top, right = m_workspacePage == Transfer ? std::min(int(client.right) - pad, int(client.left) + pad + ScaleForDpi(760)) : int(client.right) - pad;
+    const int x = client.left + pad, top = client.top, right = int(client.right) - pad;
     const int available = std::max(1, right - x);
     constexpr UINT position = SWP_NOZORDER | SWP_NOACTIVATE;
     const auto put = [&](CWorkspaceButton& button, int px, int py, int w, bool show)
@@ -387,26 +392,32 @@ void CMainFrame::LayoutClient(const CRect& client)
     if (photos)
     {
         const int start = m_photoWorkspace ? x + w + gap : x;
-        put(m_folderOptions, start, y, w, true);
-        put(m_quickButton, start + w + gap, y, w, true);
+        put(m_folderOptions, start, y, w, !m_comparePhotos);
+        put(m_quickButton, start + w + gap, y, w, !m_comparePhotos);
         put(m_exportButton, start + 2 * (w + gap), y, w, true);
     }
     if (files) put(m_importButton, right - ScaleForDpi(135), top + ScaleForDpi(65), ScaleForDpi(135), true);
-    if (photos && m_photoWorkspace) put(m_layoutButton,x,y,w,true);
+    if (photos) put(m_layoutButton,m_photoWorkspace ? x : x+3*(w+gap),y,w,true);
+    const int half = (available-gap)/2, treeTop = top + ScaleForDpi(188);
+    const auto treeFlags = position | (photos && (!m_photoWorkspace || m_comparePhotos) ? SWP_SHOWWINDOW : SWP_HIDEWINDOW);
+    const int height = std::max(1,int(client.bottom)-treeTop-pad);
+    m_beforeTree.SetWindowPos(nullptr,x,treeTop,half,height,treeFlags);
+    m_afterTree.SetWindowPos(nullptr,x+half+gap,treeTop,half,height,treeFlags);
     const int col = (available - 2 * gap) / 3;
+    const int sideWidth = std::min(col,ScaleForDpi(300));
     if (copy)
     {
         put(m_scanButton, x, top + ScaleForDpi(145), col, true);
         put(m_extraButton, x + col + gap, top + ScaleForDpi(145), col, true);
         put(m_importButton, x + 2*(col + gap), top + ScaleForDpi(145), col, true);
         put(m_exportButton, right - col, top + ScaleForDpi(56), col, true);
-        const int side = x + 2 * (col + gap);
-        put(m_layoutButton, side, top + ScaleForDpi(225), col, true);
-        put(m_expandLayer, side, top + ScaleForDpi(269), col, true);
-        put(m_collapseLayer, side, top + ScaleForDpi(313), col, true);
-        put(m_copyButton, side, top + ScaleForDpi(370), col, true);
+        const int side = right-sideWidth;
+        put(m_layoutButton, side, top + ScaleForDpi(225), sideWidth, true);
+        put(m_expandLayer, side, top + ScaleForDpi(269), sideWidth, true);
+        put(m_collapseLayer, side, top + ScaleForDpi(313), sideWidth, true);
+        put(m_copyButton, side, std::max(top + ScaleForDpi(360),int(client.bottom)-pad-row), sideWidth, true);
     }
-    m_copyPreview.SetWindowPos(nullptr, x, top+ScaleForDpi(225), std::max(1,2*col+gap),
+    m_copyPreview.SetWindowPos(nullptr, x, top+ScaleForDpi(225), std::max(1,available-sideWidth-gap),
         std::max(1,int(client.bottom)-top-ScaleForDpi(245)), position | (copy ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
     m_splitter.ShowWindow(SW_HIDE);
     m_watcherFilter.ShowWindow(SW_HIDE);
@@ -416,7 +427,7 @@ void CMainFrame::LayoutClient(const CRect& client)
         position | (files ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
     const int graphTop = top + ScaleForDpi(scan ? 187 : 155);
     m_folderGraph.SetWindowPos(nullptr, x, graphTop, available, std::max(1, int(client.bottom) - graphTop - pad),
-        position | ((scan && ready) || (photos && m_photoWorkspace) ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
+        position | ((scan && ready) || (photos && m_photoWorkspace && !m_comparePhotos) ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
     Invalidate(false);
 }
 
@@ -439,6 +450,8 @@ void CMainFrame::SelectWorkspace(UINT page)
     m_workspacePage = page;
     if (page == Transfer) RefreshCopyPreview();
     m_folderGraph.SetExplorerInteractions(page == Explorer);
+    m_folderGraph.SetAnalysis(page == Analyzer);
+    m_comparePhotos = false;
     m_folderGraph.SetPhotoMode(page == Audit);
     m_explorerDetails = false;
     for (size_t i = 0; i < Workspaces.size(); ++i)
@@ -448,6 +461,7 @@ void CMainFrame::SelectWorkspace(UINT page)
     }
     if (ShowsExplorer()) m_fileTabbedView->SetActiveTab(FileTab::Tree);
     ApplyPaneVisibility();
+    if (page == Audit) RefreshSample();
     RefreshWorkspace();
     UpdateLayout();
 }
@@ -1072,47 +1086,73 @@ void CMainFrame::RunGeneralAudit()
         return;
     }
     GeneralAuditDialog dialog(this);
-    DriveToolkit::GeneralAuditPlan audit;
-    std::wstring error;
-    for (;;)
-    {
-    if (dialog.ShowModal() != IDOK) return;
+    dialog.options = m_settings;
+    dialog.extensions = m_extensions;
     dialog.editing = true;
-    error.clear();
-    CProgressDlg preview(0, CProgressDlg::Flags::None, this, [&](auto* progress)
+    if (dialog.ShowModal() != IDOK) return;
+    m_settings = dialog.options;
+    m_extensions = dialog.extensions;
+    RefreshSample();
+}
+
+void CMainFrame::CompareSample(std::vector<std::filesystem::path>& before, std::vector<std::filesystem::path>& after,
+    uint64_t sourceBytes, uint64_t sampledBytes)
+{
+    m_beforeLabel = std::format(L"Before    {} files   ·   {}", FormatCount(before.size()), FormatBytes(sourceBytes));
+    m_afterLabel = std::format(L"After    {} files   ·   {}", FormatCount(after.size()), FormatBytes(sampledBytes));
+    std::ranges::sort(before);
+    std::ranges::sort(after);
+    m_explorer.PopulatePreview(m_beforeTree.Handle(),before,L"No matching files");
+    m_explorer.PopulatePreview(m_afterTree.Handle(),after,L"No files sampled");
+    RefreshWorkspace();
+    UpdateLayout();
+}
+
+void CMainFrame::RefreshSample()
+{
+    const auto* root = IsAuditReady() ? m_folderGraph.Scope() : nullptr;
+    m_sample = {};
+    std::vector<std::filesystem::path> before, after;
+    uint64_t sourceBytes = 0, sampledBytes = 0;
+    std::wstring error;
+    if (root && root->IsTypeOrFlag(IT_DIRECTORY,IT_DRIVE) && DriveToolkit::IsFilingListPath(root->GetPath()))
     {
-        try
+        CProgressDlg preview(0, CProgressDlg::Flags::None, this, [&](auto* progress)
         {
-            audit = DriveToolkit::PlanGeneralAudit(*root, dialog.options,
-                [&dialog](const CItem& item) {
-                    auto ext = std::filesystem::path(item.GetName()).extension().wstring();
-                    for (auto& c : ext) c = static_cast<wchar_t>(towlower(c));
-                    return dialog.extensions.empty() || std::ranges::contains(dialog.extensions, ext);
-                }, progress);
-        }
-        catch (const std::exception& failure) { error = Localization::ConvertToWideString(failure.what()); }
-    });
-    preview.ShowModal();
-    if (preview.WasCancelled()) return;
-    if (!error.empty())
-    {
-        ShowMessageBox(Handle(), error, L"General Audit preview failed", MB_OK | MB_ICONERROR);
-        return;
+            try
+            {
+                m_sample = DriveToolkit::PlanGeneralAudit(*root, m_settings,
+                    [this](const CItem& item) {
+                        auto ext = std::filesystem::path(item.GetName()).extension().wstring();
+                        for (auto& c : ext) c = static_cast<wchar_t>(towlower(c));
+                        return m_extensions.empty() || std::ranges::contains(m_extensions, ext);
+                    }, progress);
+            }
+            catch (const std::exception& failure) { error = Localization::ConvertToWideString(failure.what()); }
+        });
+        preview.ShowModal();
+        if (preview.WasCancelled() || !error.empty()) m_sample = {};
+        if (!error.empty()) ShowMessageBox(Handle(),error,L"Sampling failed",MB_OK | MB_ICONERROR);
+        for (const auto& group : m_sample.groups)
+            for (const auto& file : group.second)
+            {
+                before.emplace_back(file.relative);
+                sourceBytes += file.bytes;
+                if (file.selected)
+                {
+                    after.emplace_back(file.relative);
+                    sampledBytes += file.bytes;
+                }
+            }
     }
-    const auto detail = std::format(L"{} eligible files · {} selected · {} groups · {} excluded entries"
-        L"\nSeed {}{}", FormatCount(audit.population), FormatCount(audit.selected),
-        FormatCount(audit.groups.size()), FormatCount(audit.excluded), dialog.options.seed, audit.examples);
-    if (audit.selected == 0)
-    {
-        if (ShowMessageBox(Handle(), detail + L"\n\nAdjust sampling settings?", L"General Audit preview", MB_YESNO | MB_ICONINFORMATION) == IDYES) continue;
-        return;
-    }
-    const auto answer = ShowMessageBox(Handle(), detail + L"\n\nYes: export sample. No: adjust settings. Cancel: exit.", L"General Audit preview",
-        MB_YESNOCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2);
-    if (answer == IDYES) break;
-    if (answer == IDNO) continue;
-    return;
-    }
+    CompareSample(before,after,sourceBytes,sampledBytes);
+}
+
+void CMainFrame::SaveSample()
+{
+    const auto* root = IsAuditReady() ? m_folderGraph.Scope() : nullptr;
+    if (!root || !m_sample.selected) return;
+    std::wstring error;
     const auto lastList = std::filesystem::path(COptions::LastFilingList.Obj());
     const auto parent = CDialog::PickFolder(this, lastList.parent_path().wstring());
     if (!parent) return;
@@ -1120,14 +1160,14 @@ void CMainFrame::RunGeneralAudit()
     bool complete = false;
     CProgressDlg(0, CProgressDlg::Flags::None, this, [&](auto* progress)
     {
-        try { complete = DriveToolkit::ExportGeneralAudit(*root, output, dialog.options, audit, progress, CWinDirStatModel::Get()->IsLoadedInventory()); }
+        try { complete = DriveToolkit::ExportGeneralAudit(*root, output, m_settings, m_sample, progress, CWinDirStatModel::Get()->IsLoadedInventory()); }
         catch (const std::exception& failure) { error = Localization::ConvertToWideString(failure.what()); }
     }).ShowModal();
     if (!error.empty())
         ShowMessageBox(Handle(), error, L"General Audit export failed", MB_OK | MB_ICONERROR);
     if (!complete) return;
     RememberFilingList(root->GetPath(), (std::filesystem::path(output) / L"Sample_Filing_List.tsv").wstring());
-    if (ShowMessageBox(Handle(), output + L"\n\nOpen Transfer with this exact sample?", L"General Audit saved",
+    if (ShowMessageBox(Handle(), output + L"\n\nOpen Copy with this exact sample?", L"General Audit saved",
         MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES) SelectWorkspace(Transfer);
 }
 
@@ -1136,7 +1176,9 @@ void CMainFrame::ExportPhotoFilingList(bool preview)
     const auto* auditRoot = IsAuditReady() ? m_folderGraph.Scope() : nullptr;
     if (!auditRoot) return;
     const auto folder = auditRoot->GetPath();
-    std::wstring path, examples;
+    std::wstring path;
+    std::vector<std::filesystem::path> before, after;
+    uint64_t sourceBytes = 0, sampledBytes = 0;
     if (!preview)
     {
         const auto destination = CDialog::PickFolder(this);
@@ -1163,9 +1205,16 @@ void CMainFrame::ExportPhotoFilingList(bool preview)
                     for (const auto* child : current->GetChildren())
                         if (child->IsTypeOrFlag(IT_DIRECTORY) && !(child->GetAttributes() & FILE_ATTRIBUTE_REPARSE_POINT))
                             pending.emplace_back(child, rateLayer + 1);
+                    if (preview)
+                        for (const auto* photo : m_folderGraph.AuditImages(*current,100))
+                        {
+                            before.emplace_back(fs::path(photo->GetPath()).lexically_relative(folder));
+                            sourceBytes += photo->GetSizeLogical();
+                        }
                     const auto selected = m_folderGraph.AuditImages(*current, rates.contains(rateLayer) ? rates.at(rateLayer) : 100);
                     for (const auto* file : selected)
                     {
+                        sampledBytes += file->GetSizeLogical();
                         const auto relative = fs::path(file->GetPath()).lexically_relative(folder);
                         fs::path output;
                         int kept = 0;
@@ -1181,7 +1230,7 @@ void CMainFrame::ExportPhotoFilingList(bool preview)
                     }
                 }
                 if (progress->IsCancelled()) return;
-                if (plan.empty()) { error = L"No images are selected at the current sampling rates."; return; }
+                if (!preview && plan.empty()) { error = L"No images are selected at the current sampling rates."; return; }
                 std::ranges::sort(plan, {}, &DriveToolkit::PlannedCopy::source);
                 // Give flattened files a unique name before copying when their names collide.
                 std::set<std::wstring> used;
@@ -1206,10 +1255,7 @@ void CMainFrame::ExportPhotoFilingList(bool preview)
             }
             if (preview)
             {
-                examples = std::format(L"{} sampled photos. Paths inside the destination job folder:", FormatCount(plan.size()));
-                for (const auto& entry : plan | std::views::take(10))
-                    examples += L"\n\n" + std::filesystem::path(entry.source).lexically_relative(folder).wstring() + L"  →  " + entry.relativePath;
-                if (plan.size() > 10) examples += L"\n\nShowing the first 10 paths.";
+                for (const auto& entry : plan) after.emplace_back(entry.relativePath);
                 return;
             }
             DriveToolkit::WriteRelativeFilingList(folder, path, plan, [progress] { return progress->IsCancelled(); }, CWinDirStatModel::Get()->IsLoadedInventory());
@@ -1219,7 +1265,11 @@ void CMainFrame::ExportPhotoFilingList(bool preview)
     dialog.ShowModal();
     if (dialog.WasCancelled()) return;
     if (!error.empty()) ShowMessageBox(Handle(), error, L"Photo filing list failed", MB_OK | MB_ICONERROR);
-    else if (preview) ShowMessageBox(Handle(), examples, L"Destination preview", MB_OK | MB_ICONINFORMATION);
+    else if (preview)
+    {
+        m_comparePhotos = true;
+        CompareSample(before,after,sourceBytes,sampledBytes);
+    }
     else
     {
         RememberFilingList(folder, path);
@@ -1297,46 +1347,23 @@ void CMainFrame::RunMultiDestinationTransfer()
 void CMainFrame::RefreshCopyPreview()
 {
     m_copyPreviewReady = false;
-    const auto tree = m_copyPreview.Handle();
-    TreeView_DeleteAllItems(tree);
-    auto insert = [&](HTREEITEM parent,const std::wstring& name) {
-        TVINSERTSTRUCTW item{};
-        item.hParent = parent;
-        item.hInsertAfter = TVI_LAST;
-        item.item.mask = TVIF_TEXT;
-        item.item.pszText = const_cast<wchar_t*>(name.c_str());
-        return TreeView_InsertItem(tree,&item);
-    };
-    if (m_filingList.empty()) { insert(TVI_ROOT,L"Choose a filing list to preview its files."); return; }
     DriveToolkit::FilingPreview preview;
     std::wstring error;
-    CProgressDlg(0,CProgressDlg::Flags::NoCancel,this,[&](auto*) {
+    if (!m_filingList.empty()) CProgressDlg(0,CProgressDlg::Flags::NoCancel,this,[&](auto*) {
         try { preview = DriveToolkit::PreviewFilingList(m_filingList, m_flattenThreshold, m_randomPercent, m_sampleSeed); }
         catch (const std::exception& e) { error = Localization::ConvertToWideString(e.what()); }
     }).ShowModal();
     if (!preview.root.empty()) m_transferSource = preview.root;
-    if (!error.empty()) insert(TVI_ROOT,error);
-    else if (preview.paths.empty()) insert(TVI_ROOT,L"No files selected. Change the sample or list.");
-    else m_copyPreviewReady = true;
-    std::map<std::wstring,HTREEITEM> nodes;
+    std::vector<std::filesystem::path> paths;
     std::wistringstream lines(preview.paths);
-    ::SendMessageW(tree,WM_SETREDRAW,FALSE,0);
-    for (std::wstring line;std::getline(lines,line);)
+    for (std::wstring line; std::getline(lines,line);)
     {
         if (line.ends_with(L'\r')) line.pop_back();
-        std::filesystem::path path;
-        HTREEITEM parent = TVI_ROOT;
-        for (const auto& part : std::filesystem::path(line))
-        {
-            if (part.empty()) continue;
-            path /= part;
-            auto [it,created] = nodes.try_emplace(path.native());
-            if (created) it->second = insert(parent,part.native());
-            parent = it->second;
-        }
+        if (!line.empty()) paths.emplace_back(line);
     }
-    ::SendMessageW(tree,WM_SETREDRAW,TRUE,0);
-    m_copyPreview.Invalidate(false);
+    m_copyPreviewReady = error.empty() && !paths.empty();
+    m_explorer.PopulatePreview(m_copyPreview.Handle(),paths,!error.empty() ? error.c_str() :
+        m_filingList.empty() ? L"Choose a filing list to preview its files." : L"No files selected.");
     m_layoutButton.active = m_flattenThreshold == 0;
     m_expandLayer.active = m_flattenThreshold == 1;
     m_collapseLayer.active = m_flattenThreshold == 3;
@@ -1473,7 +1500,13 @@ void CMainFrame::OnWorkspaceCommand(UINT id)
     else if (m_workspacePage == Explorer && id == ImportInventory) CWinDirStatModel::Get()->VerifyInventory();
     else if (m_workspacePage == Audit && IsAuditReady())
     {
-        if (id == LayoutButton && m_photoWorkspace) { m_photoWorkspace = false; RefreshWorkspace(); UpdateLayout(); }
+        if (id == LayoutButton)
+        {
+            if (!m_photoWorkspace) SaveSample();
+            else if (m_comparePhotos) { m_comparePhotos = false; RefreshWorkspace(); UpdateLayout(); }
+            else { m_photoWorkspace = false; RefreshSample(); }
+            return;
+        }
         if (id == FolderOptions && m_photoWorkspace) ShowFolderOptions();
         if (id == FolderOptions && !m_photoWorkspace)
         {
@@ -1493,7 +1526,7 @@ void CMainFrame::OnWorkspaceCommand(UINT id)
                     menu.Append(MF_STRING,children.size()+2,child->GetName());
                 }
                 const auto choice = menu.ShowPopup(TPM_RETURNCMD | TPM_LEFTALIGN, POINT{anchor.left,anchor.bottom},this);
-                if (choice == 1) { m_folderGraph.SetScope(scope); Invalidate(false); break; }
+                if (choice == 1) { m_folderGraph.SetScope(scope); RefreshSample(); break; }
                 if (choice == 2) scope = scope->GetParent();
                 else if (choice > 2 && choice - 3 < children.size()) scope = children[choice-3];
                 else break;
@@ -1582,11 +1615,13 @@ void CMainFrame::RefreshWorkspace()
         label(m_collapseLayer,L"Flatten folders with ≤3 files");
     }
     label(m_extraButton, L"Set destination…");
-    if (m_workspacePage == Audit) label(m_layoutButton,L"Back to audit");
-    label(m_quickButton, m_photoWorkspace ? L"Preview paths" : L"Sample and export…");
+    if (m_workspacePage == Audit) label(m_layoutButton,m_comparePhotos ? L"Back to photos" : m_photoWorkspace ? L"Back to audit" : L"Export sample…");
+    m_layoutButton.EnableWindow(m_workspacePage != Audit || m_photoWorkspace || m_sample.selected > 0);
+    if (m_workspacePage == Audit) m_layoutButton.active = !m_photoWorkspace && m_sample.selected > 0;
+    label(m_quickButton, m_photoWorkspace ? L"Preview paths" : L"Sampling…");
     label(m_folderOptions, m_photoWorkspace ? L"Photo options…" : L"Choose scope…");
     m_scanButton.active = m_workspacePage == Start || (m_workspacePage == Analyzer && !running && !settled);
-    m_quickButton.active = m_workspacePage == Audit && !m_photoWorkspace;
+    m_quickButton.active = false;
     m_exportButton.active = (m_workspacePage == Audit && m_photoWorkspace) || (m_workspacePage == Transfer && m_filingList.empty());
     m_navigation[1].EnableWindow(settled && model->IsLoadedInventory());
     m_navigation[3].EnableWindow(settled);
@@ -1615,7 +1650,7 @@ void CMainFrame::OnWorkspacePaint()
     if (!m_scanButton.Handle()) return;
     const auto bounds = m_workspace;
     const int pad = ScaleForDpi(20), gap = ScaleForDpi(8), top = bounds.top;
-    const int x = bounds.left + pad, right = m_workspacePage == Transfer ? std::min(int(bounds.right) - pad, int(bounds.left) + pad + ScaleForDpi(760)) : int(bounds.right) - pad;
+    const int x = bounds.left + pad, right = int(bounds.right) - pad;
     dc.FillSolidRect(bounds, Surface(false));
     dc.FillSolidRect(CRect(bounds.left, top, bounds.right, top + ScaleForDpi(40)), Surface(true));
     dc.FillSolidRect(CRect(bounds.left, top + ScaleForDpi(40), bounds.right, top + ScaleForDpi(41)),
@@ -1706,13 +1741,19 @@ void CMainFrame::OnWorkspacePaint()
         field(1,L"2   To",m_transferTarget);
         field(2,L"3   Sampling",std::filesystem::path(m_filingList).filename().native());
         DrawWorkspaceText(hdc, CRect(x,top+ScaleForDpi(190),x+2*col,top+ScaleForDpi(218)),L"Destination preview",text);
-        DrawWorkspaceText(hdc, CRect(x+2*(col+gap),top+ScaleForDpi(190),right,top+ScaleForDpi(218)),L"Folder structure",text);
+        DrawWorkspaceText(hdc, CRect(right-std::min(col,ScaleForDpi(300)),top+ScaleForDpi(190),right,top+ScaleForDpi(218)),L"Folder structure",text);
         return;
     }
     if (m_workspacePage == Audit)
     {
         const auto* scope = m_folderGraph.Scope();
         if (scope) DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(76), right, top + ScaleForDpi(105)), L"Sample folder    " + scope->GetPath(), text);
+        if (!m_photoWorkspace || m_comparePhotos)
+        {
+            const int half = (right-x-gap)/2;
+            DrawWorkspaceText(hdc,CRect(x,top+ScaleForDpi(151),x+half,top+ScaleForDpi(184)),m_beforeLabel,text);
+            DrawWorkspaceText(hdc,CRect(x+half+gap,top+ScaleForDpi(151),right,top+ScaleForDpi(184)),m_afterLabel,text);
+        }
         return;
     }
     if (m_workspacePage != Analyzer) return;

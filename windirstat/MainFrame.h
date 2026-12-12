@@ -250,7 +250,16 @@ public:
     void ChooseTransferMethod();
     void RunMultiDestinationTransfer();
     std::wstring m_transferSource, m_transferTarget, m_filingList;
-    CWnd m_copyPreview;
+    CWnd m_copyPreview, m_beforeTree, m_afterTree;
+    DriveToolkit::GeneralAuditPlan m_sample;
+    DriveToolkit::GeneralAuditOptions m_settings;
+    std::vector<std::wstring> m_extensions;
+    std::wstring m_beforeLabel, m_afterLabel;
+    bool m_comparePhotos = false;
+    void RefreshSample();
+    void SaveSample();
+    void CompareSample(std::vector<std::filesystem::path>& before, std::vector<std::filesystem::path>& after,
+        uint64_t sourceBytes, uint64_t sampledBytes);
     bool m_photoWorkspace = false;
     unsigned m_flattenThreshold = 0;
     void RefreshCopyPreview();

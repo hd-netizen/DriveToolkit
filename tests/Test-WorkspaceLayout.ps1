@@ -224,11 +224,15 @@ public static class WorkspaceUi {
     $selectionMenu = [WorkspaceUi]::GetDlgItem($explorer, 33227)
     $copySelected = [WorkspaceUi]::GetDlgItem($explorer, 33225)
     $review = [WorkspaceUi]::GetDlgItem($explorer, 33222)
-    if (![WorkspaceUi]::IsWindowVisible($review) -or ![WorkspaceUi]::IsWindowVisible($selectionMenu) -or (Get-ControlText $selectionMenu) -ne 'Check layer…' -or [WorkspaceUi]::IsWindowVisible($copySelected)) { throw 'Unexpected filing list actions.' }
+    if (![WorkspaceUi]::IsWindowVisible($review) -or [WorkspaceUi]::IsWindowVisible($selectionMenu) -or [WorkspaceUi]::IsWindowVisible($copySelected)) { throw 'Unexpected filing list actions.' }
     Save-WorkspacePreview 'explorer-details.png'
     $photos = [WorkspaceUi]::GetDlgItem($window, 33004)
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33004, $photos)
     Wait-For { [WorkspaceUi]::IsWindowVisible([WorkspaceUi]::GetDlgItem($window,33023)) -and ![WorkspaceUi]::IsWindowVisible($folderMap) }
+    foreach ($id in 33191,33192) {
+        $pane = [WorkspaceUi]::GetDlgItem($window,$id)
+        Wait-For { [WorkspaceUi]::IsWindowVisible($pane) -and [int][WorkspaceUi]::Message($pane,0x1105,[IntPtr]::Zero,[IntPtr]::Zero) -gt 1 }
+    }
     Save-WorkspacePreview 'audit.png'
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33011, [WorkspaceUi]::GetDlgItem($window,33011))
     Wait-For { [WorkspaceUi]::IsWindowVisible($folderMap) }
@@ -249,6 +253,11 @@ public static class WorkspaceUi {
     $header = [WorkspaceUi]::Message($details, 0x101F, [IntPtr]::Zero, [IntPtr]::Zero)
     if (![WorkspaceUi]::GetWindowRect($details, [ref]$listRect) -or ![WorkspaceUi]::GetWindowRect($header, [ref]$headerRect)) { throw 'Cannot locate Explorer row.' }
     $dpi = [WorkspaceUi]::GetDpiForWindow($details)
+    foreach ($expectedState in $true,$false) {
+        [void][WorkspaceUi]::PostMessage($header,0x0201,[IntPtr]1,[IntPtr]0x80008)
+        [void][WorkspaceUi]::PostMessage($header,0x0202,[IntPtr]::Zero,[IntPtr]0x80008)
+        Wait-For { [WorkspaceUi]::IsWindowEnabled($exportList) -eq $expectedState }
+    }
     $rowY = $headerRect.Bottom - $listRect.Top + [int](7 * $dpi / 96)
     function Click-ExplorerRow([int]$x, [int]$y) {
         $point = [IntPtr](($y -shl 16) -bor $x)
@@ -264,14 +273,8 @@ public static class WorkspaceUi {
     Wait-For { ![WorkspaceUi]::IsWindowEnabled($exportList) -and ![WorkspaceUi]::IsWindowEnabled($copySelected) }
     Send-ListKey $details 0x24
     Wait-For { (Get-RowCount $peek) -eq 0 }
-    [void][WorkspaceUi]::PostMessage($explorer, 0x0111, [IntPtr]33219, $pin)
-    Wait-For { (Get-ControlText $pin) -eq 'Unpin' }
+    if ([WorkspaceUi]::IsWindowVisible($pin)) { throw 'Unexpected Peek toolbar.' }
     Send-ListKey $details 0x28
-    Wait-For { [int][WorkspaceUi]::Message($details, 0x100C, [IntPtr](-1), [IntPtr]1) -eq 1 }
-    if ((Get-RowCount $peek) -ne 0 -or [WorkspaceUi]::IsWindowEnabled($exportList)) {
-        throw 'Pinned Peek moved or browsing changed the extraction selection.'
-    }
-    [void][WorkspaceUi]::PostMessage($explorer, 0x0111, [IntPtr]33219, $pin)
     Wait-For { (Get-RowCount $peek) -eq 2048 }
     Send-ListKey $details 0x20
     Wait-For { [WorkspaceUi]::IsWindowEnabled($exportList) }
@@ -310,7 +313,7 @@ public static class WorkspaceUi {
         throw 'The Explorer filing list did not match the exact checked folders and files.'
     }
     [void][WorkspaceUi]::PostMessage($explorer,0x0111,[IntPtr]33222,$review)
-    Wait-For { (Get-ControlText $review) -eq 'Back to files' -and (Get-RowCount $details) -gt 2048 }
+    Wait-For { (Get-ControlText $review) -eq 'Back to files' -and [int][WorkspaceUi]::Message([WorkspaceUi]::GetDlgItem($explorer,33330),0x1105,[IntPtr]::Zero,[IntPtr]::Zero) -eq 2050 }
     Save-WorkspacePreview 'checked-preview.png'
     [void][WorkspaceUi]::PostMessage($explorer,0x0111,[IntPtr]33222,$review)
     Wait-For { (Get-ControlText $review) -eq 'Review checked' }

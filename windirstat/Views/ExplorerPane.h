@@ -24,6 +24,8 @@ public:
     bool IsGraph() const { return m_mode == 1; }
     CItem* Folder() const { return m_mainFolder; }
     void RefreshSelection();
+    bool Reviewing() const { return m_reviewing; }
+    void PopulatePreview(HWND tree, const std::vector<std::filesystem::path>& paths, const wchar_t* emptyText) const;
     static std::span<const RouteEntry> Routes();
 
 private:
@@ -86,8 +88,13 @@ private:
     HIMAGELIST m_icons = nullptr, m_states = nullptr, m_largeIcons = nullptr;
     FileList m_main, m_peek;
     CItem* m_root = nullptr;
-    std::array<HWND, 5> m_crumbButtons{};
-    std::array<CItem*, 5> m_crumbFolders{};
+    HWND m_checkedTree = nullptr;
+    std::array<HWND, 16> m_crumbButtons{};
+    std::array<CItem*, 16> m_crumbFolders{};
+    void LayoutPath(bool peek, int left, int top, int width);
+    void UpdateLayerCheck();
+    int m_layerState = 0;
+    static LRESULT CALLBACK HeaderClick(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
     static LRESULT CALLBACK CheckClick(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
     CItem* m_mainFolder = nullptr;
     CItem* m_peekFolder = nullptr;

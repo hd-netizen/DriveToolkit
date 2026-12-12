@@ -9,3 +9,5 @@ Downstream changes add portable packaging, isolated preferences, the inventory p
 The simplified desktop workspace separates scanning, Explorer selection and verified copy. Photo samples can include custom destination folders in the exported plan.
 
 Version 2.8 adds a connected-drive overview, timestamped scan snapshots, saved-inventory Explorer, scoped audit samples and verified copy with sparse-folder flattening.
+
+- 2.9 adds a folder outline, header selection, checked-only review and paired sample previews. New installations use standard scanning and light mode.
