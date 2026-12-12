@@ -194,6 +194,17 @@ public:
     void UpwardSubtractCounts(ULONG files, ULONG folders) const noexcept;
     double GetFraction() const noexcept;
     double GetAbsoluteFraction() const noexcept;
+    void RecountInventoryChildren() noexcept
+    {
+        ULONG files = 0, folders = 0;
+        for (const auto* child : GetChildren())
+        {
+            files += child->GetFilesCount() + (child->IsTypeOrFlag(IT_FILE) ? 1u : 0u);
+            folders += child->GetFoldersCount() + (child->IsTypeOrFlag(IT_DIRECTORY) ? 1u : 0u);
+        }
+        GetFolderInfo()->m_files = files;
+        GetFolderInfo()->m_subdirs = folders;
+    }
     ULONG GetFilesCount() const noexcept { if (IsLeaf()) return 0; return GetFolderInfo()->m_files; }
     ULONG GetFoldersCount() const noexcept { if (IsLeaf()) return 0; return GetFolderInfo()->m_subdirs; }
     ULONGLONG GetItemsCount() const noexcept;

@@ -11,7 +11,7 @@ Inventory reports and filing-list exports consume the settled tree on a worker. 
 | Format | Use and validation |
 | --- | --- |
 | Inventory report v1 | Detailed split CSV reports and JSON export manifest. |
-| Saved scan v1 TXT (frozen) | UTF-8 CSV records with the exact 11 fields in tool/Saved_Scan_Template.txt and a required completion marker. No localization or optional Owner on output. Accept legacy localized headers and Owner on input. |
+| Saved scan TSV v1 (frozen) | Exact seven-column header in tool/Saved_Scan_Template.tsv. UTF-8, tabs, parent before child, first row is root, required DriveToolkit Scan End. Types D/F/Drive/Computer/Free/Unknown. Bytes and DiskBytes are decimal, blank disk means unknown. ModifiedUTC uses UTC seconds. Flags use RHSACEOZ and @ for reparse, optional pipe-delimited storage labels. Status is complete, partial, missing, not-started, cancelled, enumeration-error or connection-error. |
 | Snapshot filing list v1 TSV (frozen) | See tool/Filing_List_Template.tsv. Absolute root, F/D rows with relative source and optional relative target, mandatory end marker. |
 | Legacy scan imports | Reopen the recorded inventory. TXT requires a completion marker. A sample of existing entries can be checked against live paths. |
 | Filing list v3 | UTF-8 TSV with folder name, creation time, volume serial and directory file index. Relative F and D rows can specify an output layout. Footer required. Transfer also reads v1 absolute paths and v2 relative lists. |

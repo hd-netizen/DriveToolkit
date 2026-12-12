@@ -130,7 +130,7 @@ enum : std::uint8_t
     FIELD_COUNT
 };
 
-// Frozen TXT v1 field names. Owner is a legacy input slot only.
+// Legacy TXT field names. Owner is a legacy input slot only.
 static const std::vector<std::wstring>& SnapshotColumns()
 {
     static const std::vector<std::wstring> columns{
@@ -211,7 +211,7 @@ static std::string QuoteAndConvert(const std::wstring_view inc)
 static constexpr std::array<std::wstring_view, 7> scanOutcomes =
     { L"not-started", L"complete", L"partial", L"cancelled", L"missing", L"connection-error", L"enumeration-error" };
 
-static void FinalizeImportedResults(CItem* root)
+static void FinalizeImportedResults(CItem* root, bool recount = false)
 {
     if (root == nullptr) return;
     std::vector<CItem*> items{ root };
@@ -222,6 +222,7 @@ static void FinalizeImportedResults(CItem* root)
     // Reconstruct known local bytes under mixed containers whose exported physical total is unknown.
     for (auto* item : items | std::views::reverse)
     {
+        if (recount && !item->IsLeaf()) item->RecountInventoryChildren();
         if (!item->HasSizePhysical() && !item->IsLeaf())
         {
             ULONGLONG physical = 0;
@@ -316,6 +317,7 @@ static CItem* BuildAndAttachItem(const std::wstring& namePath, const std::wstrin
     if (parent != nullptr && parent->IsLeaf()) return nullptr;
 
     DWORD attrs = ParseAttributes(attributes);
+    if (attributes.contains(L'@')) attrs |= FILE_ATTRIBUTE_REPARSE_POINT;
     if (type & IT_DIRECTORY) attrs |= FILE_ATTRIBUTE_DIRECTORY;
 
     // Refresh the device name and register its live shell path for later MTP operations
@@ -518,6 +520,79 @@ static CItem* LoadResultsJson(std::ifstream& reader)
     return newroot;
 }
 
+static constexpr std::string_view ScanHeader = "Type\tPath\tBytes\tDiskBytes\tModifiedUTC\tFlags\tStatus";
+static constexpr std::string_view ScanEnd = "DriveToolkit Scan End";
+static bool IsScanTsv(const std::wstring& path)
+{
+    return _wcsicmp(std::filesystem::path(path).extension().c_str(), L".tsv") == 0;
+}
+
+// Stable on-disk labels, independent of the native enum bit positions.
+struct ScanLabel { ITEMTYPE value; std::wstring_view label; };
+static constexpr ScanLabel scanTypes[] = {
+    { IT_DIRECTORY, L"D" }, { IT_FILE, L"F" }, { IT_DRIVE, L"Drive" },
+    { IT_MYCOMPUTER, L"Computer" }, { IT_FREESPACE, L"Free" }, { IT_UNKNOWN, L"Unknown" }
+};
+static constexpr ScanLabel scanFlags[] = {
+    { ITF_REMOTE, L"remote" }, { ITF_MTP, L"mtp" }, { ITF_WSL, L"wsl" },
+    { ITRP_SYMLINK, L"symlink" }, { ITRP_MOUNT, L"mount" }, { ITRP_JUNCTION, L"junction" },
+    { ITRP_CLOUD, L"cloud" }, { ITF_RESERVED, L"reserved" }
+};
+
+static CItem* LoadScanTsv(std::ifstream& reader)
+{
+    CItem* root = nullptr;
+    std::unordered_map<std::wstring, CItem*, string_hash, std::equal_to<>> parents;
+    std::string line;
+    if (!std::getline(reader, line) || line != ScanHeader) return nullptr;
+    while (std::getline(reader, line))
+    {
+        if (line == ScanEnd && root && reader.peek() == EOF && !reader.bad())
+        {
+            FinalizeImportedResults(root, true);
+            return root;
+        }
+        if (line.empty() || line.size() > INT_MAX || line.contains('\0')) break;
+        std::wstring row(line.size(), L'\0');
+        const int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, line.data(),
+            static_cast<int>(line.size()), row.data(), static_cast<int>(row.size()));
+        if (!n) break;
+        row.resize(n);
+        std::array<std::wstring_view, 7> fields{};
+        size_t count = 0;
+        for (auto part : row | std::views::split(L'\t'))
+        {
+            if (count == fields.size()) { count = 0; break; }
+            fields[count++] = std::wstring_view(part.begin(), part.end());
+        }
+        if (count != fields.size()) break;
+        const auto& [kind, path, bytes, disk, modified, flags, status] = fields;
+        const auto type = std::ranges::find(scanTypes, kind, &ScanLabel::label);
+        if (type == std::end(scanTypes) || path.empty() ||
+            std::ranges::find(scanOutcomes, status) == scanOutcomes.end()) break;
+        ITEMTYPE raw = type->value | ITF_DONE;
+        if (!root) raw = raw | ITF_ROOTITEM;
+        auto attrs = flags.substr(0, flags.find(L'|'));
+        for (auto part : flags | std::views::split(L'|') | std::views::drop(1))
+        {
+            const auto flag = std::ranges::find(scanFlags, std::wstring_view(part.begin(), part.end()), &ScanLabel::label);
+            if (flag == std::end(scanFlags)) { delete root; return nullptr; }
+            raw = raw | flag->value;
+        }
+        const auto decimal = [](std::wstring_view value) {
+            return !value.empty() && value.find_first_not_of(L"0123456789") == value.npos &&
+                (value.size() < 20 || (value.size() == 20 && value <= L"18446744073709551615"));
+        };
+        if (!decimal(bytes) || (!disk.empty() && !decimal(disk)) ||
+            modified.size() != 20 || ToTimePoint(FromTimeString(modified)) != WideToUtf8(modified)) break;
+        std::wstring name(path);
+        if (!BuildAndAttachItem(name, std::format(L"{:X}", std::to_underlying(raw)), modified,
+            disk.empty() ? L"0" : disk, bytes, L"0", attrs, L"0", L"0", root, parents, status)) break;
+    }
+    delete root;
+    return nullptr;
+}
+
 CItem* LoadResults(const std::wstring& path)
 {
     std::ifstream reader(path);
@@ -532,6 +607,7 @@ CItem* LoadResults(const std::wstring& path)
         reader.seekg(0);
     }
 
+    if (IsScanTsv(path)) return LoadScanTsv(reader);
     return IsJsonPath(path) ? LoadResultsJson(reader) : LoadResultsCsv(reader, IsTextSnapshot(path));
 }
 
@@ -731,6 +807,36 @@ static bool SaveResultsJson(std::ofstream& outf,
     });
 }
 
+static bool SaveScanTsv(std::ofstream& out, const std::vector<const CItem*>& items,
+    const std::unordered_map<const CItem*, LONGLONG>& adjusted)
+{
+    std::string buffer(ScanHeader);
+    for (const auto* item : items)
+    {
+        const auto type = std::ranges::find(scanTypes, item->GetRawType() & IT_MASK, &ScanLabel::value);
+        if (type == std::end(scanTypes)) return false;
+        const auto path = type->value == IT_MYCOMPUTER ? item->GetName() : item->GetPath();
+        if (path.empty() || path.find_first_of(L"\t\r\n") != std::wstring::npos) return false;
+        auto flags = FormatAttributes(item->GetAttributes());
+        if (item->GetAttributes() != INVALID_FILE_ATTRIBUTES && (item->GetAttributes() & FILE_ATTRIBUTE_REPARSE_POINT))
+            flags += L'@';
+        for (const auto& flag : scanFlags)
+            if (item->IsTypeOrFlag(flag.value)) { flags += L'|'; flags += flag.label; }
+        const auto adjustment = adjusted.find(item);
+        const auto disk = item->GetSizePhysicalRaw() + (adjustment == adjusted.end() ? 0 : adjustment->second);
+        std::format_to(std::back_inserter(buffer), "\r\n{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            WideToUtf8(type->label), WideToUtf8(path), item->GetSizeLogical(),
+            item->HasSizePhysical() ? std::to_string(disk) : std::string{},
+            ToTimePoint(item->GetLastChange()), WideToUtf8(flags),
+            WideToUtf8(scanOutcomes[static_cast<size_t>(item->GetScanResult().outcome)]));
+        if (!FlushReportBuffer(out, buffer)) return false;
+    }
+    buffer += "\r\n";
+    buffer += ScanEnd;
+    buffer += "\r\n";
+    return FlushReportBuffer(out, buffer, true);
+}
+
 bool SaveResults(const std::wstring& path, CItem* rootItem)
 {
     const std::vector<const CItem*> items       = CollectItems(rootItem);
@@ -743,7 +849,7 @@ bool SaveResults(const std::wstring& path, CItem* rootItem)
     std::ofstream outf = OpenReport(path);
     if (!outf.is_open()) return false;
 
-    const bool saved = IsJsonPath(path)
+    const bool saved = IsScanTsv(path) ? SaveScanTsv(outf, items, adjustedSizes) : IsJsonPath(path)
         ? SaveResultsJson(outf, items, cols, adjustedSizes, includeOwner)
         : SaveResultsCsv(outf, items, cols, adjustedSizes, includeOwner);
     if (saved && IsTextSnapshot(path)) outf << "\r\n" << SnapshotEnd << "\r\n";

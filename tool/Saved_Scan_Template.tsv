@@ -1,0 +1,4 @@
+Type	Path	Bytes	DiskBytes	ModifiedUTC	Flags	Status
+D	C:\Example	100	4096	2026-01-01T00:00:00Z		complete
+F	C:\Example\Report, sample.txt	100	4096	2026-01-01T00:00:00Z	A	complete
+DriveToolkit Scan End

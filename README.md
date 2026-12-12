@@ -17,14 +17,14 @@ Download **DriveToolkit-portable-x64.zip** from [GitHub Releases](https://github
 
 ## Permanent file formats
 
-Both templates are in the ZIP’s `tool` folder. Work on a copy in a UTF-8 text editor. Keep the first and last lines intact.
+Both files use **UTF-8 tab-separated text (.tsv)**. Keep the header and end marker. Edit a copy in a text editor that preserves tabs and timestamps.
 
-| File | Purpose | Template |
+| File | Open in | Purpose |
 | --- | --- | --- |
-| Saved scan v1 · `.txt` | Reopen an offline inventory in Start. UTF-8 comma-separated records with a required completion line. | [Saved_Scan_Template.txt](tool/Saved_Scan_Template.txt) |
-| Snapshot filing list v1 · `.tsv` | Import a selection in Copy. UTF-8 tab-separated records with an absolute source root. | [Filing_List_Template.tsv](tool/Filing_List_Template.tsv) |
+| [Saved_Scan_Template.tsv](tool/Saved_Scan_Template.tsv) | Start | Reopen an offline inventory. The sample contains fictional data. |
+| [Filing_List_Template.tsv](tool/Filing_List_Template.tsv) | Copy | Choose what to copy and where to place it. |
 
-**Saved scan** — The sample opens as a fictional folder. For real work, use the scan saved in Downloads. Keep parents before children, sizes in bytes, UTC timestamps and the final `# DriveToolkit snapshot complete` line. The 11 column names and their order stay fixed across languages and display settings. The marker confirms the file finished writing. Check ScanOutcome for skipped or inaccessible items.
+**Saved scan** — Use the timestamped scan in Downloads. Each row gives the type, full path, file length in bytes, allocated bytes on disk, last modification in UTC, Windows flags and scan status. Folder counts are calculated on opening. Check Status for gaps. The final `DriveToolkit Scan End` confirms the file finished writing, even if some folders were inaccessible.
 
 **Filing list** — Replace `C:\REPLACE_WITH_SOURCE_FOLDER` and add rows above `DriveToolkit Filing List End`. Use real tabs between the fields. Lines starting with `#` are examples.
 
@@ -32,7 +32,7 @@ Both templates are in the ZIP’s `tool` folder. Work on a copy in a UTF-8 text 
 2. Enter the source path relative to the root.
 3. Optionally enter a destination path relative to the new copy folder, including the filename for files. Choose **Use filing list layout** to apply it. Omit this field to retain the source path.
 
-**Compatibility** — These two formats are frozen. Future changes must use separate formats and keep these readers. Older localized scans may require their original display language. CSV and JSON imports remain available. Copy also reads older v1/v2 lists and identity-bound v3 lists from live sources. Preserve their original root metadata. The verified output receipt `Copied-filing-list.tsv` is separate from the input list.
+**Compatibility** — These TSV layouts are the compatibility baseline from 2.11.6 onward. Future changes must use separate formats and keep these readers. Older localized scans may require their original display language. CSV and JSON imports remain available. Copy also reads older v1/v2 lists and identity-bound v3 lists from live sources. Preserve their original root metadata. The verified output receipt `Copied-filing-list.tsv` is separate from the input list.
 
 **Privacy** — Scans and lists can contain full paths and filenames. Review them before sharing.
 

@@ -16,7 +16,7 @@ try {
     $tools = Join-Path (Split-Path -Parent (Resolve-Path -LiteralPath $Executable).Path) 'tools'
     if (Test-Path -LiteralPath $tools) { Copy-Item -LiteralPath $tools -Destination $fixture -Recurse }
     $filingDestination = Join-Path $fixture 'lists'
-    $baseline = Join-Path $fixture 'baseline.txt'
+    $baseline = Join-Path $fixture 'baseline.tsv'
     New-Item -ItemType Directory -Path $filingDestination | Out-Null
     @"
 [Options]
@@ -57,7 +57,7 @@ LastComparisonBaseline=$baseline
         [IO.File]::WriteAllBytes((Join-Path $large ('Entry-{0:D4}.dat' -f $n)), [byte[]]::new(0))
     }
     [IO.File]::WriteAllBytes((Join-Path $large 'Entry-0001.dat'), [byte[]]::new(2MB))
-    $snapshot = Join-Path $fixture 'saved-inventory.txt'
+    $snapshot = Join-Path $fixture 'saved-inventory.tsv'
     $snapshotJob = Start-Process -FilePath $app -ArgumentList ('/saveto "{0}" "{1}"' -f $snapshot, $source) -PassThru
     if (!$snapshotJob.WaitForExit(60000)) { $snapshotJob.Kill(); throw 'Snapshot save timed out.' }
     if ($snapshotJob.ExitCode -ne 0) { throw 'Snapshot save failed.' }
@@ -188,23 +188,23 @@ public static class WorkspaceUi {
     # A normal folder launch must publish and reopen a complete inventory before enabling Explorer.
     $downloads = [Environment]::ExpandEnvironmentVariables((Get-ItemPropertyValue -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders' -Name '{374DE290-123F-4565-9164-39C4925E467B}' -ErrorAction SilentlyContinue) ?? (Join-Path $env:USERPROFILE 'Downloads'))
     [void][IO.Directory]::CreateDirectory($downloads)
-    $before = @(Get-ChildItem -LiteralPath $downloads -Filter 'DriveToolkit_Scan_*.txt' -File).FullName
+    $before = @(Get-ChildItem -LiteralPath $downloads -Filter 'DriveToolkit_Scan_*.tsv' -File).FullName
     $process = Start-Process -FilePath $app -ArgumentList ('"{0}"' -f $source) -PassThru
     Wait-For { $process.MainWindowHandle -ne [IntPtr]::Zero }
     $window = $process.MainWindowHandle
     $selectStep = [WorkspaceUi]::GetDlgItem($window, 33002)
     Wait-For { [WorkspaceUi]::IsWindowEnabled($selectStep) }
-    $newScans = @(Get-ChildItem -LiteralPath $downloads -Filter 'DriveToolkit_Scan_*.txt' -File |
-        Where-Object { $_.FullName -notin $before -and $_.Name -match '^DriveToolkit_Scan_[0-9]{8}_[0-9]{6}_[0-9]{3}\.txt$' })
-    if ($newScans.Count -ne 1 -or (Get-Content -LiteralPath $newScans[0].FullName -Tail 1) -cne '# DriveToolkit snapshot complete') {
+    $newScans = @(Get-ChildItem -LiteralPath $downloads -Filter 'DriveToolkit_Scan_*.tsv' -File |
+        Where-Object { $_.FullName -notin $before -and $_.Name -match '^DriveToolkit_Scan_[0-9]{8}_[0-9]{6}_[0-9]{3}\.tsv$' })
+    if ($newScans.Count -ne 1 -or (Get-Content -LiteralPath $newScans[0].FullName -Tail 1) -cne 'DriveToolkit Scan End') {
         throw 'Interactive scan did not save one complete timestamped inventory.'
     }
     [void][WorkspaceUi]::PostMessage($window, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
     if (!$process.WaitForExit(10000)) { throw 'The scan workspace could not close.' }
     # Keep the generated inventory in the temporary Windows runner profile.
 
-    $example = (Resolve-Path (Join-Path $PSScriptRoot '../tool/Saved_Scan_Template.txt')).Path
-    $schema = '"Name","Files","Folders","Logical Size","Physical Size","Attributes","Last Change","WinDirStat Attributes","Index","ScanOutcome","ScanError"'
+    $example = (Resolve-Path (Join-Path $PSScriptRoot '../tool/Saved_Scan_Template.tsv')).Path
+    $schema = "Type`tPath`tBytes`tDiskBytes`tModifiedUTC`tFlags`tStatus"
     foreach ($path in @($example, $snapshot, $newScans[0].FullName)) {
         if ((Get-Content -LiteralPath $path -TotalCount 1) -cne $schema) { throw 'Frozen scan header changed.' }
     }

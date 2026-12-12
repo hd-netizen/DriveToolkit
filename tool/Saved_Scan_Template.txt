@@ -1,4 +1,0 @@
-"Name","Files","Folders","Logical Size","Physical Size","Attributes","Last Change","WinDirStat Attributes","Index","ScanOutcome","ScanError"
-"C:\Example",1,0,100,4096,"",2026-01-01T00:00:00Z,0x30000004,0x0000000000000000,"complete",""
-"C:\Example\Report, sample.txt",0,0,100,4096,"A",2026-01-01T00:00:00Z,0x20000008,0x0000000000000000,"complete",""
-# DriveToolkit snapshot complete

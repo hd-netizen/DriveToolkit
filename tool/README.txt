@@ -1,9 +1,10 @@
-Saved_Scan_Template.txt
+Saved_Scan_Template.tsv
 
-Open in Start to review a synthetic snapshot. The file contains no real data.
-Preserve the exact UTF-8 header, parent-before-child order and completion marker.
-Use bytes for sizes and UTC for Last Change. Keep the hexadecimal flags and index.
-Use a real scan as the basis for processing. Edit the filing list to choose files.
+Open this fictional inventory in Start. Keep the header and DriveToolkit Scan End.
+Use UTF-8 and actual tabs. Put the root first, then parents before their children.
+D = directory, F = file. Bytes is file length. DiskBytes is allocated space.
+ModifiedUTC records UTC time. Flags identifies Windows attributes and special
+storage types. Check Status for missing data. Edit the filing list to choose files.
 
 Filing_List_Template.tsv
 

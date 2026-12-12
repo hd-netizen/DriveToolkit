@@ -46,9 +46,9 @@ try {
             [IO.File]::Create((Join-Path $folder ('report-{0:D4}.txt' -f $i))).Dispose()
         }
     }
-    $snapshot = Join-Path $fixture 'inventory.txt'
+    $snapshot = Join-Path $fixture 'inventory.tsv'
     $review = Join-Path $fixture 'review'
-    $measurements += Measure-CommandLine 'scan_and_save_txt_snapshot' ('/saveto "{0}" "{1}"' -f $snapshot, $source)
+    $measurements += Measure-CommandLine 'scan_and_save_tsv_snapshot' ('/saveto "{0}" "{1}"' -f $snapshot, $source)
     $measurements += Measure-CommandLine 'scan_and_export_ai_review' ('/aireviewto "{0}" "{1}"' -f $review, $source)
     $manifest = Get-Content -LiteralPath (Join-Path $review 'Export_Manifest.json') -Raw | ConvertFrom-Json
     $inventory = @($manifest.reports | Where-Object name -EQ 'All_Files.csv')

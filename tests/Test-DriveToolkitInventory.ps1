@@ -56,10 +56,10 @@ try {
     if (!($important | Where-Object { $_.name -eq 'valuable.dtspecial' -and $_.recovery_reason -match 'user-selected extension' })) {
         throw 'A custom recovery rule did not classify its matching file.'
     }
-    $snapshot = Join-Path $fixture 'inventory.txt'
+    $snapshot = Join-Path $fixture 'inventory.tsv'
     $exitCode = Invoke-Toolkit ('/saveto "{0}" "{1}"' -f $snapshot, $source)
-    if ($exitCode -ne 0 -or (Get-Content -LiteralPath $snapshot -Tail 1) -cne '# DriveToolkit snapshot complete') {
-        throw 'The TXT inventory snapshot did not finish cleanly.'
+    if ($exitCode -ne 0 -or (Get-Content -LiteralPath $snapshot -Tail 1) -cne 'DriveToolkit Scan End') {
+        throw 'The TSV inventory snapshot did not finish cleanly.'
     }
 
     # CLI report destinations must never replace a file, even when it is in the scan.

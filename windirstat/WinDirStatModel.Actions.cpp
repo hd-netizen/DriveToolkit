@@ -29,8 +29,8 @@ static std::optional<std::wstring> ChooseReportPath(const CDialog::FilePickerMod
 {
     if (snapshot)
         return CDialog::PickFile(mode,
-            L"DriveToolkit snapshot (*.txt)|*.txt|CSV inventory (*.csv)|*.csv|JSON inventory (*.json)|*.json||",
-            nullptr, L"txt");
+            L"Saved scan (*.tsv)|*.tsv|Legacy scan (*.txt)|*.txt|CSV inventory (*.csv)|*.csv|JSON inventory (*.json)|*.json||",
+            nullptr, L"tsv");
     return CDialog::PickFile(mode,
         std::format(L"{} (*.csv;*.json)|*.csv;*.json|{} (*.*)|*.*||",
         Localization::Lookup(IDS_FILE_FILTER), Localization::Lookup(IDS_ALL_FILES)));
@@ -389,7 +389,7 @@ void CWinDirStatModel::OnLoadResults()
     { newroot = LoadResults(*path); }).ShowModal();
     if (!newroot)
     {
-        ShowMessageBox(GetMainWindowHandle(), L"DriveToolkit could not open this inventory. Choose a saved CSV, JSON or snapshot TXT file.",
+        ShowMessageBox(GetMainWindowHandle(), L"DriveToolkit could not open this inventory. Choose a saved CSV, JSON or scan TSV file.",
             L"Open inventory", MB_OK | MB_ICONERROR);
         return;
     }
@@ -409,7 +409,7 @@ void CWinDirStatModel::AutoSaveInventory()
         CoTaskMemFree(downloads);
         SYSTEMTIME now{};
         GetLocalTime(&now);
-        const auto path = folder / std::format(L"DriveToolkit_Scan_{:04}{:02}{:02}_{:02}{:02}{:02}_{:03}.txt",
+        const auto path = folder / std::format(L"DriveToolkit_Scan_{:04}{:02}{:02}_{:02}{:02}{:02}_{:03}.tsv",
             now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond, now.wMilliseconds);
         CItem* loaded = nullptr;
         CProgressDlg(0, CProgressDlg::Flags::NoCancel, GetMainWindow(), [&](CProgressDlg*)

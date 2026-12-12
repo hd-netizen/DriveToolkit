@@ -1122,11 +1122,12 @@ void CMainFrame::RunSnapshotComparison()
         return;
     }
     const auto baseline = CDialog::PickFile(CDialog::FilePickerMode::Open,
-        L"DriveToolkit snapshots (*.txt)|*.txt||", this, nullptr, COptions::LastSnapshotBaseline.Obj());
+        L"DriveToolkit snapshots (*.tsv;*.txt)|*.tsv;*.txt||", this, nullptr, COptions::LastSnapshotBaseline.Obj());
     if (!baseline) return;
-    if (_wcsicmp(std::filesystem::path(*baseline).extension().c_str(), L".txt") != 0)
+    if (_wcsicmp(std::filesystem::path(*baseline).extension().c_str(), L".tsv") != 0 &&
+        _wcsicmp(std::filesystem::path(*baseline).extension().c_str(), L".txt") != 0)
     {
-        ShowMessageBox(Handle(), L"Choose a DriveToolkit TXT snapshot with a completion record.", L"Compare snapshots", MB_OK);
+        ShowMessageBox(Handle(), L"Choose a DriveToolkit TSV snapshot with a completion record.", L"Compare snapshots", MB_OK);
         return;
     }
     const auto priorList = std::filesystem::path(COptions::LastFilingList.Obj());
