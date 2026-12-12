@@ -12,6 +12,9 @@ $process = $null
 try {
     $app = Join-Path $fixture 'DriveToolkit-portable.exe'
     Copy-Item -LiteralPath $Executable -Destination $app
+    # Exercise the same renderer availability and settings as the portable package.
+    $tools = Join-Path (Split-Path -Parent (Resolve-Path -LiteralPath $Executable).Path) 'tools'
+    if (Test-Path -LiteralPath $tools) { Copy-Item -LiteralPath $tools -Destination $fixture -Recurse }
     $filingDestination = Join-Path $fixture 'lists'
     $baseline = Join-Path $fixture 'baseline.txt'
     New-Item -ItemType Directory -Path $filingDestination | Out-Null

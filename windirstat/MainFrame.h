@@ -324,6 +324,7 @@ public:
     void CompressLocalPdf();
     void PackLocalDownloads();
     void OnWorkspacePaint();
+    HBRUSH OnWorkspaceColor(CDC* dc, WindowRef window, UINT type);
 
     CWdsSplitterWnd m_splitter{ COptions::MainSplitterPos.Ptr() };    // Holds the nested splitter and the remaining pane
     CLayoutPopup m_layoutPopup;                                        // Floating layout-picker popup
@@ -474,6 +475,7 @@ inline std::span<const RouteEntry> CMainFrame::Routes()
         Route::Command<&OnWorkspaceCommand>(ID_WORKSPACE_TREEMAP, ID_WORKSPACE_ADVANCED),
         Route::Update<&OnUpdateWorkspaceTreemap>(ID_WORKSPACE_TREEMAP),
         Route::Window<&OnWorkspacePaint>(WM_PAINT),
+        Route::Window<&OnWorkspaceColor>(WM_CTLCOLOR),
         Route::Command<&OnConfigure>(ID_CONFIGURE),
         Route::Command<&OnViewShowFileTypes>(ID_VIEW_SHOWFILETYPES),
         Route::Command<&OnViewGroupUnregisteredTypes>(ID_VIEW_GROUP_TYPES),

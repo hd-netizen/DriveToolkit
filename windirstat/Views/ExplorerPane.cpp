@@ -1538,11 +1538,6 @@ LRESULT CALLBACK CExplorerPane::HeaderClick(HWND window, UINT msg, WPARAM wp, LP
     return DefSubclassProc(window,msg,wp,lp);
 }
 
-std::wstring CExplorerPane::StatusSummary() const
-{
-    return Text(m_summary);
-}
-
 void CExplorerPane::RefreshSelection()
 {
     if (!Handle()) return;

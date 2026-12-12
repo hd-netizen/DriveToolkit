@@ -2084,7 +2084,12 @@ void CMainFrame::PollWorkspace()
         CWinDirStatModel::Get()->AutoSaveInventory();
     if (m_workspacePage == Start && GetTickCount64() >= m_driveRefreshAt)
         ::InvalidateRect(Handle(),&m_workspace,FALSE);
-    if (m_workspacePage == Start || ShowsExplorer()) UpdatePaneText();
+    if (m_workspacePage == Start) UpdatePaneText();
+    if (ShowsExplorer() && m_savedListUntil && GetTickCount64() >= m_savedListUntil)
+    {
+        m_savedListUntil = 0;
+        UpdatePaneText();
+    }
 }
 
 void CMainFrame::RefreshWorkspace()
@@ -2185,6 +2190,20 @@ void CMainFrame::RefreshWorkspace()
     }
     UpdatePaneText();
     ::InvalidateRect(Handle(), &m_workspace, FALSE);
+}
+
+HBRUSH CMainFrame::OnWorkspaceColor(CDC* dc, WindowRef window, UINT type)
+{
+    if (m_workspacePage == Pdf && !DarkMode::IsHighContrastActive())
+    {
+        if (const auto brush = DarkMode::OnCtlColor(dc,type))
+        {
+            if (!::IsWindowEnabled(window.Handle()))
+                dc->SetTextColor(DarkMode::Color(DarkMode::ColorRole::DisabledText));
+            return brush;
+        }
+    }
+    return reinterpret_cast<HBRUSH>(CallDefaultHandler());
 }
 
 void CMainFrame::OnWorkspacePaint()
@@ -2403,7 +2422,8 @@ void CMainFrame::UpdatePaneText()
         break;
     case Explorer:
         status = GetTickCount64() < m_savedListUntil ? m_savedListStatus : L"Saved scan";
-        summary = m_explorer.StatusSummary();
+        if (root) summary = std::format(L"Inventory · {} files · {}",FormatCount(root->GetFilesCount()),
+            FormatBytes(root->GetSizeLogical()));
         break;
     case Transfer:
         status = !m_copyPreviewReady ? L"Choose a filing list" : m_transferSource.empty() ? L"Choose a source" :
