@@ -229,7 +229,7 @@ public:
     CItem* m_workingItem = nullptr;
 
     CWdsSplitterWnd m_subSplitter{ COptions::SubSplitterPos.Ptr() }; // Nested splitter holding two of the panes
-    std::array<CWorkspaceButton, 5> m_navigation;
+    std::array<CWorkspaceButton, 6> m_navigation;
     CWorkspaceButton m_scanButton, m_exportButton, m_extraButton, m_copyButton, m_importButton, m_advancedButton, m_layoutButton,
         m_folderOptions, m_expandLayer, m_collapseLayer, m_fitGraph, m_quickButton;
     CFolderGraph m_folderGraph;
@@ -292,6 +292,8 @@ public:
     void OnWorkspaceCommand(UINT id);
     void OpenWorkspaceSearch();
     void RefreshWorkspace();
+    void CompressLocalPdf();
+    void PackLocalDownloads();
     void OnWorkspacePaint();
 
     CWdsSplitterWnd m_splitter{ COptions::MainSplitterPos.Ptr() };    // Holds the nested splitter and the remaining pane
@@ -434,7 +436,7 @@ inline std::span<const RouteEntry> CMainFrame::Routes()
     static constexpr std::array entries
     {
         Route::Control<&OnWorkspaceCommand>(BN_CLICKED, 33000, 33024),
-        Route::Command<&OnWorkspaceCommand>(33001, 33005),
+        Route::Command<&OnWorkspaceCommand>(33001, 33006),
         Route::Command<&OnWorkspaceCommand>(ID_WORKSPACE_TREEMAP, ID_WORKSPACE_ADVANCED),
         Route::Update<&OnUpdateWorkspaceTreemap>(ID_WORKSPACE_TREEMAP),
         Route::Window<&OnWorkspacePaint>(WM_PAINT),

@@ -1,3 +1,10 @@
+## 2.10.0 — Utilities
+
+- Add an independent Utilities workspace for offline PDF compression and timestamped Downloads packing.
+- Package QPDF with pinned upstream checksum; lossless and optional image modes, original preservation and structural checks.
+- Preview Downloads moves, preserve prior archives and protected paths, recheck identities, no overwrite, report partial results.
+- Add synthetic integration tests and light/dark workspace captures.
+
 ## DriveToolkit 2.7.3 — ten first-use usability passes
 
 - 1. First launch: three clear starting actions.

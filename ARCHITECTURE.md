@@ -33,3 +33,7 @@ A sealed relative plan is reused on resume. Every existing final output is rehas
 ## Safety surface
 
 Upstream mutating cleanup routes and menu entries remain disconnected. Source checks prevent their reintroduction through common cleanup IDs and filesystem mutation APIs. Recovery writes copies to a separate output location. Neither a successful report nor a completed copy is a disposal decision.
+
+
+## Local utilities
+`UtilityTools.h` is independent of the inventory engine. QPDF is bundled from a pinned, SHA-256 checked official archive in `tools/qpdf/bin`; invoke it with an absolute executable path and no shell. Output is streamed to an exclusively created `.partial` file, checked and renamed without replacement. Downloads uses the Windows Known Folder API; plan first, then verify each source identity and rename by handle into a newly created folder on the same volume. This is the only new user-confirmed relocation operation; it is not part of scanning or transfer. No delete or overwrite primitives are introduced. Skipped, failed and cancelled items are reported; no automatic rollback.

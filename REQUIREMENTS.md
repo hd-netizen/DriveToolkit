@@ -16,3 +16,6 @@ DriveToolkit is a portable native Windows disk inventory, recovery and audit too
 | Settings | Portable configuration and persistent layout preferences. |
 
 Support large drives with asynchronous scanning, background operations, streaming output, bounded resource usage and clear failure reporting. Apply the prerelease and stable release gates in TESTING.md. ROADMAP.md tracks delivery against these requirements.
+
+| PDF compression | Local QPDF engine, lossless default, explicit lossy choice, new output only, validation, cancellation and size comparison. |
+| Downloads packing | Explicit preview and confirmation, dated local folder, no replacement, same-volume identity-checked rename of top-level entries, skipped and failed items reported. |

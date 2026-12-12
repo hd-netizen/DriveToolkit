@@ -50,3 +50,7 @@ Validate fresh Analyze and Audit, toolbar visibility and spacing, fitted columns
 
 ### 2.7.4 visual follow-up
 Review new light/dark screenshots against v2.7.3. Check compact Explorer pane widths, restoration when enlarged, connector visibility, fresh treemap default and Copy field boundaries. Existing checked-only export regression tests remain required. Manual visual approval is separate from automated CI.
+
+
+## v2.10.0 Utilities gates
+Windows CI downloads and verifies the official QPDF archive hash, runs its executable, compresses a synthetic PDF through the production helper, and tests Downloads packing using a disposable folder (never the actual user Downloads). Verify unchanged original, smaller output, previous archives, locked/changed and late-arriving items, existing target refusal, hierarchy, and both theme screenshots. Manually review representative signed, form-heavy, annotated, scanned, already-compressed and malformed PDFs; structural check is not a visual fidelity guarantee. Test on physical Windows 10 and redirected Downloads configurations. No stable promotion until validation.

@@ -158,6 +158,11 @@ public static class WorkspaceUi {
     $startBrowse = [WorkspaceUi]::GetDlgItem($window, 33012)
     if (![WorkspaceUi]::IsWindowVisible($startOpen) -or [WorkspaceUi]::IsWindowVisible($startBrowse)) { throw 'Unexpected launch controls.' }
     Save-WorkspacePreview 'first-launch.png'
+    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33006, [IntPtr]::Zero)
+    Wait-For { (Get-ControlText $scan) -eq 'Compress PDF…' -and (Get-ControlText $startBrowse) -eq 'Pack Downloads…' -and [WorkspaceUi]::IsWindowVisible($startBrowse) }
+    Save-WorkspacePreview 'utilities.png'
+    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33005, [IntPtr]::Zero)
+    Wait-For { [WorkspaceUi]::IsWindowVisible($startOpen) -and ![WorkspaceUi]::IsWindowVisible($startBrowse) }
     $selectStep = [WorkspaceUi]::GetDlgItem($window, 33002)
     if ([WorkspaceUi]::IsWindowEnabled($selectStep)) { throw 'Select needs a completed scan.' }
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33003, [IntPtr]::Zero)

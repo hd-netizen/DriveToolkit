@@ -74,6 +74,28 @@ jobs:
         run: |
           New-Item -ItemType Directory -Path package
           Copy-Item "build/WinDirStat_x64.exe" package/DriveToolkit-portable.exe
+      - name: Bundle pinned QPDF engine
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'qpdf-12.4.3-msvc64.zip'
+          Invoke-WebRequest 'https://github.com/qpdf/qpdf/releases/download/v12.4.3/qpdf-12.4.3-msvc64.zip' -OutFile $zip
+          if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'ca71e0cf021ba87613d791ac4c5ce735c10b6e21aee3ed1dae40a87f48cb7e30') { throw 'QPDF archive checksum mismatch' }
+          $extract = Join-Path $env:RUNNER_TEMP 'qpdf-portable'
+          Expand-Archive -LiteralPath $zip -DestinationPath $extract
+          $engine = Get-ChildItem -LiteralPath $extract -Recurse -File -Filter qpdf.exe | Where-Object { $_.Directory.Name -eq 'bin' } | Select-Object -First 1
+          if (!$engine) { throw 'QPDF engine not found in official archive' }
+          New-Item -ItemType Directory -Path package/tools/qpdf -Force | Out-Null
+          Copy-Item -Path (Join-Path $engine.Directory.Parent.FullName '*') -Destination package/tools/qpdf -Recurse
+          & ./package/tools/qpdf/bin/qpdf.exe --version
+          if ($LASTEXITCODE -ne 0) { throw 'QPDF engine cannot start' }
+      - name: Exercise local PDF and Downloads utilities
+        shell: pwsh
+        run: |
+          $fixture = Join-Path $env:RUNNER_TEMP ("utilities-" + [guid]::NewGuid())
+          New-Item -ItemType Directory -Path $fixture | Out-Null
+          python tests/Make-UtilityPdf.py (Join-Path $fixture 'fixture.pdf')
+          & ./intermediate/recovery-tests/x64/RecoveryTests.exe --utilities $fixture (Resolve-Path ./package/tools/qpdf/bin/qpdf.exe).Path
+          if ($LASTEXITCODE -ne 0) { throw 'Utility integration tests failed' }
       - name: Smoke test portable scan and export
         shell: pwsh
         run: ./tests/Test-DriveToolkitInventory.ps1 -Executable ./package/DriveToolkit-portable.exe
@@ -115,6 +137,7 @@ jobs:
           $name = "DriveToolkit-portable-x64.zip"
           New-Item -ItemType Directory -Path portable-release
           Copy-Item package/DriveToolkit-portable.exe portable-release/
+          Copy-Item package/tools portable-release/tools -Recurse
           '[Transfer]' | Set-Content -LiteralPath portable-release/DriveToolkit-portable.ini -Encoding unicode
           'DriveToolkit transfer diagnostics' | Set-Content -LiteralPath portable-release/DriveToolkit-portable.log -Encoding ascii
           @(

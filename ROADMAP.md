@@ -22,3 +22,7 @@ First pass: direct drive selection, workflow shortcuts, Explorer forward navigat
 
 ## v2.7.3 first-use polish
 Ten targeted UI passes completed in source. Preserve four workspaces, no Explorer tabs, checked-only export, conventional details and Folder Peek. Pending combined CI and manual runtime review.
+
+
+## 2.10.0 Utilities
+Initial local PDF compression and Downloads packing implemented; batch PDFs, visual PDF fidelity testing, and configurable organization/undo are potential later extensions. Windows CI and physical validation remain release gates.

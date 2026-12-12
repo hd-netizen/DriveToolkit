@@ -16,3 +16,9 @@ Download **DriveToolkit-portable-x64.zip** from [GitHub Releases](https://github
 **Audit** creates a filing list from a sample. Choose a folder in the inventory, select random or systematic sampling, and optionally filter by extension. Compare the file counts and sizes before and after sampling, then export the sample to Copy. **Photo sampling** opens the folder-layer sampler with thumbnail and destination previews, including custom year/month folders.
 
 See [Architecture](ARCHITECTURE.md) for file formats and [Testing](TESTING.md) for validation. DriveToolkit builds from `windirstat.sln` with Visual Studio. See [Upstream](UPSTREAM.md) for WinDirStat attribution and [License](LICENSE.md) for GPL terms.
+
+
+## Utilities (v2.10.0)
+
+- **Compress PDF:** choose lossless compression (default) or optional JPEG optimization. Choose one PDF; save a timestamped new PDF beside it after QPDF checks both source and output. The original remains unchanged. Encrypted PDFs are not supported. Signed PDFs can lose signature validity; inspect important files before use. Files may not shrink if already optimized. Extract the whole portable ZIP, including `tools/qpdf` (QPDF 12.4.3 and its accompanying license/dependencies). No network is required at runtime.
+- **Pack Downloads:** use the actual Windows Downloads known folder, preview all eligible top-level files/folders, then move them into `Downloads_YYYYMMDD_HHMMSS_mmm` inside Downloads. The archive uses local Windows time. Previous archives, active partial downloads, system/linked/online-only items and active toolkit paths stay put. Files changed since preview, locked items or failures remain at their original locations. New arrivals are not moved. No overwrite or deletion. Cancellation leaves completed moves in the new folder; move them back manually if needed. Reopen/rescan inventories after changing paths.

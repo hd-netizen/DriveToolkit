@@ -212,6 +212,7 @@ POWERSHELL.EXE -NoLogo -ExecutionPolicy Unrestricted -NoProfile -File "$(Project
     <ClInclude Include="Constants.h" />
     <ClInclude Include="BlockingQueue.h" />
     <ClInclude Include="ToolkitReports.h" />
+    <ClInclude Include="UtilityTools.h" />
     <ClInclude Include="TransferFiles.h" />
     <ClInclude Include="Views\FolderGraph.h" />
     <ClInclude Include="Views\ExplorerPane.h" />

@@ -7,6 +7,7 @@
 #include "pch.h"
 #include "RecoveryShared.h"
 #include "TransferFiles.h"
+#include "UtilityTools.h"
 #include <fstream>
 
 using TestHandle = SmartPointer<HANDLE, decltype(&CloseHandle)>;
@@ -688,6 +689,39 @@ int wmain(const int argc, wchar_t** argv)
     }
     try
     {
+        if (argc == 4 && std::wstring_view(argv[1]) == L"--utilities")
+        {
+            namespace util = DriveToolkit::Utilities;
+            namespace fs = std::filesystem;
+            const fs::path root(argv[2]), engine(argv[3]);
+            const auto input = root / L"fixture.pdf";
+            const auto original = fs::file_size(input);
+            const auto pdf = util::CompressPdf(engine, input, false, [] { return false; });
+            Require(pdf.error.empty() && !pdf.output.empty() && pdf.before == original && pdf.after < original &&
+                fs::file_size(input) == original, "lossless PDF compression succeeds without changing source");
+            const auto downloads = root / L"downloads";
+            fs::create_directories(downloads / L"folder");
+            fs::create_directories(downloads / L"Downloads_20261201_120000_000");
+            fs::create_directories(downloads / L"app");
+            std::ofstream(downloads / L"file.txt") << "original";
+            std::ofstream(downloads / L"folder" / L"nested.txt") << "nested";
+            std::ofstream(downloads / L"active.crdownload") << "incomplete";
+            std::ofstream(downloads / L"app" / L"app.exe") << "protected";
+            std::ofstream(downloads / L"changed.txt") << "old";
+            const auto plan = util::PlanDownloads(downloads, {downloads / L"app" / L"app.exe"}, [] { return false; });
+            Require(plan.error.empty() && plan.entries.size() == 3 && plan.skipped.size() == 3, "preview excludes prior archives, active downloads and portable app");
+            std::ofstream(downloads / L"changed.txt", std::ios::app) << "changed";
+            std::ofstream(downloads / L"late.txt") << "arrived after preview";
+            const auto packed = util::PackDownloads(plan, [] { return false; }, [] {});
+            Require(packed.error.empty() && packed.moved == 2 && packed.failed.size() == 1, "pack only unchanged preview entries");
+            Require(fs::exists(plan.destination / L"file.txt") && fs::exists(plan.destination / L"folder" / L"nested.txt") &&
+                !fs::exists(downloads / L"file.txt") && fs::exists(downloads / L"changed.txt") &&
+                fs::exists(downloads / L"late.txt") && fs::exists(downloads / L"active.crdownload"), "moves preserve hierarchy and leave skipped/new files");
+            const auto repeat = util::PackDownloads(plan, [] { return false; }, [] {});
+            Require(!repeat.error.empty() && repeat.moved == 0, "existing archive is never reused or overwritten");
+            std::cout << "PASS local PDF and Downloads utilities\n";
+            return 0;
+        }
         if (argc == 3 && std::wstring_view(argv[1]) == L"--output-safety")
         {
             CheckRecoveryOutput(argv[2]);

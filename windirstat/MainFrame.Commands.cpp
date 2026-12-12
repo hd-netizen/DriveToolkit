@@ -15,6 +15,7 @@
 #include "ExtensionView.h"
 #include "ProgressDlg.h"
 #include "ToolkitReports.h"
+#include "UtilityTools.h"
 #include "TransferFiles.h"
 #include <random>
 #include <future>
@@ -27,11 +28,12 @@
 namespace
 {
 constexpr UINT NavFirst = 33000;
-enum Workspace : UINT { Analyzer = 1, Explorer, Transfer, Audit, Start };
+enum Workspace : UINT { Analyzer = 1, Explorer, Transfer, Audit, Start, Utilities };
 struct WorkspaceLabel { UINT id; const wchar_t* title; };
 constexpr std::array Workspaces{
     WorkspaceLabel{ Analyzer, L"Analysis" }, WorkspaceLabel{ Explorer, L"Explorer" },
-    WorkspaceLabel{ Transfer, L"Copy" }, WorkspaceLabel{ Audit, L"Audit" }, WorkspaceLabel{ Start, L"Start" }
+    WorkspaceLabel{ Transfer, L"Copy" }, WorkspaceLabel{ Audit, L"Audit" }, WorkspaceLabel{ Start, L"Start" },
+    WorkspaceLabel{ Utilities, L"Utilities" }
 };
 constexpr UINT ScanButton = NavFirst + 10;
 constexpr UINT ExportButton = ScanButton + 1;
@@ -368,8 +370,9 @@ void CMainFrame::LayoutClient(const CRect& client)
     const bool photos = m_workspacePage == Audit, copy = m_workspacePage == Transfer;
     const auto* model = CWinDirStatModel::Get();
     const bool ready = model && model->IsScanSettled();
-    const int tab = std::min(ScaleForDpi(116), (available - 4 * gap) / 5);
-    for (int i = 0; i < 5; ++i) put(m_navigation[(i+4)%5], x + i * (tab + gap), top + gap, tab, true);
+    const int tab = std::max(1, std::min(ScaleForDpi(116), (available - 5 * gap) / 6));
+    constexpr std::array order{4,0,1,2,3,5};
+    for (int i = 0; i < 6; ++i) put(m_navigation[order[i]], x + i * (tab + gap), top + gap, tab, true);
     const int y = top + ScaleForDpi(112);
     const int w = std::min(ScaleForDpi(165), (available - 3 * gap) / 4);
     for (auto* button : {&m_layoutButton, &m_expandLayer, &m_collapseLayer, &m_fitGraph, &m_advancedButton,
@@ -388,6 +391,12 @@ void CMainFrame::LayoutClient(const CRect& client)
         const int width = std::min(ScaleForDpi(185),(available-gap)/2);
         put(m_scanButton,x,top+ScaleForDpi(91),width,true);
         put(m_importButton,x+width+gap,top+ScaleForDpi(91),width,true);
+    }
+    if (m_workspacePage == Utilities)
+    {
+        const int width = std::min(ScaleForDpi(230), available);
+        put(m_scanButton, x + ScaleForDpi(14), top + ScaleForDpi(150), width - ScaleForDpi(14), true);
+        put(m_extraButton, x + ScaleForDpi(14), top + ScaleForDpi(264), width - ScaleForDpi(14), true);
     }
     if (photos)
     {
@@ -1547,11 +1556,113 @@ void CMainFrame::RunTransfer(bool verifyOnly, const std::wstring& resumeJob)
     ShowMessageBox(Handle(), text, L"Copy results", MB_OK | (report.failed || report.cancelled || report.capacityBlocked || report.unverified ? MB_ICONWARNING : MB_ICONINFORMATION));
 }
 
+
+void CMainFrame::CompressLocalPdf()
+{
+    namespace util = DriveToolkit::Utilities;
+    const auto engine = util::QpdfPath();
+    if (GetFileAttributesW(engine.c_str()) == INVALID_FILE_ATTRIBUTES)
+    {
+        ShowMessageBox(Handle(), L"PDF compression needs the QPDF engine included in the portable package. Extract the complete ZIP, including tools.", L"PDF compression", MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+    auto menu = CMenu::CreatePopup();
+    menu.Append(MF_STRING, 1, L"Lossless compression (recommended)");
+    menu.Append(MF_STRING, 2, L"Image compression (may reduce image quality)");
+    const auto anchor = m_scanButton.GetWindowRect();
+    const auto choice = menu.ShowPopup(TPM_RETURNCMD | TPM_LEFTALIGN, POINT{anchor.left, anchor.bottom}, this);
+    if (!choice) return;
+    const auto file = CDialog::PickFile(CDialog::FilePickerMode::Open, L"PDF files (*.pdf)|*.pdf||", this, L"pdf");
+    if (!file) return;
+    if (ShowMessageBox(Handle(), *file + L"\n\nA new PDF will be saved beside the source. The original is unchanged. "
+        L"Rewriting PDFs can invalidate digital signatures. " + (choice == 2 ? std::wstring(L"Image quality may be reduced. ") : std::wstring{}) +
+        L"Continue?", L"Compress PDF", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) return;
+    util::PdfResult result;
+    CProgressDlg progress(0, CProgressDlg::Flags::None, this, [&](auto* p)
+    {
+        try { result = util::CompressPdf(engine, *file, choice == 2, [p] { return p->IsCancelled(); }); }
+        catch (const std::exception& error) { result.error = Localization::ConvertToWideString(error.what()); }
+    });
+    progress.ShowModal();
+    if (!result.error.empty() || result.output.empty())
+    {
+        ShowMessageBox(Handle(), (result.error.empty() ? L"Compression cancelled." : result.error) +
+            (result.partial.empty() ? std::wstring{} : L"\n\nIncomplete output retained at:\n" + result.partial.wstring()),
+            L"PDF compression", MB_OK | MB_ICONWARNING);
+        return;
+    }
+    const double saving = result.before ? 100.0 * (1.0 - static_cast<double>(result.after) / result.before) : 0.0;
+    auto message = std::format(L"Original: {}\nNew file: {}\n{}\n\n{}",
+        FormatBytes(result.before), FormatBytes(result.after),
+        saving > 0 ? std::format(L"Size reduced by {:.1f}%", saving) : L"No size reduction; use the original if preferred.",
+        result.output.wstring());
+    message += L"\n\nPDF structure check passed. Review the document before replacing or sharing an important copy.";
+    if (ShowMessageBox(Handle(), message + L"\n\nOpen output folder?", L"PDF compression complete", MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2) == IDYES)
+        ShellExecuteW(Handle(), L"open", result.output.parent_path().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+void CMainFrame::PackLocalDownloads()
+{
+    namespace util = DriveToolkit::Utilities;
+    PWSTR downloads = nullptr;
+    if (FAILED(SHGetKnownFolderPath(FOLDERID_Downloads, 0, nullptr, &downloads)))
+    {
+        ShowMessageBox(Handle(), L"The current user's Downloads folder is unavailable.", L"Pack Downloads", MB_OK | MB_ICONWARNING);
+        return;
+    }
+    const std::filesystem::path root(downloads);
+    CoTaskMemFree(downloads);
+    // Protect active inputs, the portable app and its engine/settings/logs from relocation.
+    const std::vector<std::filesystem::path> protectedPaths{util::ExecutablePath(), util::QpdfPath(), GetAppFileName(L"ini"),
+        GetAppFileName(L"log"), CWinDirStatModel::Get()->SnapshotPath(), m_filingList, m_transferSource, m_transferTarget};
+    util::PackPlan plan;
+    CProgressDlg preview(0, CProgressDlg::Flags::None, this, [&](auto* p)
+    {
+        try { plan = util::PlanDownloads(root, protectedPaths, [p] { return p->IsCancelled(); }); }
+        catch (const std::exception& error) { plan.error = Localization::ConvertToWideString(error.what()); }
+    });
+    preview.ShowModal();
+    if (!plan.error.empty() || preview.WasCancelled() || plan.entries.empty())
+    {
+        ShowMessageBox(Handle(), plan.error.empty() ? L"No eligible items to pack." : plan.error, L"Pack Downloads", MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+    std::vector<std::wstring> rows;
+    for (const auto& item : plan.entries) rows.push_back(L"Move: " + item.path.filename().wstring());
+    for (const auto& item : plan.skipped) rows.push_back(L"Keep: " + item);
+    const auto message = std::format(L"From: {}\nTo: {}\n\nMove {} top-level items (including entire folders). Keep {} skipped items.\n"
+        L"Files are moved, not copied. Existing archives and protected items stay in place. Other applications may need updated paths.\n"
+        L"Review the list. Continue?", plan.root.wstring(), plan.destination.wstring(), plan.entries.size(), plan.skipped.size());
+    if (CMessageBoxDlg::Show(message, rows, L"", false, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2,
+        this, CSize(620, 440), L"Review Downloads packing").nID != IDYES) return;
+    util::PackResult result;
+    CProgressDlg progress(plan.entries.size(), CProgressDlg::Flags::None, this, [&](auto* p)
+    {
+        try { result = util::PackDownloads(plan, [p] { return p->IsCancelled(); }, [p] { p->Increment(); }); }
+        catch (const std::exception& error) { result.error = Localization::ConvertToWideString(error.what()); }
+    });
+    progress.ShowModal();
+    const auto report = std::format(L"Moved: {} of {}\nLeft in Downloads: {} skipped, {} failed or changed.\n{}\n\n{}",
+        result.moved, plan.entries.size(), plan.skipped.size(), result.failed.size(),
+        result.cancelled ? L"Stopped. Completed moves remain in the archive." : result.error, plan.destination.wstring());
+    if (!result.failed.empty())
+        CMessageBoxDlg::Show(report, result.failed, L"", false, MB_OK | MB_ICONWARNING, this, CSize(620, 380), L"Downloads packing results");
+    else ShowMessageBox(Handle(), report, L"Downloads packing results", MB_OK |
+        (result.error.empty() && !result.cancelled ? MB_ICONINFORMATION : MB_ICONWARNING));
+    if (result.moved && ShowMessageBox(Handle(), L"Open the new archive folder?", L"Pack Downloads", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES)
+        ShellExecuteW(Handle(), L"open", plan.destination.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
 void CMainFrame::OnWorkspaceCommand(UINT id)
 {
     const auto* model = CWinDirStatModel::Get();
-    if (id >= NavFirst + Analyzer && id <= NavFirst + Start)
+    if (id >= NavFirst + Analyzer && id <= NavFirst + Utilities)
         SelectWorkspace(id - NavFirst);
+    else if (m_workspacePage == Utilities)
+    {
+        if (id == ScanButton) CompressLocalPdf();
+        else if (id == ExtraButton) PackLocalDownloads();
+    }
     else if (m_workspacePage == Analyzer || m_workspacePage == Start)
     {
         SelectWorkspace(Analyzer);
@@ -1682,7 +1793,16 @@ void CMainFrame::RefreshWorkspace()
     if (m_workspacePage == Audit) m_layoutButton.active = !m_photoWorkspace && m_sample.selected > 0;
     label(m_quickButton, m_photoWorkspace ? L"Preview paths" : L"Sampling…");
     label(m_folderOptions, m_photoWorkspace ? L"Photo options…" : L"Choose scope…");
-    m_scanButton.active = m_workspacePage == Start || (m_workspacePage == Analyzer && !running && !settled);
+    m_scanButton.active = m_workspacePage == Start || m_workspacePage == Utilities || (m_workspacePage == Analyzer && !running && !settled);
+    m_extraButton.active = m_workspacePage == Utilities;
+    if (m_workspacePage == Utilities)
+    {
+        label(m_scanButton, L"Compress PDF…");
+        label(m_extraButton, L"Pack Downloads…");
+        m_scanButton.EnableWindow(!running);
+        m_extraButton.EnableWindow(!running);
+    }
+    else { m_scanButton.EnableWindow(true); m_extraButton.EnableWindow(true); }
     m_quickButton.active = false;
     m_exportButton.active = (m_workspacePage == Audit && m_photoWorkspace) || (m_workspacePage == Transfer && m_filingList.empty());
     m_navigation[1].EnableWindow(settled && model->IsLoadedInventory());
@@ -1727,7 +1847,23 @@ void CMainFrame::OnWorkspacePaint()
         const GdiObjectSelection titleFont(hdc, &heading);
         DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(48), ShowsExplorer() ? right - ScaleForDpi(170) : right, top + ScaleForDpi(84)),
             m_workspacePage == Start ? L"Connected drives" : m_workspacePage == Analyzer ? L"Analysis" : m_workspacePage == Transfer ? L"Copy from a filing list" :
-            m_workspacePage == Audit ? (m_photoWorkspace ? L"Photo sampling" : L"Audit") : L"Select files and folders", text);
+            m_workspacePage == Audit ? (m_photoWorkspace ? L"Photo sampling" : L"Audit") : m_workspacePage == Utilities ? L"Utilities" : L"Select files and folders", text);
+    }
+    if (m_workspacePage == Utilities)
+    {
+        const auto card = [&](int y, const wchar_t* title, const wchar_t* description)
+        {
+            const CRect panel(x, top + ScaleForDpi(y), right, top + ScaleForDpi(y + 104));
+            dc.FillSolidRect(panel, DarkMode::Color(DarkMode::ColorRole::Window));
+            const CBrush outline(DarkMode::Color(DarkMode::ColorRole::Edge));
+            FrameRect(hdc, &panel, outline);
+            const int inset = ScaleForDpi(14);
+            DrawWorkspaceText(hdc, CRect(x + inset, panel.top + ScaleForDpi(8), right - inset, panel.top + ScaleForDpi(31)), title, text);
+            DrawWorkspaceText(hdc, CRect(x + inset, panel.top + ScaleForDpi(32), right - inset, panel.top + ScaleForDpi(54)), description, text);
+        };
+        card(91, L"PDF compression", L"Reduce a PDF file locally. Save a new copy next to the original.");
+        card(205, L"Pack Downloads", L"Move existing items into a dated folder in Downloads after preview.");
+        return;
     }
     if (ShowsExplorer() && !m_explorerDetails)
     {
@@ -1896,6 +2032,9 @@ void CMainFrame::UpdatePaneText()
     std::wstring status, summary;
     switch (m_workspacePage)
     {
+    case Utilities:
+        status = model->IsScanRunning() ? L"Wait for the current scan to finish" : L"Local utilities · no upload";
+        break;
     case Start:
         status = L"Choose a drive or open a saved scan";
         summary = m_driveStatus;
