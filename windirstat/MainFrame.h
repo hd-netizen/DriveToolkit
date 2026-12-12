@@ -254,7 +254,8 @@ public:
     bool m_photoWorkspace = false;
     unsigned m_flattenThreshold = 0;
     void RefreshCopyPreview();
-    bool m_transferInitialized = false;
+    bool m_copyPreviewReady = false;
+    std::uint64_t m_sampleSeed = 0;
     unsigned m_randomPercent = 0;
     std::wstring m_photoPattern;
     int m_flattenDepth = -1;

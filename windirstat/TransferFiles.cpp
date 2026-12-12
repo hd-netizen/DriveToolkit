@@ -323,6 +323,14 @@ std::string ReceiptField(std::wstring_view value)
     return field + '"';
 }
 
+bool InSample(std::string_view encoded, unsigned percent, std::uint64_t seed)
+{
+    // Stable per-path sampling is independent of directory enumeration order.
+    std::uint64_t hash = 14695981039346656037ull ^ seed;
+    for (const unsigned char byte : encoded) hash = (hash ^ byte) * 1099511628211ull;
+    return hash % 100 < percent;
+}
+
 class Transfer
 {
 public:
@@ -737,10 +745,7 @@ public:
             if (directory) return;
             const auto relative = path.lexically_relative(source);
             const auto encoded = EncodeFilingPath(relative.native());
-            // Stable per-path sampling is independent of directory enumeration order.
-            std::uint64_t hash = 14695981039346656037ull ^ seed;
-            for (const unsigned char byte : encoded) hash = (hash ^ byte) * 1099511628211ull;
-            if (hash % 100 < percent)
+            if (InSample(encoded, percent, seed))
                 manifest << "F\t" << encoded << '\t' << EncodeFilingPath((name / relative).native()) << '\n';
         });
         if (cancelled()) return;
@@ -923,7 +928,8 @@ bool SampleMetadata(std::string_view line)
     return line.starts_with("sample\tfnv1a-path-v1\t");
 }
 
-std::vector<RelativePlanEntry> LayoutEntries(std::istream& list, unsigned threshold, const std::function<bool()>& cancelled)
+std::vector<RelativePlanEntry> LayoutEntries(std::istream& list, unsigned threshold,
+    unsigned percent, std::uint64_t seed, const std::function<bool()>& cancelled)
 {
     std::vector<RelativePlanEntry> entries;
     std::map<std::wstring, size_t> counts;
@@ -939,6 +945,7 @@ std::vector<RelativePlanEntry> LayoutEntries(std::istream& list, unsigned thresh
         if (line == FilingListFooter) { complete = true; break; }
         if (line.empty() || SampleMetadata(line)) continue;
         auto entry = ParsePlanEntry(line);
+        if (percent && (entry.directory || !InSample(EncodeFilingPath(entry.source), percent, seed))) continue;
         if (threshold && !entry.directory)
             for (auto dir = fs::path(entry.layout).parent_path(); !dir.empty(); dir = dir.parent_path()) ++counts[key(dir)];
         entries.push_back(std::move(entry));
@@ -950,7 +957,12 @@ std::vector<RelativePlanEntry> LayoutEntries(std::istream& list, unsigned thresh
     for (const auto& entry : entries)
         for (auto dir = fs::path(entry.layout).parent_path(); !dir.empty(); dir = dir.parent_path())
             if (counts[key(dir)] > threshold) occupied.insert(key(dir));
-    for (const auto& entry : entries) if (entry.directory) occupied.insert(key(entry.layout));
+    for (const auto& entry : entries)
+    {
+        const fs::path layout(entry.layout);
+        if (entry.directory || layout.parent_path().empty() || counts[key(layout.parent_path())] > threshold)
+            occupied.insert(key(layout));
+    }
     std::erase_if(entries, [&](const auto& entry) {
         const auto n = counts[key(entry.layout)];
         return entry.directory && n && n <= threshold;
@@ -967,6 +979,7 @@ std::vector<RelativePlanEntry> LayoutEntries(std::istream& list, unsigned thresh
             prefix = dir.filename().native() + L"_" + prefix;
             dir = dir.parent_path();
         }
+        if (prefix.empty()) continue;
         const auto stem = prefix + original.stem().native();
         auto dest = dir / (stem + original.extension().native());
         unsigned suffix = 2;
@@ -1017,7 +1030,7 @@ void ReadJobLine(std::istream& file, std::string& line, std::string_view name)
 }
 }
 
-FilingPreview PreviewFilingList(const std::wstring& file, unsigned threshold)
+FilingPreview PreviewFilingList(const std::wstring& file, unsigned threshold, unsigned percent, std::uint64_t seed)
 {
     FilingPreview result;
     std::ifstream stream(fs::path(file), std::ios::binary);
@@ -1027,7 +1040,7 @@ FilingPreview PreviewFilingList(const std::wstring& file, unsigned threshold)
     if (header.starts_with("\xef\xbb\xbf")) header.erase(0,3);
     if (header == FilingListHeader)
     {
-        if (threshold) Error(ERROR_NOT_SUPPORTED, "Flattening requires a relative filing list");
+        if (threshold || percent) Error(ERROR_NOT_SUPPORTED, "Sampling and flattening require a relative filing list");
         while (ReadListLine(stream,line) && line != FilingListFooter)
             result.paths += DecodeLine(line) + L"\r\n";
         return result;
@@ -1036,7 +1049,7 @@ FilingPreview PreviewFilingList(const std::wstring& file, unsigned threshold)
         Error(ERROR_INVALID_DATA);
     if (!ReadListLine(stream,line) || !line.starts_with("root\t")) Error(ERROR_INVALID_DATA);
     if (header == SnapshotFilingListHeader) result.root = DecodeLine(std::string_view(line).substr(5));
-    for (const auto& entry : LayoutEntries(stream,threshold,[]{return false;}))
+    for (const auto& entry : LayoutEntries(stream, threshold, percent, seed, [] { return false; }))
         result.paths += entry.layout + (entry.directory ? L"\\\r\n" : L"\r\n");
     return result;
 }
@@ -1212,8 +1225,8 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
         jobIdentity = GetJobIdentity(*jobPin);
         const bool persistent = !sourceIdentity.empty() && !destinationIdentity.empty() && !jobIdentity.empty() &&
             (!fromFilingList || relativeList);
-        if (options.flattenThreshold && (!persistent || !relativeList))
-            Error(ERROR_NOT_SUPPORTED, "Flattening requires a relative list and a destination with stable file identities");
+        if (fromFilingList && (options.flattenThreshold || options.randomPercent) && (!persistent || !relativeList))
+            Error(ERROR_NOT_SUPPORTED, "Sampling and flattening require a relative list and a destination with stable file identities");
         if (persistent)
         {
             jobLock.emplace(CloseHandle, CreateFileW((job / L"Job.lock").c_str(), GENERIC_READ, 0, nullptr,
@@ -1288,9 +1301,12 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
                     plan << IdentityFilingListHeader << '\n' << RootMetadata(root, rootPins.back()) << '\n';
                     if (fromFilingList)
                     {
-                        if (options.flattenThreshold)
+                        if (options.flattenThreshold || options.randomPercent)
                         {
-                            for (const auto& entry : LayoutEntries(list, options.flattenThreshold, cancelled))
+                            if (options.randomPercent)
+                                plan << "sample\tfnv1a-path-v1\t" << options.sampleSeed << '\t' << options.randomPercent << '\n';
+                            for (const auto& entry : LayoutEntries(list, options.flattenThreshold,
+                                options.randomPercent, options.sampleSeed, cancelled))
                                 WritePlanRow(plan, entry.source, entry.layout, entry.directory);
                         }
                         else while (!cancelled() && ReadListLine(list, line) && line != FilingListFooter)

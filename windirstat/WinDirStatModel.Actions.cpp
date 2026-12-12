@@ -172,15 +172,20 @@ void CWinDirStatModel::OnSaveReport(const UINT commandId) const
     const auto path = ChooseReportPath(CDialog::FilePickerMode::Save, commandId == ID_SAVE_RESULTS);
     if (!path) return;
     bool saved = false;
+    CItem* recoveredSnapshot = nullptr;
     CProgressDlg(0, CProgressDlg::Flags::NoCancel, GetMainWindow(), [&](CProgressDlg*)
     {
         switch (commandId)
         {
-            case ID_SAVE_RESULTS: saved = SaveResults(*path, GetRootItem()); break;
+            case ID_SAVE_RESULTS:
+                saved = SaveResults(*path, GetRootItem());
+                if (saved && !IsLoadedInventory()) recoveredSnapshot = LoadResults(*path);
+                break;
             case ID_SAVE_DUPLICATES: saved = SaveDuplicates(*path, CFileDupeControl::Get()->GetRootItem()); break;
             case ID_SAVE_PERMISSIONS: saved = SavePermissions(*path, CFilePermsControl::Get()->GetPermItems()); break;
         }
     }).ShowModal();
+    if (recoveredSnapshot) Get()->OpenLoadedScan(recoveredSnapshot,*path);
     if (!saved)
         ShowMessageBox(GetMainWindowHandle(), L"The report could not be saved. Choose a new filename in a writable folder.",
             L"DriveToolkit", MB_OK | MB_ICONERROR);

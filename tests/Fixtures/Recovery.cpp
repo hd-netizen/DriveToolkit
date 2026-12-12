@@ -380,6 +380,20 @@ void CheckTransfer(const std::wstring& fixture)
                 ReadBytes((fs::path(flat.outputFolder) / L"Albums_2000_01_photo.jpg").wstring()) == bytes,
                 "verified output matches the flatten preview");
         }
+        const auto other = offline / L"other.jpg";
+        const auto sampledList = base / L"snapshot-sample.tsv";
+        const auto sampledOutput = destination / L"sampled";
+        fs::copy_file(photo, other);
+        fs::create_directory(sampledOutput);
+        DriveToolkit::WriteRelativeFilingList(offline.wstring(), sampledList.wstring(),
+            {{photo.wstring(), L"Album\\photo.jpg"}, {other.wstring(), L"Album\\other.jpg"}}, [] { return false; }, true);
+        const auto sample = DriveToolkit::PreviewFilingList(sampledList.wstring(), 1, 3, 42);
+        Require(sample.paths == L"Album_other.jpg\r\n", "sampling precedes the folder count");
+        const auto output = DriveToolkit::CopySelection(sampledList.wstring(), sampledOutput.wstring(), true,
+            [] { return false; }, {}, {.sourceScope = offline.wstring(), .randomPercent = 3, .flattenThreshold = 1, .sampleSeed = 42});
+        Require(output.copied == 1 && output.failed == 0 &&
+            ReadBytes((fs::path(output.outputFolder) / L"Album_other.jpg").wstring()) == bytes,
+            "copy and preview use the same sample");
     });
     Test("relative filing list validates root and checks persisted copies", [&]
     {

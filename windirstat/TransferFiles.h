@@ -72,10 +72,12 @@ struct TransferOptions
     std::wstring resumeJob;
     std::function<void(const TransferTotals&)> overall;
     unsigned flattenThreshold = 0;
+    std::uint64_t sampleSeed = 0;
 };
 
 struct FilingPreview { std::wstring root, paths; };
-FilingPreview PreviewFilingList(const std::wstring& file, unsigned threshold);
+FilingPreview PreviewFilingList(const std::wstring& file, unsigned threshold,
+    unsigned percent = 0, std::uint64_t seed = 0);
 
 struct ExpectedSourceFile
 {
