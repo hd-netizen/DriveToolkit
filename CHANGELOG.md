@@ -1,3 +1,10 @@
+## 2.11.1 — size target and actual output preview
+
+- Target MB optimization using up to eight actual candidate compressions, preserving method and other settings.
+- Separate full-document temporary preview and Save; show achieved size and unmet targets. Save exact preview bytes.
+- Cursor-centred wheel zoom 50–600% of fit, reset, 192 DPI preview with fallback.
+- Fix Ghostscript raster JPEG compression option and add target regression tests.
+
 ## 2.11.0 — module launcher and advanced PDF
 
 - Four large Home tiles and module-local navigation.

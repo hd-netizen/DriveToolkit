@@ -33,7 +33,7 @@ inline std::vector<std::wstring> Arguments(const fs::path& path, const Settings&
     {
         a.push_back(s.color==2?L"-sDEVICE=pdfimage8":L"-sDEVICE=pdfimage24");
         a.push_back(L"-r"+std::to_wstring(s.dpi));
-        a.push_back(s.encoding==1?L"-sCompression=Flate":L"-sCompression=jpeg");
+        a.push_back(s.encoding==1?L"-sCompression=Flate":L"-sCompression=JPEG");
         a.push_back(L"-dJPEGQ="+std::to_wstring(s.quality));
         a.push_back(L"-dTextAlphaBits=4"); a.push_back(L"-dGraphicsAlphaBits=4");
     }
@@ -69,13 +69,138 @@ inline std::vector<std::wstring> Arguments(const fs::path& path, const Settings&
     }
     a.push_back(L"-f"); a.push_back(path.wstring()); return a;
 }
-inline util::PdfResult CompressWithEngines(const fs::path& q,const fs::path& gs,const fs::path& input,const Settings& s,const std::function<bool()>& cancelled)
+inline util::PdfResult CompressWithEngines(const fs::path& q,const fs::path& gs,const fs::path& input,const Settings& s,const std::function<bool()>& cancelled,const fs::path& folder={})
 {
     if(s.mode!=0&&!Available(gs)) { util::PdfResult r; r.error=L"Ghostscript is missing. Extract the complete portable package."; return r; }
-    return util::CompressPdfAdvanced(q,input,s.mode==0?q:gs,Arguments(input,s),cancelled);
+    return util::CompressPdfAdvanced(q,input,s.mode==0?q:gs,Arguments(input,s),cancelled,folder);
 }
 inline util::PdfResult Compress(const fs::path& input,const Settings& s,const std::function<bool()>& cancelled)
 { return CompressWithEngines(util::QpdfPath(),GhostscriptPath(),input,s,cancelled); }
+
+// The only cleanup exception is owned, newly created PDF preview scratch data.
+// Track the identity of each generated file. Never enumerate/delete arbitrary paths.
+struct Scratch
+{
+    fs::path folder;
+    util::Handle directory;
+    BY_HANDLE_FILE_INFORMATION identity{};
+    std::vector<std::pair<fs::path,BY_HANDLE_FILE_INFORMATION>> owned;
+    Scratch()
+    {
+        wchar_t temp[32768]{};
+        const auto n=GetTempPathW(static_cast<DWORD>(std::size(temp)),temp);
+        if(!n||n>=std::size(temp)) return;
+        static std::atomic<unsigned> serial=0;
+        auto path=fs::path(temp)/std::format(L"DriveToolkit_PDF_{}_{}_{}",util::LocalStamp(),GetCurrentProcessId(),++serial);
+        if(!CreateDirectoryW(path.c_str(),nullptr)) return;
+        directory.value=CreateFileW(path.c_str(),FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+        if(directory.Valid()&&GetFileInformationByHandle(directory.value,&identity)&&
+            !(identity.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT)) folder=path;
+    }
+    Scratch(const Scratch&)=delete;
+    Scratch& operator=(const Scratch&)=delete;
+    static void Dispose(const fs::path& path,const BY_HANDLE_FILE_INFORMATION& expected,bool isDirectory) noexcept
+    {
+        try {
+            util::Handle file(CreateFileW(path.c_str(),DELETE|FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,
+                OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+            BY_HANDLE_FILE_INFORMATION actual{};
+            if(!file.Valid()||!GetFileInformationByHandle(file.value,&actual)||(actual.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT)||
+                actual.dwVolumeSerialNumber!=expected.dwVolumeSerialNumber||actual.nFileIndexHigh!=expected.nFileIndexHigh||
+                actual.nFileIndexLow!=expected.nFileIndexLow||
+                static_cast<bool>(actual.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)!=isDirectory) return;
+            if(!isDirectory&&!util::SameIdentity(actual,expected)) return;
+            FILE_DISPOSITION_INFO disposition{TRUE};
+            SetFileInformationByHandle(file.value,FileDispositionInfo,&disposition,sizeof(disposition)); // PDF_OWNED_SCRATCH_ONLY
+        } catch(...) {}
+    }
+    void Track(const fs::path& path)
+    {
+        if(folder.empty()||path.empty()||path.parent_path()!=folder) return;
+        util::Handle file(CreateFileW(path.c_str(),FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,
+            OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+        BY_HANDLE_FILE_INFORMATION info{};
+        if(file.Valid()&&GetFileInformationByHandle(file.value,&info)&&
+            !(info.dwFileAttributes&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY))) owned.emplace_back(path,info);
+    }
+    void Discard(const fs::path& path)
+    {
+        for(auto it=owned.begin();it!=owned.end();++it) if(it->first==path)
+        { Dispose(it->first,it->second,false); owned.erase(it); return; }
+    }
+    ~Scratch()
+    {
+        for(const auto& item:owned) Dispose(item.first,item.second,false);
+        directory.Close();
+        if(!folder.empty()) Dispose(folder,identity,true);
+    }
+};
+struct TargetResult
+{
+    util::PdfResult pdf;
+    Settings actual;
+    unsigned attempts=0;
+    bool met=false;
+};
+inline std::vector<Settings> Trials(Settings s,ULONGLONG target)
+{
+    std::vector<Settings> list{s};
+    if(!target||s.mode==0) return list;
+    const auto add=[&](int dpi,int quality) {
+        auto next=s; next.dpi=std::min(s.dpi,dpi); next.quality=std::min(s.quality,quality);
+        if(s.encoding==1) next.quality=s.quality;
+        if(!std::ranges::any_of(list,[&](const Settings& x){return x.dpi==next.dpi&&x.quality==next.quality;}))
+            list.push_back(next);
+    };
+    // Prefer preserving the selected resolution first, then moderate quality at lower DPI.
+    add(s.dpi,75); add(s.dpi,60);
+    add(200,85); add(150,85); add(120,75); add(96,65); add(72,45);
+    return list;
+}
+inline TargetResult Optimize(const fs::path& q,const fs::path& gs,const fs::path& input,const Settings& settings,
+    ULONGLONG target,Scratch& scratch,const std::function<bool()>& cancelled,const std::function<void()>& advance)
+{
+    TargetResult best; best.actual=settings;
+    if(scratch.folder.empty()) {best.pdf.error=L"Cannot create a private preview folder.";return best;}
+    // Lock the source against modification for the whole multi-pass operation.
+    util::Handle source(CreateFileW(input.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,
+        FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+    if(!source.Valid()) {best.pdf.error=L"Cannot lock the source PDF for preview.";return best;}
+    for(const auto& trial:Trials(settings,target))
+    {
+        if(cancelled()) break;
+        auto candidate=CompressWithEngines(q,gs,input,trial,cancelled,scratch.folder);
+        ++best.attempts;
+        if(!candidate.partial.empty()) {scratch.Track(candidate.partial);scratch.Discard(candidate.partial);}
+        if(!candidate.output.empty()) scratch.Track(candidate.output);
+        advance();
+        if(!candidate.error.empty()||candidate.output.empty())
+        {
+            if(best.pdf.output.empty()) best.pdf.error=candidate.error;
+            break;
+        }
+        const bool meets=!target||candidate.after<=target;
+        if(meets||best.pdf.output.empty()||candidate.after<best.pdf.after)
+        {
+            if(!best.pdf.output.empty()) scratch.Discard(best.pdf.output);
+            best.pdf=std::move(candidate);best.actual=trial;best.met=meets;
+        }
+        else scratch.Discard(candidate.output);
+        if(meets) break;
+    }
+    if(cancelled()) {if(!best.pdf.output.empty()) scratch.Discard(best.pdf.output);best.pdf.output.clear();best.pdf.error=L"Preview cancelled.";}
+    return best;
+}
+inline fs::path SavePreview(const fs::path& preview,const fs::path& original,std::wstring& error)
+{
+    const auto stem=original.stem().wstring()+L"_compressed_"+util::LocalStamp();
+    const auto dest=original.parent_path()/(stem+L".pdf"), partial=original.parent_path()/(stem+L".partial");
+    if(!CopyFileW(preview.c_str(),partial.c_str(),TRUE)) {error=util::ErrorText(GetLastError());return {};}
+    if(!MoveFileExW(partial.c_str(),dest.c_str(),0)) {error=util::ErrorText(GetLastError())+L"\nPartial output: "+partial.wstring();return {};}
+    return dest;
+}
+
 inline std::vector<unsigned char> Capture(const fs::path& engine,const std::vector<std::wstring>& args,
     size_t limit,const std::function<bool()>& cancelled)
 {
@@ -112,14 +237,14 @@ inline unsigned PageCountWithEngine(const fs::path& engine,const fs::path& path,
 }
 inline unsigned PageCount(const fs::path& path,const std::function<bool()>& cancelled)
 { return PageCountWithEngine(util::QpdfPath(),path,cancelled); }
-inline std::vector<unsigned char> RenderWithEngine(const fs::path& gs,const fs::path& path,unsigned page,const std::function<bool()>& cancelled)
+inline std::vector<unsigned char> RenderWithEngine(const fs::path& gs,const fs::path& path,unsigned page,const std::function<bool()>& cancelled,int dpi=96)
 {
     if(!Available(gs)) return {};
     // Render at 96 DPI, preserve page proportions and crop box. Cap captured PNG size.
     return Capture(gs,{L"-q",L"-dSAFER",L"-dBATCH",L"-dNOPAUSE",L"-dPDFSTOPONERROR",L"-sstdout=%stderr",
-        L"-sDEVICE=png16m",L"-dUseCropBox",L"-r96",L"-dTextAlphaBits=4",L"-dGraphicsAlphaBits=4",
+        L"-sDEVICE=png16m",L"-dUseCropBox",L"-r"+std::to_wstring(dpi),L"-dTextAlphaBits=4",L"-dGraphicsAlphaBits=4",
         L"-dFirstPage="+std::to_wstring(page),L"-dLastPage="+std::to_wstring(page),L"-sOutputFile=%stdout",L"-f",path.wstring()},32*1024*1024,cancelled);
 }
-inline std::vector<unsigned char> Render(const fs::path& path,unsigned page,const std::function<bool()>& cancelled)
-{ return RenderWithEngine(GhostscriptPath(),path,page,cancelled); }
+inline std::vector<unsigned char> Render(const fs::path& path,unsigned page,const std::function<bool()>& cancelled,int dpi=96)
+{ return RenderWithEngine(GhostscriptPath(),path,page,cancelled,dpi); }
 }

@@ -14,6 +14,7 @@
 #include "FolderGraph.h"
 #include "ExplorerPane.h"
 
+namespace DriveToolkit::PdfTools { struct Scratch; }
 class CWdsSplitterWnd;
 class CMainFrame;
 
@@ -238,8 +239,15 @@ public:
     std::unique_ptr<Gdiplus::Bitmap> m_pdfPreview;
     std::wstring m_pdfInfo, m_pdfResult;
     unsigned m_pdfPage = 1, m_pdfPages = 0;
-    bool m_pdfCompare = false, m_pdfZoom = false;
-    CWorkspaceButton m_pdfZoomButton, m_pdfOpenButton;
+    bool m_pdfCompare = false, m_pdfTrialReady = false, m_pdfTargetMet = true;
+    double m_pdfZoom=1.0, m_pdfPanX=0.0, m_pdfPanY=0.0;
+    int m_pdfRenderDpi=96;
+    CRect m_pdfViewport;
+    std::shared_ptr<DriveToolkit::PdfTools::Scratch> m_pdfScratch;
+    HWND m_pdfTarget{};
+    CWorkspaceButton m_pdfZoomButton, m_pdfOpenButton, m_pdfSaveButton;
+    bool OnPdfWheel(UINT keys, short delta, CPoint screen);
+    void SavePdfPreview();
     void CreatePdfSettings();
     void LayoutPdfSettings(int x, int y, int width, bool show);
     void ChoosePdf();
@@ -453,7 +461,9 @@ inline std::span<const RouteEntry> CMainFrame::Routes()
     {
         Route::Control<&OnWorkspaceCommand>(BN_CLICKED, 33000, 33024),
         Route::Command<&OnWorkspaceCommand>(33001, 33009),
-        Route::Control<&OnWorkspaceCommand>(BN_CLICKED, 33500, 33506),
+        Route::Control<&OnWorkspaceCommand>(BN_CLICKED, 33500, 33507),
+        Route::Control<&OnPdfSettingsChanged>(EN_CHANGE, 33518, 33518),
+        Route::Window<&OnPdfWheel>(WM_MOUSEWHEEL),
         Route::Control<&OnPdfSettingsChanged>(CBN_SELCHANGE, 33510, 33515),
         Route::Control<&OnPdfSettingsChanged>(BN_CLICKED, 33516, 33517),
         Route::Command<&OnWorkspaceCommand>(ID_WORKSPACE_TREEMAP, ID_WORKSPACE_ADVANCED),

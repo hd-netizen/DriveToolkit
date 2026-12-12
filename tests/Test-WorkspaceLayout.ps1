@@ -161,6 +161,7 @@ public static class WorkspaceUi {
     }
     [void][WorkspaceUi]::PostMessage($window,0x0111,[IntPtr]33501,[IntPtr]::Zero)
     Wait-For { (Get-ControlText $scan) -eq 'Choose PDF…' -and [WorkspaceUi]::IsWindowVisible([WorkspaceUi]::GetDlgItem($window,33510)) }
+    if (![WorkspaceUi]::IsWindowVisible([WorkspaceUi]::GetDlgItem($window,33518)) -or [WorkspaceUi]::IsWindowEnabled([WorkspaceUi]::GetDlgItem($window,33507))) { throw 'Target input or save gate missing.' }
     Save-WorkspacePreview 'pdf-empty.png'
     [void][WorkspaceUi]::SetWindowPos($window,[IntPtr]::Zero,20,20,680,530,0x0014)
     Save-WorkspacePreview 'pdf-compact.png'

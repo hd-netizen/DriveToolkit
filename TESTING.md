@@ -58,3 +58,7 @@ Windows CI downloads and verifies the official QPDF archive hash, runs its execu
 
 ## v2.11.0 PDF gates
 The CI gate runs QPDF lossless plus Ghostscript vector/raster compression of a synthetic PDF and renders original and output pages. Validate both themes of Home, compact PDF controls and navigation. Structural/page-count checks are not visual equivalence tests; manually compare photo-heavy reports, CAD drawings, mixed-page-size PDFs, annotations/layers, forms and colour. Verify Windows 10 x64 and large files. Verify bundled upstream license and source availability prior to stable release.
+
+
+## 2.11.1
+Check target mode for achievable and impossible sizes, bounded trial count, exact preview/save bytes, cancellation, no original mutation, scratch cleanup and identity checks, and light/dark compact target control. Test wheel anchor and comparison at 50%, fit, 200% and 600%. Verify the corrected Ghostscript JPEG spelling and real raster output. Manual large-photo report quality review remains required.

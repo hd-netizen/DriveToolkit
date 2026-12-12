@@ -711,7 +711,20 @@ int wmain(const int argc, wchar_t** argv)
                 Require(pdf::PageCountWithEngine(q,out.output,never)==1,"output retains page count");
                 Require(!pdf::RenderWithEngine(gs,out.output,1,never).empty(),"output renders successfully");
             }
-            std::cout<<"PASS vector, raster and page preview\n"; return 0;
+            {
+                pdf::Scratch scratch;
+                Require(!scratch.folder.empty(),"private preview folder");
+                settings.mode=1;settings.dpi=200;
+                const auto result=pdf::Optimize(q,gs,input,settings,1000000,scratch,never,[]{});
+                Require(result.met&&!result.pdf.output.empty()&&result.pdf.after<=1000000,"target preview reaches feasible size");
+                Require(result.pdf.output.parent_path()==scratch.folder,"preview stays in scratch folder");
+                std::wstring error;const auto saved=pdf::SavePreview(result.pdf.output,input,error);
+                Require(!saved.empty()&&ReadBytes(saved.wstring())==ReadBytes(result.pdf.output.wstring()),"saved PDF exactly matches preview");
+                const auto impossible=pdf::Optimize(q,gs,input,settings,1,scratch,never,[]{});
+                Require(!impossible.met&&!impossible.pdf.output.empty()&&impossible.attempts<=8,"unreachable target reports smallest successful trial");
+                Require(fs::file_size(input)==size,"target search preserves source");
+            }
+            std::cout<<"PASS vector, raster, target optimization, save and page preview\n"; return 0;
         }
         if (argc == 4 && std::wstring_view(argv[1]) == L"--utilities")
         {

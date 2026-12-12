@@ -195,7 +195,7 @@ inline DWORD RunQpdf(const fs::path& engine, const std::vector<std::wstring>& ar
 }
 struct PdfResult { fs::path output, partial; ULONGLONG before = 0, after = 0; std::wstring error; };
 inline PdfResult CompressPdfAdvanced(const fs::path& engine, const fs::path& input, const fs::path& optimizer,
-    std::vector<std::wstring> args, const std::function<bool()>& cancelled)
+    std::vector<std::wstring> args, const std::function<bool()>& cancelled, const fs::path& outputFolder = {})
 {
     PdfResult result;
     const auto attrs = GetFileAttributesW(engine.c_str());
@@ -219,8 +219,9 @@ inline PdfResult CompressPdfAdvanced(const fs::path& engine, const fs::path& inp
     if (run({L"--check", input.wstring()}) != 0)
     { result.error = L"Source PDF failed validation or compression was cancelled."; return result; }
     const auto stem = input.stem().wstring() + L"_compressed_" + LocalStamp();
-    const auto final = input.parent_path() / (stem + L".pdf");
-    const auto partial = input.parent_path() / (stem + L".partial");
+    const auto folder = outputFolder.empty() ? input.parent_path() : outputFolder;
+    const auto final = folder / (stem + L".pdf");
+    const auto partial = folder / (stem + L".partial");
     SECURITY_ATTRIBUTES security{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
     Handle output(CreateFileW(partial.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &security, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
     if (!output.Valid()) { result.error = ErrorText(GetLastError()); return result; }
@@ -229,7 +230,7 @@ inline PdfResult CompressPdfAdvanced(const fs::path& engine, const fs::path& inp
     const bool flushed = FlushFileBuffers(output.value) != FALSE;
     output.Close();
     if (code != 0 || !flushed || cancelled())
-    { result.error = L"Compression did not finish successfully. Original PDF is unchanged."; return result; }
+    { result.error = std::format(L"Compression did not finish (engine exit {}). Original PDF is unchanged.",code); return result; }
     if (run({L"--check", partial.wstring()}) != 0)
     { result.error = L"Compressed output failed validation. Original PDF is unchanged."; return result; }
     std::error_code ec;
