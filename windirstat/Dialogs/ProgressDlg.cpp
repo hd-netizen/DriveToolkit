@@ -79,7 +79,7 @@ void CProgressDlg::FinishCopy(std::wstring result, bool success)
     m_success = success;
 }
 
-void CProgressDlg::UpdateCopyClock(ULONGLONG paused, ULONGLONG verified, ULONGLONG bytes, double partial)
+void CProgressDlg::UpdateCopyClock(ULONGLONG paused, double fraction)
 {
     const auto now = std::time(nullptr);
     const auto clock = [](std::time_t when) {
@@ -89,10 +89,9 @@ void CProgressDlg::UpdateCopyClock(ULONGLONG paused, ULONGLONG verified, ULONGLO
     };
     const auto elapsed = m_startedAt ? ((paused ? paused : GetTickCount64()) - m_startedAt - m_pausedMs)/1000 : 0;
     std::wstring finish = paused ? L"Paused" : m_startedAt ? L"Estimating…" : L"—";
-    const double done = static_cast<double>(verified)+partial;
-    if (!paused && elapsed && done > 0 && done < bytes)
+    if (!paused && elapsed && fraction > 0 && fraction < 1)
     {
-        const double seconds = std::ceil(elapsed*(bytes-done)/done);
+        const double seconds = std::ceil(elapsed*(1.0-fraction)/fraction);
         if (seconds < 365.0*86400)
         {
             const auto end = now+static_cast<std::time_t>(seconds);
@@ -257,6 +256,10 @@ void CProgressDlg::UpdateDisplay()
         current = m_done + std::min(m_current.load(), m_total);
     }
 
+    // Include a per-file cost for opens, timestamps and verification of tiny files.
+    constexpr double fileCost = 65536.0;
+    const double partial = verifying.has_value() ? (current + (*verifying ? double(total) : 0.0))/2 : 0;
+    const auto fraction = files ? std::clamp((verified+partial+attempted*fileCost)/(bytes+files*fileCost),0.0,1.0) : 0.0;
     if (!m_source.empty())
     {
         bool ready;
@@ -271,8 +274,7 @@ void CProgressDlg::UpdateDisplay()
             GetDlgItem(33407).SetText(m_space);
             GetDlgItem(IDC_TOOLKIT_TRANSFER_PAUSE).EnableWindow(true);
         }
-        const double partial = verifying.has_value() ? (current + (*verifying ? double(total) : 0.0))/2 : 0;
-        UpdateCopyClock(paused,verified,bytes,partial);
+        UpdateCopyClock(paused,fraction);
         if (!m_startedAt)
         {
             m_messageCtrl.SetText(ready ? L"Ready to copy and verify" : L"Reading file sizes…");
@@ -284,8 +286,6 @@ void CProgressDlg::UpdateDisplay()
     std::wstring progressText;
     if (!m_source.empty() && files)
     {
-        const double partial = verifying.has_value() ? (current + (*verifying ? double(total) : 0.0))/2 : 0;
-        const double fraction = bytes ? (verified+partial)/bytes : double(attempted)/files;
         m_progressCtrl.SetMarquee(false,0);
         m_progressCtrl.ModifyStyle(PBS_MARQUEE,0);
         m_progressCtrl.SetPos(static_cast<int>(std::clamp(fraction*100,0.0,99.0)));
@@ -317,6 +317,8 @@ void CProgressDlg::UpdateDisplay()
     if (verifying.has_value())
         progressText = std::format(L"{} file  ·  {} / {}", *verifying ? L"Verifying" : L"Copying",
             FormatBytes(current), FormatBytes(total));
+    if (!m_source.empty() && verifying.has_value() && !total)
+        progressText = *verifying ? L"Verifying empty file" : L"Copying empty file";
     if (paused) progressText = L"Paused · " + progressText;
     else if (HasFlag(Flags::Pausable) && verifying == false && started && current && current < total)
     {

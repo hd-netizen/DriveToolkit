@@ -309,7 +309,11 @@ public static class WorkspaceUi {
         $saved -ne $picker -and $saved -ne $window -and (Get-ControlText $saved) -eq 'Filing list saved'
     }
     $saved = [WorkspaceUi]::GetLastActivePopup($window)
-    [void][WorkspaceUi]::PostMessage($saved, 0x0111, [IntPtr]1, [WorkspaceUi]::GetDlgItem($saved, 1))
+    $ok = 1064..1066 | ForEach-Object { [WorkspaceUi]::GetDlgItem($saved,$_) } |
+        Where-Object { [WorkspaceUi]::IsWindowVisible($_) } | Select-Object -First 1
+    if (!$ok) { throw 'Missing confirmation button on the filing list message.' }
+    [void][WorkspaceUi]::PostMessage($ok,0x00F5,[IntPtr]::Zero,[IntPtr]::Zero)
+    Wait-For { ![WorkspaceUi]::IsWindowVisible($saved) -and [WorkspaceUi]::IsWindowEnabled($window) }
     $list = @(Get-ChildItem -LiteralPath $filingDestination -Filter 'Filing_List_*.tsv')
     if ($list.Count -ne 1) { throw 'Explorer did not save exactly one timestamped filing list.' }
     $records = @(Get-Content -LiteralPath $list[0].FullName -Encoding utf8)

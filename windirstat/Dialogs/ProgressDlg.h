@@ -81,7 +81,7 @@ private:
     void CloseModeless();
 
     void LayoutCopy();
-    void UpdateCopyClock(ULONGLONG paused, ULONGLONG verified, ULONGLONG bytes, double partial);
+    void UpdateCopyClock(ULONGLONG paused, double fraction);
     std::wstring m_source, m_destination, m_method, m_plan, m_space, m_result;
     bool m_waiting = false, m_readyShown = false, m_finished = false, m_success = false;
     std::atomic<bool> m_workerEnded = false;
