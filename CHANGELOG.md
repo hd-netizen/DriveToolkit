@@ -609,3 +609,5 @@ Miscellaneous
 - Improve graph connector contrast in both themes and reserve more room for Peek summaries.
 - Default new installations to the space-filling treemap; preserve existing visualization preferences.
 - Outline Copy fields and highlight the next required action.
+
+- Add page zoom, open-current-PDF action, compact settings spacing and real vector/raster/preview integration checks.

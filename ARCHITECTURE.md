@@ -37,3 +37,7 @@ Upstream mutating cleanup routes and menu entries remain disconnected. Source ch
 
 ## Local utilities
 `UtilityTools.h` is independent of the inventory engine. QPDF is bundled from a pinned, SHA-256 checked official archive in `tools/qpdf/bin`; invoke it with an absolute executable path and no shell. Output is streamed to an exclusively created `.partial` file, checked and renamed without replacement. Downloads uses the Windows Known Folder API; plan first, then verify each source identity and rename by handle into a newly created folder on the same volume. This is the only new user-confirmed relocation operation; it is not part of scanning or transfer. No delete or overwrite primitives are introduced. Skipped, failed and cancelled items are reported; no automatic rollback.
+
+
+## PDF workspace
+Separate QPDF structural optimization from Ghostscript pdfwrite and pdfimage devices. Both run as external console programs with absolute paths, no shell, cancellation and no replacement of original files. Preview PNG and page count captured through a bounded pipe and copied into a GDI+ bitmap. Page preview is at 96 DPI, independent of output DPI. No network access at runtime. Ghostscript SAFER mode is enabled; rewriting is not equivalent to lossless preservation of PDF interactive features. Exact upstream binary/source provenance recorded in package.

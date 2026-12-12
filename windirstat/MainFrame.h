@@ -238,7 +238,8 @@ public:
     std::unique_ptr<Gdiplus::Bitmap> m_pdfPreview;
     std::wstring m_pdfInfo, m_pdfResult;
     unsigned m_pdfPage = 1, m_pdfPages = 0;
-    bool m_pdfCompare = false;
+    bool m_pdfCompare = false, m_pdfZoom = false;
+    CWorkspaceButton m_pdfZoomButton, m_pdfOpenButton;
     void CreatePdfSettings();
     void LayoutPdfSettings(int x, int y, int width, bool show);
     void ChoosePdf();
@@ -452,7 +453,7 @@ inline std::span<const RouteEntry> CMainFrame::Routes()
     {
         Route::Control<&OnWorkspaceCommand>(BN_CLICKED, 33000, 33024),
         Route::Command<&OnWorkspaceCommand>(33001, 33009),
-        Route::Control<&OnWorkspaceCommand>(BN_CLICKED, 33500, 33504),
+        Route::Control<&OnWorkspaceCommand>(BN_CLICKED, 33500, 33506),
         Route::Control<&OnPdfSettingsChanged>(CBN_SELCHANGE, 33510, 33515),
         Route::Control<&OnPdfSettingsChanged>(BN_CLICKED, 33516, 33517),
         Route::Command<&OnWorkspaceCommand>(ID_WORKSPACE_TREEMAP, ID_WORKSPACE_ADVANCED),

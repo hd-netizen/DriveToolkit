@@ -8,6 +8,7 @@
 #include "RecoveryShared.h"
 #include "TransferFiles.h"
 #include "UtilityTools.h"
+#include "PdfTools.h"
 #include <fstream>
 
 using TestHandle = SmartPointer<HANDLE, decltype(&CloseHandle)>;
@@ -689,6 +690,29 @@ int wmain(const int argc, wchar_t** argv)
     }
     try
     {
+        if (argc == 4 && std::wstring_view(argv[1]) == L"--pdf-advanced")
+        {
+            namespace pdf = DriveToolkit::PdfTools;
+            namespace fs = std::filesystem;
+            const fs::path input(argv[2]), gs(argv[3]);
+            const auto q=gs.parent_path().parent_path().parent_path()/L"qpdf"/L"bin"/L"qpdf.exe";
+            const auto size=fs::file_size(input);
+            const auto never=[] {return false;};
+            Require(pdf::PageCountWithEngine(q,input,never)==1,"read source page count");
+            auto png=pdf::RenderWithEngine(gs,input,1,never);
+            Require(png.size()>8 && png[0]==137 && png[1]==80 && png[2]==78 && png[3]==71,"real page preview is PNG");
+            pdf::Settings settings;
+            for(int mode:{1,2})
+            {
+                settings.mode=mode; settings.dpi=200; settings.quality=90;
+                const auto out=pdf::CompressWithEngines(q,gs,input,settings,never);
+                if(!out.error.empty()) std::wcerr<<out.error<<std::endl;
+                Require(out.error.empty() && !out.output.empty() && fs::file_size(input)==size,"advanced PDF mode preserves source");
+                Require(pdf::PageCountWithEngine(q,out.output,never)==1,"output retains page count");
+                Require(!pdf::RenderWithEngine(gs,out.output,1,never).empty(),"output renders successfully");
+            }
+            std::cout<<"PASS vector, raster and page preview\n"; return 0;
+        }
         if (argc == 4 && std::wstring_view(argv[1]) == L"--utilities")
         {
             namespace util = DriveToolkit::Utilities;

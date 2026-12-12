@@ -330,7 +330,9 @@ bool CMainFrame::CreateWorkspace()
         m_moduleTiles[i].moduleIcon=static_cast<int>(i);
         if (!m_moduleTiles[i].Create(modules[i],style,CRect(),this,33500+static_cast<UINT>(i))) return false;
     }
-    if (!m_homeButton.Create(L"← Home",style,CRect(),this,33504)) return false;
+    if (!m_homeButton.Create(L"← Home",style,CRect(),this,33504) ||
+        !m_pdfZoomButton.Create(L"Zoom 1:1",style,CRect(),this,33505) ||
+        !m_pdfOpenButton.Create(L"Open PDF",style,CRect(),this,33506)) return false;
     CreatePdfSettings();
     m_navigation[1].EnableWindow(false);
     m_navigation[3].EnableWindow(false);
@@ -418,6 +420,7 @@ void CMainFrame::LayoutClient(const CRect& client)
         tile.ShowWindow(home?SW_SHOWNA:SW_HIDE);
     }
     LayoutPdfSettings(right-std::min(ScaleForDpi(330),available/2),top+ScaleForDpi(128),std::min(ScaleForDpi(330),available/2),m_workspacePage==Pdf);
+    m_pdfZoomButton.ShowWindow(SW_HIDE); m_pdfOpenButton.ShowWindow(SW_HIDE);
     const int y = top + ScaleForDpi(112);
     const int w = std::min(ScaleForDpi(165), (available - 3 * gap) / 4);
     for (auto* button : {&m_layoutButton, &m_expandLayer, &m_collapseLayer, &m_fitGraph, &m_advancedButton,
@@ -444,7 +447,10 @@ void CMainFrame::LayoutClient(const CRect& client)
         put(m_importButton,x,top+ScaleForDpi(128),ScaleForDpi(68),true);
         put(m_extraButton,x+ScaleForDpi(76),top+ScaleForDpi(128),ScaleForDpi(68),true);
         put(m_quickButton,x+ScaleForDpi(152),top+ScaleForDpi(128),std::max(1,std::min(ScaleForDpi(128),panel-x-ScaleForDpi(160))),true);
-        put(m_copyButton,panel, std::max(top+ScaleForDpi(384),int(client.bottom)-pad-row),side,true);
+        put(m_copyButton,panel, std::max(top+ScaleForDpi(365),int(client.bottom)-pad-row),side,true);
+        const int footer=std::max(top+ScaleForDpi(365),int(client.bottom)-pad-row);
+        put(m_pdfZoomButton,x,footer,ScaleForDpi(86),true);
+        put(m_pdfOpenButton,x+ScaleForDpi(94),footer,ScaleForDpi(90),true);
     }
     if (m_workspacePage == Downloads)
         put(m_extraButton,x,top+ScaleForDpi(139),std::min(ScaleForDpi(230),available),true);
@@ -1624,7 +1630,7 @@ void CMainFrame::CreatePdfSettings()
         for(auto* value:values) ::SendMessageW(m_pdfSettings[i],CB_ADDSTRING,0,reinterpret_cast<LPARAM>(value));
         ::SendMessageW(m_pdfSettings[i],CB_SETCURSEL,initial,0);
     };
-    combo(0,{L"Lossless (QPDF)",L"Preserve vectors",L"Rasterize pages"},1);
+    combo(0,{L"Lossless (QPDF)",L"Preserve vectors",L"Rasterize pages"},DriveToolkit::PdfTools::Available(DriveToolkit::PdfTools::GhostscriptPath())?1:0);
     combo(1,{L"150 DPI",L"200 DPI",L"250 DPI",L"300 DPI",L"400 DPI",L"600 DPI"},2);
     combo(2,{L"Very high",L"High",L"Good",L"Medium",L"Low",L"Very low"},1);
     combo(3,{L"300 DPI",L"600 DPI",L"1200 DPI"},1);
@@ -1635,13 +1641,13 @@ void CMainFrame::CreatePdfSettings()
 
 void CMainFrame::LayoutPdfSettings(int x,int y,int width,bool show)
 {
-    const int row=ScaleForDpi(34), label=std::min(ScaleForDpi(126),width/2);
+    const int row=ScaleForDpi(29), label=std::min(ScaleForDpi(126),width/2);
     for(size_t i=0;i<m_pdfSettings.size();++i)
     {
         if(!m_pdfSettings[i]) continue;
         const bool checkbox=i>=6;
         ::SetWindowPos(m_pdfSettings[i],nullptr,x+(checkbox?0:label),y+static_cast<int>(i)*row,
-            std::max(1,width-(checkbox?0:label)),checkbox?ScaleForDpi(30):ScaleForDpi(220),
+            std::max(1,width-(checkbox?0:label)),checkbox?ScaleForDpi(27):ScaleForDpi(220),
             SWP_NOACTIVATE|SWP_NOZORDER|(show?SWP_SHOWWINDOW:SWP_HIDEWINDOW));
     }
 }
@@ -1656,6 +1662,7 @@ void CMainFrame::OnPdfSettingsChanged(UINT)
     ::EnableWindow(m_pdfSettings[3],mode==1);
     ::EnableWindow(m_pdfSettings[6],mode==1);
     ::EnableWindow(m_pdfSettings[7],mode!=2);
+    if(mode==2 && selected(4)==0) ::SendMessageW(m_pdfSettings[4],CB_SETCURSEL,1,0);
     if(m_workspacePage==Pdf) Invalidate(false);
 }
 
@@ -1664,7 +1671,8 @@ void CMainFrame::ChoosePdf()
     const auto chosen=CDialog::PickFile(CDialog::FilePickerMode::Open,L"PDF files (*.pdf)|*.pdf||",this,L"pdf");
     if(!chosen) return;
     m_pdfSource=*chosen; m_pdfOutput.clear(); m_pdfPage=1; m_pdfPages=0; m_pdfCompare=false;
-    m_pdfPreview.reset(); m_pdfResult.clear(); m_pdfInfo.clear();
+    m_pdfPreview.reset(); m_pdfResult.clear(); m_pdfInfo.clear(); m_pdfZoom=false;
+    m_pdfZoomButton.SetText(L"Zoom 1:1");
     PreviewPdf();
 }
 
@@ -1703,7 +1711,7 @@ void CMainFrame::PreviewPdf()
     if(m_pdfPreview)
     {
         const auto w=m_pdfPreview->GetWidth()*25.4/96.0,h=m_pdfPreview->GetHeight()*25.4/96.0;
-        m_pdfInfo=std::format(L"Page {} / {}  ·  {:.0f} × {:.0f} mm (visible page)",m_pdfPage,m_pdfPages,w,h);
+        m_pdfInfo=std::format(L"{} · {} / {} · {:.0f} × {:.0f} mm",m_pdfCompare?L"Compressed":L"Original",m_pdfPage,m_pdfPages,w,h);
     }
     else m_pdfInfo=count?std::format(L"Page {} / {} · preview unavailable",m_pdfPage,count):L"Cannot read PDF page count";
     RefreshWorkspace(); UpdateLayout();
@@ -1715,27 +1723,29 @@ void CMainFrame::PaintPdf(HDC dc,const CRect& bounds)
     const int side=std::min(ScaleForDpi(330),(right-x)/2),panel=right-side;
     const auto text=DarkMode::Color(DarkMode::ColorRole::WindowText);
     const auto muted=DarkMode::Color(DarkMode::ColorRole::DisabledText);
-    DrawWorkspaceText(dc,CRect(x+ScaleForDpi(155),top+ScaleForDpi(91),right,top+ScaleForDpi(123)),
+    DrawWorkspaceText(dc,CRect(x+ScaleForDpi(155),top+ScaleForDpi(91),panel-ScaleForDpi(6),top+ScaleForDpi(123)),
         m_pdfSource.empty()?L"Choose a local PDF":m_pdfSource.filename().wstring(),text);
     DrawWorkspaceText(dc,CRect(panel,top+ScaleForDpi(94),right,top+ScaleForDpi(123)),L"Compression settings",text);
     constexpr std::array<const wchar_t*,6> labels{L"Method",L"Image / page DPI",L"Image quality",L"Mono image DPI",L"Colour",L"Image encoding"};
     for(size_t i=0;i<labels.size();++i)
     {
-        const int y=top+ScaleForDpi(128)+static_cast<int>(i)*ScaleForDpi(34);
+        const int y=top+ScaleForDpi(128)+static_cast<int>(i)*ScaleForDpi(29);
         DrawWorkspaceText(dc,CRect(panel,y,panel+std::min(ScaleForDpi(126),side/2),y+ScaleForDpi(30)),labels[i],text);
     }
     const int bottom=int(bounds.bottom)-pad;
-    const CRect preview(x,top+ScaleForDpi(166),panel-ScaleForDpi(14),std::max(top+ScaleForDpi(168),bottom-ScaleForDpi(45)));
+    const CRect preview(x,top+ScaleForDpi(166),panel-ScaleForDpi(14),std::max(top+ScaleForDpi(168),bottom-ScaleForDpi(78)));
     const CBrush background(DarkMode::IsDarkModeActive()?RGB(35,39,45):RGB(230,234,239));
     FillRect(dc,&preview,background);
     if(m_pdfPreview && preview.Width()>0 && preview.Height()>0)
     {
         Gdiplus::Graphics graphics(dc);
-        const auto scale=std::min(static_cast<double>(preview.Width()-12)/m_pdfPreview->GetWidth(),
+        const auto fit=std::min(static_cast<double>(preview.Width()-12)/m_pdfPreview->GetWidth(),
             static_cast<double>(preview.Height()-12)/m_pdfPreview->GetHeight());
+        const auto scale=m_pdfZoom?1.0:fit;
         if(scale>0)
         {
             const int w=static_cast<int>(m_pdfPreview->GetWidth()*scale),h=static_cast<int>(m_pdfPreview->GetHeight()*scale);
+            graphics.SetClip(Gdiplus::Rect(preview.left,preview.top,preview.Width(),preview.Height()));
             graphics.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
             graphics.DrawImage(m_pdfPreview.get(),preview.left+(preview.Width()-w)/2,preview.top+(preview.Height()-h)/2,w,h);
         }
@@ -1747,8 +1757,8 @@ void CMainFrame::PaintPdf(HDC dc,const CRect& bounds)
         SetBkMode(dc,TRANSPARENT); SetTextColor(dc,text);
         DrawTextW(dc,message,-1,&rect,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
     }
-    DrawWorkspaceText(dc,CRect(x,preview.bottom+ScaleForDpi(2),preview.right,bottom-ScaleForDpi(22)),m_pdfInfo,text);
-    DrawWorkspaceText(dc,CRect(x,bottom-ScaleForDpi(23),preview.right,bottom),m_pdfResult,text);
+    DrawWorkspaceText(dc,CRect(x,preview.bottom+ScaleForDpi(2),preview.right,bottom-ScaleForDpi(55)),m_pdfInfo,text);
+    DrawWorkspaceText(dc,CRect(x,bottom-ScaleForDpi(55),preview.right,bottom-ScaleForDpi(34)),m_pdfResult,text);
     if(!DriveToolkit::PdfTools::Available(DriveToolkit::PdfTools::GhostscriptPath()))
         DrawWorkspaceText(dc,CRect(panel,bottom-ScaleForDpi(64),right,bottom-ScaleForDpi(36)),L"Ghostscript missing: use lossless mode",muted);
 }
@@ -1802,7 +1812,7 @@ void CMainFrame::PackLocalDownloads()
     CoTaskMemFree(downloads);
     // Protect active inputs, the portable app and its engine/settings/logs from relocation.
     const std::vector<std::filesystem::path> protectedPaths{util::ExecutablePath(), util::QpdfPath(), GetAppFileName(L"ini"),
-        GetAppFileName(L"log"), CWinDirStatModel::Get()->SnapshotPath(), m_filingList, m_transferSource, m_transferTarget};
+        GetAppFileName(L"log"), CWinDirStatModel::Get()->SnapshotPath(), m_filingList, m_transferSource, m_transferTarget, m_pdfSource, m_pdfOutput};
     util::PackPlan plan;
     CProgressDlg preview(0, CProgressDlg::Flags::None, this, [&](auto* p)
     {
@@ -1848,6 +1858,12 @@ void CMainFrame::OnWorkspaceCommand(UINT id)
     {
         constexpr std::array pages{Start,Pdf,Downloads,Others,Home};
         SelectWorkspace(pages[id-33500]);
+    }
+    else if (id == 33505 && m_workspacePage==Pdf) { m_pdfZoom=!m_pdfZoom; m_pdfZoomButton.SetText(m_pdfZoom?L"Fit page":L"Zoom 1:1"); Invalidate(false); }
+    else if (id == 33506 && m_workspacePage==Pdf)
+    {
+        const auto& path=m_pdfCompare?m_pdfOutput:m_pdfSource;
+        if(!path.empty()) ShellExecuteW(Handle(),L"open",path.c_str(),nullptr,nullptr,SW_SHOWNORMAL);
     }
     else if (id >= NavFirst + Analyzer && id <= NavFirst + Others)
         SelectWorkspace(id - NavFirst);
@@ -2009,12 +2025,17 @@ void CMainFrame::RefreshWorkspace()
         m_scanButton.EnableWindow(!running); m_importButton.EnableWindow(!running && m_pdfPage>1);
         m_extraButton.EnableWindow(!running && m_pdfPage<m_pdfPages); m_quickButton.EnableWindow(!running && !m_pdfOutput.empty());
         m_copyButton.EnableWindow(!running && !m_pdfSource.empty());
+        m_pdfZoomButton.EnableWindow(m_pdfPreview!=nullptr);
+        m_pdfOpenButton.EnableWindow(!m_pdfSource.empty());
         OnPdfSettingsChanged(0);
     }
     const auto* graphRoot = model && model->HasRootItem() ? model->GetRootItem() : nullptr;
     const bool hasRoot = model && model->HasRootItem();
     if (hasRoot != std::exchange(m_workspaceHasRoot, hasRoot))
+    {
+        if(hasRoot && m_workspacePage==Home) { SelectWorkspace(Analyzer); return; }
         UpdateLayout();
+    }
     if (graphRoot != std::exchange(m_graphRoot, graphRoot)) m_folderGraph.Reset();
     if (ShowsExplorer() && !m_explorerDetails) m_explorer.RefreshInventory();
     if (settled != std::exchange(m_workspaceScanSettled, settled))

@@ -19,3 +19,5 @@ Support large drives with asynchronous scanning, background operations, streamin
 
 | PDF compression | Local QPDF engine, lossless default, explicit lossy choice, new output only, validation, cancellation and size comparison. |
 | Downloads packing | Explicit preview and confirmation, dated local folder, no replacement, same-volume identity-checked rename of top-level entries, skipped and failed items reported. |
+
+PDF workspace: module launcher; left page preview, page navigation and dimensions; right mode, DPI, monochrome DPI, image encoding/quality, colour and flattening; compare original and output, preserve source and validate new PDF. Do not claim digital signature preservation after rewriting.

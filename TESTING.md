@@ -54,3 +54,7 @@ Review new light/dark screenshots against v2.7.3. Check compact Explorer pane wi
 
 ## v2.10.0 Utilities gates
 Windows CI downloads and verifies the official QPDF archive hash, runs its executable, compresses a synthetic PDF through the production helper, and tests Downloads packing using a disposable folder (never the actual user Downloads). Verify unchanged original, smaller output, previous archives, locked/changed and late-arriving items, existing target refusal, hierarchy, and both theme screenshots. Manually review representative signed, form-heavy, annotated, scanned, already-compressed and malformed PDFs; structural check is not a visual fidelity guarantee. Test on physical Windows 10 and redirected Downloads configurations. No stable promotion until validation.
+
+
+## v2.11.0 PDF gates
+The CI gate runs QPDF lossless plus Ghostscript vector/raster compression of a synthetic PDF and renders original and output pages. Validate both themes of Home, compact PDF controls and navigation. Structural/page-count checks are not visual equivalence tests; manually compare photo-heavy reports, CAD drawings, mixed-page-size PDFs, annotations/layers, forms and colour. Verify Windows 10 x64 and large files. Verify bundled upstream license and source availability prior to stable release.

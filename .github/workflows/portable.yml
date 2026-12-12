@@ -122,6 +122,8 @@ jobs:
           python tests/Make-UtilityPdf.py (Join-Path $fixture 'fixture.pdf')
           & ./intermediate/recovery-tests/x64/RecoveryTests.exe --utilities $fixture (Resolve-Path ./package/tools/qpdf/bin/qpdf.exe).Path
           if ($LASTEXITCODE -ne 0) { throw 'Utility integration tests failed' }
+          & ./intermediate/recovery-tests/x64/RecoveryTests.exe --pdf-advanced (Join-Path $fixture 'fixture.pdf') (Resolve-Path ./package/tools/ghostscript/bin/gswin64c.exe).Path
+          if ($LASTEXITCODE -ne 0) { throw 'Vector/raster PDF and preview tests failed' }
       - name: Smoke test portable scan and export
         shell: pwsh
         run: ./tests/Test-DriveToolkitInventory.ps1 -Executable ./package/DriveToolkit-portable.exe
