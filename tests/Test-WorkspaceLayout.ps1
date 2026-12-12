@@ -204,7 +204,7 @@ public static class WorkspaceUi {
     # Keep the generated inventory in the temporary Windows runner profile.
 
     $example = (Resolve-Path (Join-Path $PSScriptRoot '../tool/Saved_Scan_Template.tsv')).Path
-    $schema = "Type`tPath`tBytes`tDiskBytes`tModifiedUTC`tFlags`tExtension`tCategory`tDirectFiles`tDirectFolders`tTotalFiles`tTotalFolders`tStatus"
+    $schema = "Type`tPath`tBytes`tDiskBytes`tModifiedUTC`tFlags`tExtension`tDirectFiles`tDirectFolders`tTotalFiles`tTotalFolders`tStatus"
     foreach ($path in @($example, $snapshot, $newScans[0].FullName)) {
         if ((Get-Content -LiteralPath $path -TotalCount 1) -cne $schema) { throw 'Frozen scan header changed.' }
     }
@@ -213,8 +213,8 @@ public static class WorkspaceUi {
     $document = @($inventory | Where-Object Path -like '*\Document.txt')
     if ($largeRow.Count -ne 1 -or $largeRow[0].DirectFiles -ne '2048' -or $largeRow[0].TotalFiles -ne '2048' -or
         [int]$inventory[0].TotalFolders -le [int]$inventory[0].DirectFolders -or $document.Count -ne 1 -or
-        $document[0].Extension -cne '.txt' -or $document[0].Category -cne 'document' -or $document[0].DirectFiles) {
-        throw 'Offline scan classification or folder counts are inconsistent.'
+        $document[0].Extension -cne '.txt' -or $document[0].DirectFiles) {
+        throw 'Offline scan extension or folder counts are inconsistent.'
     }
     $process = Start-Process -FilePath $app -ArgumentList ('/loadfrom "{0}"' -f $example) -PassThru
     Wait-For { $process.MainWindowHandle -ne [IntPtr]::Zero }

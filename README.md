@@ -29,7 +29,7 @@ Both files use **UTF-8 tab-separated text (.tsv)**. Keep the header and end mark
 | Columns | How to interpret them |
 | --- | --- |
 | Type, Path | F for file, D for directory. The full path preserves the folder hierarchy. |
-| Extension, Category | Lowercase extension and a suggested category based on it. A filename can suggest a topic but cannot establish the contents. |
+| Extension | Lowercase filename suffix. The scan contains metadata only. It does not read document text or assign categories. |
 | DirectFiles, DirectFolders | Items immediately inside this folder. |
 | TotalFiles, TotalFolders | All descendants, including the direct children. Blank on file rows. |
 | Bytes, DiskBytes | File length and allocated space on the source. For overall file totals, sum F rows only to avoid counting folders twice. Hard links can share storage. |
@@ -42,7 +42,7 @@ Both files use **UTF-8 tab-separated text (.tsv)**. Keep the header and end mark
 2. Enter the source path relative to the root.
 3. Optionally enter a destination path relative to the new copy folder, including the filename for files. Choose **Use filing list layout** to apply it. Omit this field to retain the source path.
 
-**Compatibility** — These TSV layouts are the compatibility baseline from 2.11.7 onward. Future changes must use separate formats and keep these readers. Older localized scans may require their original display language. CSV and JSON imports remain available. Copy also reads older v1/v2 lists and identity-bound v3 lists from live sources. Preserve their original root metadata. The verified output receipt `Copied-filing-list.tsv` is separate from the input list.
+**Compatibility** — These TSV layouts are the compatibility baseline from 2.11.8 onward. Future changes must use separate formats and keep these readers. Older localized scans may require their original display language. CSV and JSON imports remain available. Copy also reads older v1/v2 lists and identity-bound v3 lists from live sources. Preserve their original root metadata. The verified output receipt `Copied-filing-list.tsv` is separate from the input list.
 
 **Privacy** — Scans and lists can contain full paths and filenames. Review them before sharing.
 

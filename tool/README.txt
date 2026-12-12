@@ -7,7 +7,7 @@ ModifiedUTC records UTC time. Flags identify Windows attributes and special
 storage types. Check Status for missing data. Edit the filing list to choose files.
 
 Direct counts cover immediate children. Total counts include all descendants.
-Sum only F rows for file totals. Category is inferred from the extension.
+Sum only F rows for file totals. Extension comes from the filename only.
 The scan includes no document text or image content.
 
 Filing_List_Template.tsv

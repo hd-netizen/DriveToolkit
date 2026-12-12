@@ -1,4 +1,4 @@
-Type	Path	Bytes	DiskBytes	ModifiedUTC	Flags	Extension	Category	DirectFiles	DirectFolders	TotalFiles	TotalFolders	Status
-D	C:\Example	100	4096	2026-01-01T00:00:00Z			folder	1	0	1	0	complete
-F	C:\Example\Report, sample.txt	100	4096	2026-01-01T00:00:00Z	A	.txt	document					complete
+Type	Path	Bytes	DiskBytes	ModifiedUTC	Flags	Extension	DirectFiles	DirectFolders	TotalFiles	TotalFolders	Status
+D	C:\Example	100	4096	2026-01-01T00:00:00Z			1	0	1	0	complete
+F	C:\Example\Report, sample.txt	100	4096	2026-01-01T00:00:00Z	A	.txt					complete
 DriveToolkit Scan End

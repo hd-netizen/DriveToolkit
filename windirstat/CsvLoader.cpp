@@ -6,7 +6,6 @@
 
 #include "pch.h"
 #include "CsvLoader.h"
-#include "ToolkitReports.h"
 #include "FinderMtp.h"
 #include "FinderWsl.h"
 #include "StorageSource.h"
@@ -521,7 +520,8 @@ static CItem* LoadResultsJson(std::ifstream& reader)
     return newroot;
 }
 
-static constexpr std::string_view ScanHeader = "Type\tPath\tBytes\tDiskBytes\tModifiedUTC\tFlags\tExtension\tCategory\tDirectFiles\tDirectFolders\tTotalFiles\tTotalFolders\tStatus";
+static constexpr std::string_view ScanHeader = "Type\tPath\tBytes\tDiskBytes\tModifiedUTC\tFlags\tExtension\tDirectFiles\tDirectFolders\tTotalFiles\tTotalFolders\tStatus";
+static constexpr std::string_view PreviewScanHeader = "Type\tPath\tBytes\tDiskBytes\tModifiedUTC\tFlags\tExtension\tCategory\tDirectFiles\tDirectFolders\tTotalFiles\tTotalFolders\tStatus";
 static constexpr std::string_view CompactScanHeader = "Type\tPath\tBytes\tDiskBytes\tModifiedUTC\tFlags\tStatus";
 static constexpr std::string_view ScanEnd = "DriveToolkit Scan End";
 static bool IsScanTsv(const std::wstring& path)
@@ -546,8 +546,9 @@ static CItem* LoadScanTsv(std::ifstream& reader)
     CItem* root = nullptr;
     std::unordered_map<std::wstring, CItem*, string_hash, std::equal_to<>> parents;
     std::string line;
-    if (!std::getline(reader, line) || (line != ScanHeader && line != CompactScanHeader)) return nullptr;
-    const size_t width = line == ScanHeader ? 13 : 7;
+    if (!std::getline(reader, line)) return nullptr;
+    const size_t width = line == ScanHeader ? 12 : line == CompactScanHeader ? 7 : line == PreviewScanHeader ? 13 : 0;
+    if (!width) return nullptr;
     while (std::getline(reader, line))
     {
         if (line == ScanEnd && root && reader.peek() == EOF && !reader.bad())
@@ -832,12 +833,10 @@ static bool SaveScanTsv(std::ofstream& out, const std::vector<const CItem*>& ite
         const bool file = type->value == IT_FILE;
         const auto ext = file ? item->GetExtension() : std::wstring{};
         if (ext.find_first_of(L"\t\r\n") != std::wstring::npos) return false;
-        const auto category = file ? DriveToolkit::InventoryCategory(ext) :
-            item->IsLeaf() ? "volume-info" : "folder";
-        std::format_to(std::back_inserter(buffer), "\r\n{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t",
+        std::format_to(std::back_inserter(buffer), "\r\n{}\t{}\t{}\t{}\t{}\t{}\t{}\t",
             WideToUtf8(type->label), WideToUtf8(path), item->GetSizeLogical(),
             item->HasSizePhysical() ? std::to_string(disk) : std::string{},
-            ToTimePoint(item->GetLastChange()), WideToUtf8(flags), WideToUtf8(ext), category);
+            ToTimePoint(item->GetLastChange()), WideToUtf8(flags), WideToUtf8(ext));
         if (item->IsLeaf()) buffer += "\t\t\t\t";
         else
         {

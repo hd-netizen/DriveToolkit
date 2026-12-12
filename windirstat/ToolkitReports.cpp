@@ -16,28 +16,6 @@
 
 namespace DriveToolkit
 {
-const char* InventoryCategory(std::wstring_view ext)
-{
-    using namespace std::literals;
-    static constexpr std::array photos{ L".jpg"sv, L".jpeg"sv, L".png"sv, L".heic"sv, L".tif"sv, L".tiff"sv, L".raw"sv, L".dng"sv, L".webp"sv };
-    static constexpr std::array media{ L".mp4"sv, L".mov"sv, L".avi"sv, L".mkv"sv, L".wav"sv, L".flac"sv, L".mp3"sv };
-    static constexpr std::array documents{ L".doc"sv, L".docx"sv, L".pdf"sv, L".txt"sv, L".rtf"sv, L".odt"sv, L".pptx"sv, L".md"sv };
-    static constexpr std::array records{ L".xls"sv, L".xlsx"sv, L".csv"sv, L".ods"sv, L".qbw"sv, L".ofx"sv, L".vcf"sv };
-    static constexpr std::array archives{ L".7z"sv, L".zip"sv, L".rar"sv, L".tar"sv, L".gz"sv, L".bak"sv, L".vhd"sv, L".vhdx"sv };
-    static constexpr std::array data{ L".db"sv, L".sqlite"sv, L".mdb"sv, L".accdb"sv, L".pst"sv, L".ost"sv, L".mbox"sv, L".eml"sv };
-    static constexpr std::array cad{ L".dwg"sv, L".dxf"sv, L".step"sv, L".stp"sv, L".sldprt"sv };
-    static constexpr std::array source{ L".cpp"sv, L".c"sv, L".h"sv, L".py"sv, L".js"sv, L".ts"sv, L".cs"sv, L".java"sv, L".rs"sv, L".go"sv };
-    if (std::ranges::contains(photos, ext)) return "photo";
-    if (std::ranges::contains(media, ext)) return "media";
-    if (std::ranges::contains(documents, ext)) return "document";
-    if (std::ranges::contains(records, ext)) return "records";
-    if (std::ranges::contains(archives, ext)) return "archive-or-backup";
-    if (std::ranges::contains(data, ext)) return "database-or-mail";
-    if (std::ranges::contains(cad, ext)) return "cad";
-    if (std::ranges::contains(source, ext)) return "source-code";
-    return "other";
-}
-
 namespace
 {
 std::string Utf8(std::wstring_view value)
@@ -167,6 +145,28 @@ const char* Outcome(ScanOutcome outcome)
         case ScanOutcome::EnumerationError: return "enumeration-error";
     }
     return "unknown";
+}
+
+const char* Category(std::wstring_view ext)
+{
+    using namespace std::literals;
+    static constexpr std::array photos{ L".jpg"sv, L".jpeg"sv, L".png"sv, L".heic"sv, L".tif"sv, L".tiff"sv, L".raw"sv, L".dng"sv, L".webp"sv };
+    static constexpr std::array media{ L".mp4"sv, L".mov"sv, L".avi"sv, L".mkv"sv, L".wav"sv, L".flac"sv, L".mp3"sv };
+    static constexpr std::array documents{ L".doc"sv, L".docx"sv, L".pdf"sv, L".txt"sv, L".rtf"sv, L".odt"sv, L".pptx"sv, L".md"sv };
+    static constexpr std::array records{ L".xls"sv, L".xlsx"sv, L".csv"sv, L".ods"sv, L".qbw"sv, L".ofx"sv, L".vcf"sv };
+    static constexpr std::array archives{ L".7z"sv, L".zip"sv, L".rar"sv, L".tar"sv, L".gz"sv, L".bak"sv, L".vhd"sv, L".vhdx"sv };
+    static constexpr std::array data{ L".db"sv, L".sqlite"sv, L".mdb"sv, L".accdb"sv, L".pst"sv, L".ost"sv, L".mbox"sv, L".eml"sv };
+    static constexpr std::array cad{ L".dwg"sv, L".dxf"sv, L".step"sv, L".stp"sv, L".sldprt"sv };
+    static constexpr std::array source{ L".cpp"sv, L".c"sv, L".h"sv, L".py"sv, L".js"sv, L".ts"sv, L".cs"sv, L".java"sv, L".rs"sv, L".go"sv };
+    if (std::ranges::contains(photos, ext)) return "photo";
+    if (std::ranges::contains(media, ext)) return "media";
+    if (std::ranges::contains(documents, ext)) return "document";
+    if (std::ranges::contains(records, ext)) return "records";
+    if (std::ranges::contains(archives, ext)) return "archive-or-backup";
+    if (std::ranges::contains(data, ext)) return "database-or-mail";
+    if (std::ranges::contains(cad, ext)) return "cad";
+    if (std::ranges::contains(source, ext)) return "source-code";
+    return "other";
 }
 
 struct ReviewRule
@@ -407,7 +407,7 @@ ReportResult ExportInventory(const CItem& root, const std::wstring& destination,
         else
         {
             const auto ext = excluded != nullptr && path.empty() ? std::wstring{} : item.GetExtension();
-            const std::string_view category = InventoryCategory(ext);
+            const std::string_view category = Category(ext);
             const auto row = std::format("{},{},file,{},{},,{},{},{},{},{}", leading,
                 CsvField(Utf8(ext)), bytes,
                 item.HasSizePhysical() ? std::to_string(item.GetSizePhysicalRaw()) : "",
@@ -438,7 +438,7 @@ ReportResult ExportInventory(const CItem& root, const std::wstring& destination,
     for (const auto& [ext, stats] : extensions)
     {
         if (Cancelled(progress)) return ReportResult::Cancelled;
-        types.Write(std::format("{},{},{},{}", CsvField(Utf8(ext)), InventoryCategory(ext), stats.files, stats.bytes));
+        types.Write(std::format("{},{},{},{}", CsvField(Utf8(ext)), Category(ext), stats.files, stats.bytes));
     }
 
     std::vector<LargestFile> top;

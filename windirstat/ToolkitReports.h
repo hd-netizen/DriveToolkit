@@ -15,8 +15,6 @@ class CProgressDlg;
 
 namespace DriveToolkit
 {
-const char* InventoryCategory(std::wstring_view ext);
-
 struct InventoryOptions
 {
     unsigned rowsPerPart = 250000;
