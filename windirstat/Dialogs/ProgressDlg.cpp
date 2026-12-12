@@ -277,7 +277,8 @@ void CProgressDlg::UpdateDisplay()
         UpdateCopyClock(paused,fraction);
         if (!m_startedAt)
         {
-            m_messageCtrl.SetText(ready ? L"Ready to copy and verify" : L"Reading file sizes…");
+            const auto label = ready ? L"Ready to copy and verify" : L"Reading file sizes…";
+            if (m_messageCtrl.GetText() != label) m_messageCtrl.SetText(label);
             return;
         }
     }
@@ -286,9 +287,13 @@ void CProgressDlg::UpdateDisplay()
     std::wstring progressText;
     if (!m_source.empty() && files)
     {
-        m_progressCtrl.SetMarquee(false,0);
-        m_progressCtrl.ModifyStyle(PBS_MARQUEE,0);
-        m_progressCtrl.SetPos(static_cast<int>(std::clamp(fraction*100,0.0,99.0)));
+        if (m_progressCtrl.GetStyle() & PBS_MARQUEE)
+        {
+            m_progressCtrl.SetMarquee(false,0);
+            m_progressCtrl.ModifyStyle(PBS_MARQUEE,0);
+        }
+        const int percent = static_cast<int>(std::clamp(fraction*100,0.0,99.0));
+        if (m_progressCtrl.GetPos() != percent) m_progressCtrl.SetPos(percent);
         progressText = L"Preparing files…";
     }
     else if (total == 0)

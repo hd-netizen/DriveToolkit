@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <filesystem>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -79,7 +80,12 @@ struct TransferOptions
     bool cleanCompletedJob = false;
 };
 
-struct FilingPreview { std::wstring root, paths; TransferTotals totals; };
+struct FilingPreview
+{
+    std::wstring root;
+    std::vector<std::filesystem::path> paths;
+    TransferTotals totals;
+};
 FilingPreview PreviewFilingList(const std::wstring& file, unsigned threshold,
     unsigned percent = 0, std::uint64_t seed = 0, const std::wstring& measureRoot = {},
     const std::function<bool()>& cancelled = [] { return false; }, bool adoptLayout = true);

@@ -1398,13 +1398,19 @@ void CExplorerPane::PopulatePreview(HWND tree, const std::vector<std::filesystem
     std::map<HTREEITEM,std::wstring>* details) const
 {
     if (details) details->clear();
-    std::map<HTREEITEM,std::pair<size_t,size_t>> counts;
+    struct PreviewNode
+    {
+        HTREEITEM node;
+        size_t parent;
+        size_t files = 0, children = 0;
+    };
+    std::vector<PreviewNode> nodes{{TVI_ROOT,0}};
     const bool visible = (::GetWindowLongPtrW(tree,GWL_STYLE) & WS_VISIBLE) != 0;
     if (visible) ::SendMessageW(tree,WM_SETREDRAW,FALSE,0);
     TreeView_DeleteAllItems(tree);
     TreeView_SetImageList(tree, m_icons, TVSIL_NORMAL);
     TreeView_SetItemHeight(tree, ScaleForDpi(24));
-    std::map<std::filesystem::path,HTREEITEM> folders;
+    std::map<std::filesystem::path,size_t> folders;
     const auto insert = [&](HTREEITEM parent, const std::wstring& name, int icon) {
         TVINSERTSTRUCTW item{};
         item.hParent = parent;
@@ -1418,7 +1424,7 @@ void CExplorerPane::PopulatePreview(HWND tree, const std::vector<std::filesystem
     for (const auto& path : paths | std::views::reverse)
     {
         std::filesystem::path key;
-        HTREEITEM parent = TVI_ROOT;
+        size_t parent = 0;
         for (const auto& part : path)
         {
             if (part.empty()) continue;
@@ -1428,36 +1434,38 @@ void CExplorerPane::PopulatePreview(HWND tree, const std::vector<std::filesystem
                 const auto ext = part.extension().wstring();
                 const bool photo = std::ranges::any_of(std::array{L".jpg",L".jpeg",L".png",L".webp",L".heic",L".gif",L".bmp",L".tif"},
                     [&](const auto* value) { return _wcsicmp(ext.c_str(),value) == 0; });
-                const auto file = insert(parent,part.native(),photo ? 2 : 1);
+                const auto file = insert(nodes[parent].node,part.native(),photo ? 2 : 1);
                 if (details)
                 {
                     auto type = ext.empty() ? std::wstring(L"File") : ext.substr(1);
                     if (!ext.empty()) for (auto& c : type) c = static_cast<wchar_t>(towupper(c));
                     (*details)[file] = std::move(type);
-                    for (auto node = parent; node && node != TVI_ROOT; node = TreeView_GetParent(tree,node))
-                        ++counts[node].first;
+                    ++nodes[parent].files;
                 }
                 break;
             }
             auto [it,created] = folders.try_emplace(key);
             if (created)
             {
-                it->second = insert(parent,part.native(),0);
-                if (details)
-                {
-                    counts.try_emplace(it->second);
-                    for (auto node = parent; node && node != TVI_ROOT; node = TreeView_GetParent(tree,node))
-                        ++counts[node].second;
-                }
+                it->second = nodes.size();
+                nodes.push_back({insert(nodes[parent].node,part.native(),0),parent});
             }
             parent = it->second;
         }
     }
-    if (details) for (const auto& [node,total] : counts)
-        (*details)[node] = std::format(L"{} {} · {} {}", FormatCount(total.first),total.first == 1 ? L"file" : L"files",
-            FormatCount(total.second),total.second == 1 ? L"folder" : L"folders");
-    for (const auto& [path,node] : folders)
-        if (paths.size() <= 500 || !path.has_parent_path()) TreeView_Expand(tree,node,TVE_EXPAND);
+    // Parents precede children. Roll up each folder once without querying the UI per ancestor.
+    if (details) for (size_t i = nodes.size()-1; i > 0; --i)
+    {
+        const auto& folder = nodes[i];
+        auto& parent = nodes[folder.parent];
+        parent.files += folder.files;
+        parent.children += folder.children+1;
+        (*details)[folder.node] = std::format(L"{} {} · {} {}",FormatCount(folder.files),
+            folder.files == 1 ? L"file" : L"files",FormatCount(folder.children),
+            folder.children == 1 ? L"folder" : L"folders");
+    }
+    for (size_t i=1; i<nodes.size(); ++i)
+        if (paths.size() <= 500 || !nodes[i].parent) TreeView_Expand(tree,nodes[i].node,TVE_EXPAND);
     TreeView_SelectSetFirstVisible(tree,TreeView_GetRoot(tree));
     if (visible) ::SendMessageW(tree,WM_SETREDRAW,TRUE,0);
     ::InvalidateRect(tree,nullptr,TRUE);

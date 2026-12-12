@@ -372,7 +372,7 @@ void CheckTransfer(const std::wstring& fixture)
         for (const unsigned threshold : {1u, 3u})
         {
             const auto preview = DriveToolkit::PreviewFilingList(list.wstring(),threshold);
-            Require(preview.root == offline.wstring() && preview.paths == L"Albums_2000_01_photo.jpg\r\n",
+            Require(preview.root == offline.wstring() && preview.paths == std::vector<fs::path>{L"Albums_2000_01_photo.jpg"},
                 "offline layout preview uses the recorded root and flattened filename");
             const auto flatDestination = destination / std::to_wstring(threshold);
             fs::create_directory(flatDestination);
@@ -390,7 +390,11 @@ void CheckTransfer(const std::wstring& fixture)
         DriveToolkit::WriteRelativeFilingList(offline.wstring(), sampledList.wstring(),
             {{photo.wstring(), L"Album\\photo.jpg"}, {other.wstring(), L"Album\\other.jpg"}}, [] { return false; }, true);
         const auto sample = DriveToolkit::PreviewFilingList(sampledList.wstring(), 1, 3, 42);
-        Require(sample.paths == L"Album_other.jpg\r\n", "sampling precedes the folder count");
+        Require(sample.paths == std::vector<fs::path>{L"Album_other.jpg"}, "sampling precedes the folder count");
+        const auto measured = DriveToolkit::PreviewFilingList(sampledList.wstring(),1,3,42,offline.wstring());
+        Require(measured.paths.empty() && measured.totals.plannedFiles == sample.paths.size() &&
+            measured.totals.bytes == fs::file_size(other) && !measured.totals.unknownSizes,
+            "measurement matches the sampled preview without a second destination tree");
         const auto output = DriveToolkit::CopySelection(sampledList.wstring(), sampledOutput.wstring(), true,
             [] { return false; }, {}, {.sourceScope = offline.wstring(), .randomPercent = 3, .flattenThreshold = 1, .sampleSeed = 42});
         Require(output.copied == 1 && output.failed == 0 &&
@@ -513,7 +517,10 @@ void CheckTransfer(const std::wstring& fixture)
         DriveToolkit::WriteRelativeFilingList(source.wstring(),list.wstring(),
             {{chosen.wstring(),L"Archive\\renamed.txt"},{(source/L"empty").wstring(),L"Archive\\empty",true}},[]{return false;});
         auto preview=DriveToolkit::PreviewFilingList(list.wstring(),0,0,0,{},[]{return false;},false);
-        Require(preview.paths.find(L"Archive")==preview.paths.npos&&preview.paths.find(L"sub\\")!=preview.paths.npos,"ignore custom layout in preview");
+        Require(preview.paths.size()==2 &&
+            std::ranges::none_of(preview.paths,[](const auto& path){ return path.native().starts_with(L"Archive"); }) &&
+            std::ranges::any_of(preview.paths,[](const auto& path){ return path.native().starts_with(L"sub\\"); }) &&
+            std::ranges::any_of(preview.paths,[](const auto& path){ return !path.has_filename(); }),"ignore custom layout in preview");
         const auto copied=DriveToolkit::CopySelection(list.wstring(),destination.wstring(),true,[]{return false;},{},
             {.sourceScope=source.wstring(),.adoptLayout=true,.cleanCompletedJob=true});
         const auto job=fs::path(copied.outputFolder);

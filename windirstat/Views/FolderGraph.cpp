@@ -781,6 +781,9 @@ void CFolderGraph::LoadThumbnails(std::stop_token stop, HWND window)
             if (const auto it = m_thumbnails.find(path); it != m_thumbnails.end()) it->second = std::move(thumbnail);
         }
         ::InvalidateRect(window, nullptr, FALSE);
+        // The comparison strips use thumbnails from the hidden graph.
+        if (!::IsWindowVisible(window))
+            if (const auto parent = ::GetParent(window)) ::InvalidateRect(parent,nullptr,FALSE);
     }
 }
 

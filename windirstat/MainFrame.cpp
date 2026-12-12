@@ -755,11 +755,7 @@ void CMainFrame::OnTimer(const UINT_PTR nIDEvent)
 
     static unsigned int updateCounter = 0;
     const bool doInfrequentUpdate = updateCounter++ % 15 == 0;
-    if (doInfrequentUpdate && !IsIconic())
-    {
-        UpdatePaneText();
-        RefreshWorkspace();
-    }
+    if (doInfrequentUpdate && !IsIconic()) PollWorkspace();
 
     if (!CWinDirStatModel::Get()->IsRootDone() && !IsScanSuspended())
     {

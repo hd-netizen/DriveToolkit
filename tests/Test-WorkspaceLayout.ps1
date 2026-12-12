@@ -247,12 +247,25 @@ public static class WorkspaceUi {
     $review = [WorkspaceUi]::GetDlgItem($explorer, 33222)
     if (![WorkspaceUi]::IsWindowVisible($review) -or [WorkspaceUi]::IsWindowVisible($selectionMenu) -or [WorkspaceUi]::IsWindowVisible($copySelected)) { throw 'Unexpected filing list actions.' }
     Save-WorkspacePreview 'explorer-details.png'
+    # PDF comparison and sampling share one control. PDF state must not disable Audit.
+    $sharedAction = [WorkspaceUi]::GetDlgItem($window,33023)
+    [void][WorkspaceUi]::PostMessage($window,0x0111,[IntPtr]33504,[IntPtr]::Zero)
+    Wait-For { [WorkspaceUi]::IsWindowVisible([WorkspaceUi]::GetDlgItem($window,33501)) }
+    [void][WorkspaceUi]::PostMessage($window,0x0111,[IntPtr]33501,[IntPtr]::Zero)
+    Wait-For { (Get-ControlText $sharedAction) -eq 'Show compressed' -and ![WorkspaceUi]::IsWindowEnabled($sharedAction) }
+    [void][WorkspaceUi]::PostMessage($window,0x0111,[IntPtr]33504,[IntPtr]::Zero)
+    Wait-For { [WorkspaceUi]::IsWindowVisible([WorkspaceUi]::GetDlgItem($window,33500)) }
+    [void][WorkspaceUi]::PostMessage($window,0x0111,[IntPtr]33500,[IntPtr]::Zero)
+    Wait-For { [WorkspaceUi]::IsWindowVisible([WorkspaceUi]::GetDlgItem($window,33004)) }
     $photos = [WorkspaceUi]::GetDlgItem($window, 33004)
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33004, $photos)
     Wait-For { [WorkspaceUi]::IsWindowVisible([WorkspaceUi]::GetDlgItem($window,33023)) -and ![WorkspaceUi]::IsWindowVisible($folderMap) }
     foreach ($id in 33191,33192) {
         $pane = [WorkspaceUi]::GetDlgItem($window,$id)
         Wait-For { [WorkspaceUi]::IsWindowVisible($pane) -and [int][WorkspaceUi]::Message($pane,0x1105,[IntPtr]::Zero,[IntPtr]::Zero) -gt 1 }
+    }
+    if (![WorkspaceUi]::IsWindowEnabled($sharedAction) -or (Get-ControlText $sharedAction) -ne 'Sampling…') {
+        throw 'Audit inherited a disabled PDF comparison control.'
     }
     Save-WorkspacePreview 'audit.png'
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33011, [WorkspaceUi]::GetDlgItem($window,33011))

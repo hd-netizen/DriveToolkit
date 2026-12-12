@@ -220,13 +220,13 @@ protected:
 COLORREF Surface(bool sidebar)
 {
     if (DarkMode::IsHighContrastActive()) return DarkMode::Color(DarkMode::ColorRole::Window);
-    if (DarkMode::IsDarkModeActive()) return sidebar ? RGB(29, 33, 39) : RGB(21, 24, 29);
-    return sidebar ? RGB(241, 245, 250) : RGB(251, 252, 254);
+    if (DarkMode::IsDarkModeActive()) return sidebar ? RGB(33, 40, 51) : RGB(22, 28, 36);
+    return sidebar ? RGB(233, 240, 247) : RGB(248, 250, 253);
 }
 
 COLORREF Accent()
 {
-    return DarkMode::IsHighContrastActive() ? GetSysColor(COLOR_HIGHLIGHT) : RGB(16, 91, 143);
+    return DarkMode::IsHighContrastActive() ? GetSysColor(COLOR_HIGHLIGHT) : RGB(13, 94, 146);
 }
 
 void DrawWorkspaceText(HDC dc, CRect bounds, const std::wstring& text, COLORREF color)
@@ -236,22 +236,25 @@ void DrawWorkspaceText(HDC dc, CRect bounds, const std::wstring& text, COLORREF 
     DrawTextW(dc, text.c_str(), -1, &bounds, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
 }
 
-void DrawCard(HDC dc, CRect r, const std::wstring& label, const std::wstring& value, int pad)
+// Track transitions only on the launcher tiles. No animation timer or background repaint.
+LRESULT CALLBACK TileFeedback(HWND window, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR)
 {
-    const auto background = CreateSolidBrush(DarkMode::Color(DarkMode::ColorRole::Window));
-    const auto border = CreatePen(PS_SOLID, 1, DarkMode::Color(DarkMode::ColorRole::Shadow));
+    constexpr auto key = L"DriveToolkit.TileHot";
+    if (msg == WM_MOUSEMOVE && !GetPropW(window,key))
     {
-        const GdiObjectSelection brush(dc, background);
-        const GdiObjectSelection pen(dc, border);
-        RoundRect(dc, r.left, r.top, r.right, r.bottom, pad, pad);
+        TRACKMOUSEEVENT tracking{sizeof(TRACKMOUSEEVENT),TME_LEAVE,window,0};
+        if (TrackMouseEvent(&tracking))
+        {
+            SetPropW(window,key,reinterpret_cast<HANDLE>(1));
+            InvalidateRect(window,nullptr,FALSE);
+        }
     }
-    DeleteObject(background);
-    DeleteObject(border);
-    const int middle = r.top + r.Height() / 2;
-    DrawWorkspaceText(dc, CRect(r.left + pad, r.top, r.right - pad, middle + 1), label,
-        DarkMode::Color(DarkMode::ColorRole::WindowText));
-    DrawWorkspaceText(dc, CRect(r.left + pad, middle, r.right - pad, r.bottom - 2), value,
-        DarkMode::Color(DarkMode::ColorRole::WindowText));
+    if (msg == WM_MOUSELEAVE || msg == WM_SHOWWINDOW || msg == WM_NCDESTROY)
+    {
+        if (RemovePropW(window,key) && msg == WM_MOUSELEAVE) InvalidateRect(window,nullptr,FALSE);
+        if (msg == WM_NCDESTROY) RemoveWindowSubclass(window,TileFeedback,id);
+    }
+    return DefSubclassProc(window,msg,wp,lp);
 }
 }
 
@@ -262,11 +265,18 @@ void CWorkspaceButton::DrawItem(LPDRAWITEMSTRUCT item)
     {
         const HDC dc = item->hDC;
         CRect face(item->rcItem); face.Deflate(ScaleForDpi(3), ScaleForDpi(3));
-        const CBrush surface(Surface(false)), fill(DarkMode::Color(DarkMode::ColorRole::Window));
+        const bool high = DarkMode::IsHighContrastActive();
+        const bool dark = DarkMode::IsDarkModeActive();
+        const bool pressed = (item->itemState & ODS_SELECTED) != 0;
+        const bool hot = focused || pressed || GetPropW(Handle(),L"DriveToolkit.TileHot");
+        const auto ink = high ? GetSysColor(COLOR_WINDOWTEXT) : dark ? RGB(134,201,251) : Accent();
+        const auto tint = dark ? (pressed ? RGB(34,72,106) : RGB(37,56,76)) :
+            (pressed ? RGB(211,230,248) : RGB(234,244,254));
+        const CBrush surface(Surface(false)), fill(hot && !high ? tint : DarkMode::Color(DarkMode::ColorRole::Window));
         FillRect(dc, &item->rcItem, surface); FillRect(dc, &face, fill);
-        const CBrush outline(DarkMode::Color(DarkMode::ColorRole::Edge)); FrameRect(dc, &face, outline);
+        const CBrush outline(hot ? ink : DarkMode::Color(DarkMode::ColorRole::Edge)); FrameRect(dc, &face, outline);
         const int side = std::min(ScaleForDpi(52), face.Height()/3), cx = (face.left + face.right)/2, cy = face.top + face.Height()/3;
-        const CPen pen(PS_SOLID, std::max(2,ScaleForDpi(2)), DarkMode::IsHighContrastActive() ? DarkMode::Color(DarkMode::ColorRole::WindowText) : Accent());
+        const CPen pen(PS_SOLID, std::max(2,ScaleForDpi(2)), ink);
         const GdiObjectSelection p(dc, &pen), b(dc, GetStockObject(NULL_BRUSH));
         const int l = cx-side/2, r = cx+side/2, t = cy-side/2, bot = cy+side/2;
         if (moduleIcon == 0) { RoundRect(dc,l,t+side/5,r,bot-side/5,6,6); MoveToEx(dc,l+side/8,cy+side/8,nullptr); LineTo(dc,r-side/8,cy+side/8); Ellipse(dc,r-side/4,cy-side/8,r-side/8,cy); }
@@ -277,11 +287,13 @@ void CWorkspaceButton::DrawItem(LPDRAWITEMSTRUCT item)
         SetBkMode(dc,TRANSPARENT); SetTextColor(dc,DarkMode::Color(DarkMode::ColorRole::WindowText));
         CRect label(face.left+4,cy+side/2+ScaleForDpi(10),face.right-4,face.bottom-ScaleForDpi(8)); const auto title=GetText();
         DrawTextW(dc,title.c_str(),-1,&label,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
-        if (focused) DrawFocusRect(dc,&face); return;
+        if (focused) DrawFocusRect(dc,&face);
+        return;
     }
     const bool disabled = (item->itemState & ODS_DISABLED) != 0;
     const bool selected = !disabled && (active || (item->itemState & ODS_SELECTED) != 0);
-    const auto back = selected && !nav ? Accent() : Surface(nav);
+    const auto back = selected && !nav ? Accent() :
+        selected && !DarkMode::IsHighContrastActive() ? (DarkMode::IsDarkModeActive() ? RGB(36,59,80) : RGB(219,235,249)) : Surface(nav);
     const auto fore = disabled ? DarkMode::Color(DarkMode::ColorRole::DisabledText) :
         selected && !nav ? (DarkMode::IsHighContrastActive() ? GetSysColor(COLOR_HIGHLIGHTTEXT) : RGB(255, 255, 255)) :
         DarkMode::Color(DarkMode::ColorRole::WindowText);
@@ -298,7 +310,7 @@ void CWorkspaceButton::DrawItem(LPDRAWITEMSTRUCT item)
     }
     if (nav && selected)
     {
-        const CBrush indicator(Accent());
+        const CBrush indicator(DarkMode::IsDarkModeActive() && !DarkMode::IsHighContrastActive() ? RGB(134,201,251) : Accent());
         const RECT line{face.left + ScaleForDpi(8), face.bottom - ScaleForDpi(3), face.right - ScaleForDpi(8), face.bottom};
         FillRect(item->hDC, &line, indicator);
     }
@@ -329,6 +341,7 @@ bool CMainFrame::CreateWorkspace()
     {
         m_moduleTiles[i].moduleIcon=static_cast<int>(i);
         if (!m_moduleTiles[i].Create(modules[i],style,CRect(),this,33500+static_cast<UINT>(i))) return false;
+        SetWindowSubclass(m_moduleTiles[i].Handle(),TileFeedback,1,0);
     }
     if (!m_homeButton.Create(L"← Home",style,CRect(),this,33504) ||
         !m_pdfZoomButton.Create(L"Fit page",style,CRect(),this,33505) ||
@@ -520,6 +533,7 @@ void CMainFrame::SelectWorkspace(UINT page)
     }
     m_photoWorkspace = false;
     m_workspacePage = page;
+    if (page == Pdf) m_pdfEngineAvailable = DriveToolkit::PdfTools::Available(DriveToolkit::PdfTools::GhostscriptPath());
     if (page == Transfer) RefreshCopyPreview();
     m_folderGraph.SetExplorerInteractions(page == Explorer);
     m_folderGraph.SetAnalysis(page == Analyzer);
@@ -536,7 +550,6 @@ void CMainFrame::SelectWorkspace(UINT page)
     if (page == Audit) RefreshSample();
     RefreshWorkspace();
     UpdateLayout();
-    UpdatePaneText();
 }
 
 void CMainFrame::ShowQuickActions()
@@ -1468,15 +1481,8 @@ void CMainFrame::RefreshCopyPreview()
         catch (const std::exception& e) { error = Localization::ConvertToWideString(e.what()); }
     }).ShowModal();
     if (!preview.root.empty()) m_transferSource = preview.root;
-    std::vector<std::filesystem::path> paths;
-    std::wistringstream lines(preview.paths);
-    for (std::wstring line; std::getline(lines,line);)
-    {
-        if (line.ends_with(L'\r')) line.pop_back();
-        if (!line.empty()) paths.emplace_back(line);
-    }
-    m_copyPreviewReady = error.empty() && !paths.empty();
-    m_explorer.PopulatePreview(m_copyPreview.Handle(),paths,!error.empty() ? error.c_str() :
+    m_copyPreviewReady = error.empty() && !preview.paths.empty();
+    m_explorer.PopulatePreview(m_copyPreview.Handle(),preview.paths,!error.empty() ? error.c_str() :
         m_filingList.empty() ? L"Choose a filing list to preview its files." : L"No files selected.",&m_copyDetails);
     m_copyStatus = m_copyPreviewReady ? FormatCount(preview.totals.plannedFiles) + L" files listed" : L"No files ready";
     m_fitGraph.active = m_adoptFilingLayout;
@@ -1681,7 +1687,12 @@ void CMainFrame::OnPdfSettingsChanged(UINT id)
         m_pdfTrialReady=false; m_pdfResult=L"Settings changed — regenerate preview";
         m_pdfSaveButton.EnableWindow(false);
     }
-    if(m_workspacePage==Pdf) Invalidate(false);
+    if (id && m_workspacePage == Pdf)
+    {
+        m_pdfSaveButton.active = m_pdfTrialReady;
+        UpdatePaneText();
+        Invalidate(false);
+    }
 }
 
 void CMainFrame::ChoosePdf()
@@ -1760,7 +1771,7 @@ void CMainFrame::PaintPdf(HDC dc,const CRect& bounds)
     m_pdfViewport=preview;
     const CBrush background(DarkMode::IsDarkModeActive()?RGB(35,39,45):RGB(230,234,239));
     FillRect(dc,&preview,background);
-    if(m_pdfPreview && preview.Width()>0 && preview.Height()>0)
+    if(m_pdfPreview && preview.Width()>0 && preview.Height()>0 && RectVisible(dc,&preview))
     {
         Gdiplus::Graphics graphics(dc);
         const auto fit=std::min(static_cast<double>(preview.Width()-12)/m_pdfPreview->GetWidth(),
@@ -1774,7 +1785,7 @@ void CMainFrame::PaintPdf(HDC dc,const CRect& bounds)
             graphics.DrawImage(m_pdfPreview.get(),preview.left+(preview.Width()-w)/2+static_cast<int>(m_pdfPanX*w),preview.top+(preview.Height()-h)/2+static_cast<int>(m_pdfPanY*h),w,h);
         }
     }
-    else
+    else if (!m_pdfPreview)
     {
         auto rect=preview;
         const auto message=m_pdfSource.empty()?L"Select a PDF to preview its pages":L"Page preview unavailable";
@@ -1783,7 +1794,7 @@ void CMainFrame::PaintPdf(HDC dc,const CRect& bounds)
     }
     DrawWorkspaceText(dc,CRect(x,preview.bottom+ScaleForDpi(2),preview.right,bottom-ScaleForDpi(55)),m_pdfInfo,text);
     DrawWorkspaceText(dc,CRect(x,bottom-ScaleForDpi(55),preview.right,bottom-ScaleForDpi(34)),m_pdfResult,text);
-    if(!DriveToolkit::PdfTools::Available(DriveToolkit::PdfTools::GhostscriptPath()))
+    if(!m_pdfEngineAvailable)
         DrawWorkspaceText(dc,CRect(panel,bottom-ScaleForDpi(64),right,bottom-ScaleForDpi(36)),L"Ghostscript missing: use lossless mode",muted);
 }
 
@@ -1796,10 +1807,11 @@ bool CMainFrame::OnPdfWheel(UINT,short delta,CPoint screen)
         static_cast<double>(m_pdfViewport.Height()-12)/m_pdfPreview->GetHeight());
     if(fit<=0) return true;
     const double next=std::clamp(m_pdfZoom*std::pow(1.2,delta/120.0),0.5,6.0);
+    if (next == m_pdfZoom) return true;
     const double x=point.x-(m_pdfViewport.left+m_pdfViewport.right)/2.0,y=point.y-(m_pdfViewport.top+m_pdfViewport.bottom)/2.0;
     m_pdfPanX=std::clamp(m_pdfPanX+x/(fit*m_pdfPreview->GetWidth())*(1/next-1/m_pdfZoom),-0.5,0.5);
     m_pdfPanY=std::clamp(m_pdfPanY+y/(fit*m_pdfPreview->GetHeight())*(1/next-1/m_pdfZoom),-0.5,0.5);
-    m_pdfZoom=next; m_pdfZoomButton.SetText(std::format(L"Fit ({:.0f}%)",next*100)); Invalidate(false);
+    m_pdfZoom=next; m_pdfZoomButton.SetText(std::format(L"Fit ({:.0f}%)",next*100)); ::InvalidateRect(Handle(),&m_pdfViewport,FALSE);
     return true;
 }
 
@@ -2022,8 +2034,11 @@ void CMainFrame::OnWorkspaceCommand(UINT id)
         }
         if (id == FitGraph || id == LayoutButton || id == ExpandLayer || id == CollapseLayer)
         {
-            m_adoptFilingLayout = id == FitGraph;
-            m_flattenThreshold = id == ExpandLayer ? 1 : id == CollapseLayer ? 3 : 0;
+            const bool adopt = id == FitGraph;
+            const unsigned threshold = id == ExpandLayer ? 1 : id == CollapseLayer ? 3 : 0;
+            if (m_copyPreviewReady && adopt == m_adoptFilingLayout && threshold == m_flattenThreshold) return;
+            m_adoptFilingLayout = adopt;
+            m_flattenThreshold = threshold;
             RefreshCopyPreview();
         }
         if (id == ExportButton)
@@ -2054,6 +2069,24 @@ void CMainFrame::OnUpdateWorkspaceTreemap(CCmdUI* action) const
     action->Enable(CWinDirStatModel::Get()->IsScanSettled());
 }
 
+void CMainFrame::PollWorkspace()
+{
+    const auto* model = CWinDirStatModel::Get();
+    if (!model || !m_workspaceReady || model->IsScanRunning() != m_workspaceRunning ||
+        model->IsScanSettled() != m_workspaceScanSettled || model->HasRootItem() != m_workspaceHasRoot ||
+        model->IsLoadedInventory() != m_workspaceLoaded || model->GetRootItem() != m_graphRoot)
+    {
+        RefreshWorkspace();
+        return;
+    }
+    // The first visible tick may be the first opportunity to save a startup scan.
+    if (m_workspaceScanSettled && !m_workspaceLoaded && ::IsWindowVisible(Handle()))
+        CWinDirStatModel::Get()->AutoSaveInventory();
+    if (m_workspacePage == Start && GetTickCount64() >= m_driveRefreshAt)
+        ::InvalidateRect(Handle(),&m_workspace,FALSE);
+    if (m_workspacePage == Start || ShowsExplorer()) UpdatePaneText();
+}
+
 void CMainFrame::RefreshWorkspace()
 {
     if (!m_advancedButton.Handle()) return;
@@ -2061,51 +2094,78 @@ void CMainFrame::RefreshWorkspace()
     if (model && model->IsScanSettled() && !model->IsLoadedInventory() && ::IsWindowVisible(Handle())) CWinDirStatModel::Get()->AutoSaveInventory();
     const bool settled = model && model->IsScanSettled();
     const bool running = model && model->IsScanRunning();
+    m_workspaceReady = true;
+    m_workspaceRunning = running;
+    m_workspaceLoaded = model && model->IsLoadedInventory();
     const auto label = [](CWorkspaceButton& button, const wchar_t* text)
     {
         if (button.GetText() != text) button.SetText(text);
     };
-    label(m_scanButton, m_workspacePage == Transfer ? L"Choose source…" : running ? L"Stop scan" : L"Scan drive or folder…");
-    const auto sampleLabel = m_randomPercent ? std::format(L"Random sample · {}% ▾", m_randomPercent) : std::wstring(L"All listed files ▾");
-    label(m_importButton, m_workspacePage == Transfer ? sampleLabel.c_str() : ShowsExplorer() ? L"Verify / update…" : L"Open saved scan…");
-    label(m_exportButton, m_workspacePage == Transfer ? L"Import filing list…" : m_workspacePage == Audit ? (m_photoWorkspace ? L"Export photo list…" : L"Photo sampling…") : L"Save scan as…");
-    if (m_workspacePage == Transfer)
+    m_navigation[1].EnableWindow(settled && m_workspaceLoaded);
+    m_navigation[3].EnableWindow(settled);
+    m_scanButton.active = m_workspacePage == Start || m_workspacePage == Pdf ||
+        (m_workspacePage == Analyzer && !running && !settled);
+    m_extraButton.active = m_workspacePage == Downloads;
+    m_exportButton.active = (m_workspacePage == Audit && m_photoWorkspace) ||
+        (m_workspacePage == Transfer && m_filingList.empty());
+    m_quickButton.active = false;
+    m_scanButton.EnableWindow(m_workspacePage != Pdf || !running);
+    m_extraButton.EnableWindow(m_workspacePage == Pdf ? !running && m_pdfPage < m_pdfPages :
+        m_workspacePage != Downloads || !running);
+    m_importButton.EnableWindow(m_workspacePage == Transfer ? !m_filingList.empty() :
+        !running && (m_workspacePage != Pdf || m_pdfPage > 1));
+    m_exportButton.EnableWindow(m_workspacePage == Transfer || settled);
+    m_layoutButton.EnableWindow(m_workspacePage != Audit || m_photoWorkspace || m_sample.selected > 0);
+    m_quickButton.EnableWindow(m_workspacePage != Pdf || (!running && !m_pdfOutput.empty()));
+    switch (m_workspacePage)
     {
+    case Start:
+    case Analyzer:
+        label(m_scanButton,running ? L"Stop scan" : L"Scan drive or folder…");
+        label(m_importButton,L"Open saved scan…");
+        label(m_exportButton,L"Save scan as…");
+        break;
+    case Explorer:
+        label(m_importButton,L"Verify / update…");
+        break;
+    case Transfer:
+    {
+        const auto sample = m_randomPercent ? std::format(L"Random sample · {}% ▾",m_randomPercent) : std::wstring(L"All listed files ▾");
+        label(m_scanButton,L"Choose source…");
+        label(m_importButton,sample.c_str());
+        label(m_exportButton,L"Import filing list…");
+        label(m_extraButton,L"Set destination…");
         label(m_fitGraph,L"Use filing list layout");
         label(m_layoutButton,L"Keep source folders");
         label(m_expandLayer,L"Flatten single-file folders");
         label(m_collapseLayer,L"Flatten folders with ≤3 files");
+        label(m_copyButton,L"Start verified copy");
+        m_copyButton.EnableWindow(m_copyPreviewReady && !m_filingList.empty() && !m_transferSource.empty() && !m_transferTarget.empty());
+        break;
     }
-    label(m_extraButton, L"Set destination…");
-    if (m_workspacePage == Audit) label(m_layoutButton,m_comparePhotos ? L"Back to photos" : m_photoWorkspace ? L"Back to audit" : L"Export sample…");
-    m_layoutButton.EnableWindow(m_workspacePage != Audit || m_photoWorkspace || m_sample.selected > 0);
-    if (m_workspacePage == Audit) m_layoutButton.active = !m_photoWorkspace && m_sample.selected > 0;
-    label(m_quickButton, m_photoWorkspace ? L"Preview paths" : L"Sampling…");
-    label(m_folderOptions, m_photoWorkspace ? L"Photo options…" : L"Choose scope…");
-    m_scanButton.active = m_workspacePage == Start || m_workspacePage == Pdf || (m_workspacePage == Analyzer && !running && !settled);
-    m_extraButton.active = m_workspacePage == Downloads;
-    m_scanButton.EnableWindow(true); m_extraButton.EnableWindow(true);
-    if(m_workspacePage==Downloads) { label(m_extraButton,L"Pack Downloads…"); m_extraButton.EnableWindow(!running); }
-    m_quickButton.active = false;
-    m_exportButton.active = (m_workspacePage == Audit && m_photoWorkspace) || (m_workspacePage == Transfer && m_filingList.empty());
-    m_navigation[1].EnableWindow(settled && model->IsLoadedInventory());
-    m_navigation[3].EnableWindow(settled);
-    m_importButton.EnableWindow(m_workspacePage == Transfer ? !m_filingList.empty() : !running);
-    m_exportButton.EnableWindow(m_workspacePage == Transfer || settled);
-    m_copyButton.EnableWindow(m_copyPreviewReady && !m_filingList.empty() && !m_transferSource.empty() && !m_transferTarget.empty());
-    label(m_copyButton,L"Start verified copy");
-    if(m_workspacePage==Pdf)
-    {
-        label(m_scanButton,L"Choose PDF…"); label(m_importButton,L"Previous"); label(m_extraButton,L"Next");
-        label(m_quickButton,m_pdfCompare?L"Show original":L"Show compressed"); label(m_copyButton,L"Preview compress");
-        m_scanButton.EnableWindow(!running); m_importButton.EnableWindow(!running && m_pdfPage>1);
-        m_extraButton.EnableWindow(!running && m_pdfPage<m_pdfPages); m_quickButton.EnableWindow(!running && !m_pdfOutput.empty());
+    case Audit:
+        label(m_exportButton,m_photoWorkspace ? L"Export photo list…" : L"Photo sampling…");
+        label(m_layoutButton,m_comparePhotos ? L"Back to photos" : m_photoWorkspace ? L"Back to audit" : L"Export sample…");
+        label(m_quickButton,m_photoWorkspace ? L"Preview paths" : L"Sampling…");
+        label(m_folderOptions,m_photoWorkspace ? L"Photo options…" : L"Choose scope…");
+        m_layoutButton.active = !m_photoWorkspace && m_sample.selected > 0;
+        break;
+    case Downloads:
+        label(m_extraButton,L"Pack Downloads…");
+        break;
+    case Pdf:
+        label(m_scanButton,L"Choose PDF…");
+        label(m_importButton,L"Previous");
+        label(m_extraButton,L"Next");
+        label(m_quickButton,m_pdfCompare ? L"Show original" : L"Show compressed");
+        label(m_copyButton,L"Try compression");
         m_copyButton.EnableWindow(!running && !m_pdfSource.empty());
-        m_pdfZoomButton.EnableWindow(m_pdfPreview!=nullptr);
+        m_pdfZoomButton.EnableWindow(m_pdfPreview != nullptr);
         m_pdfOpenButton.EnableWindow(!m_pdfSource.empty());
-        m_pdfSaveButton.EnableWindow(!running&&m_pdfTrialReady);
-        m_pdfSaveButton.active=m_pdfTrialReady;
+        m_pdfSaveButton.EnableWindow(!running && m_pdfTrialReady);
+        m_pdfSaveButton.active = m_pdfTrialReady;
         OnPdfSettingsChanged(0);
+        break;
     }
     const auto* graphRoot = model && model->HasRootItem() ? model->GetRootItem() : nullptr;
     const bool hasRoot = model && model->HasRootItem();
@@ -2194,6 +2254,7 @@ void CMainFrame::OnWorkspacePaint()
                 return result;
             });
         }
+        m_driveRefreshAt = reading.valid() ? 0 : nextRead;
         m_driveStatus = std::format(L"{} connected drives", FormatCount(volumes.size()));
         const int columns = right-x >= ScaleForDpi(560) ? 2 : 1;
         const int width = std::min(ScaleForDpi(410),(right-x-gap*(columns-1))/columns);
@@ -2325,7 +2386,10 @@ void CMainFrame::UpdatePaneText()
     switch (m_workspacePage)
     {
     case Home: status=L"Choose a module"; break;
-    case Pdf: status=L"Offline PDF compression"; summary=m_pdfResult; break;
+    case Pdf:
+        status = L"Offline PDF compression";
+        if (m_pdfPages) summary = std::format(L"Page {} of {}",m_pdfPage,m_pdfPages);
+        break;
     case Downloads: status=L"Preview before moving downloads"; break;
     case Others: status=L"Additional utilities"; break;
     case Start:

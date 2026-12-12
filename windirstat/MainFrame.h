@@ -300,6 +300,9 @@ public:
     int m_flattenDepth = -1;
     bool IsAuditReady() const;
     bool m_workspaceScanSettled = false;
+    bool m_workspaceRunning = false, m_workspaceLoaded = false, m_workspaceReady = false;
+    ULONGLONG m_driveRefreshAt = 0;
+    bool m_pdfEngineAvailable = false;
     bool m_workspaceHasRoot = false;
     unsigned m_workspacePage = 7; // Module launcher
     CRect m_workspace;
@@ -317,6 +320,7 @@ public:
     void OnWorkspaceCommand(UINT id);
     void OpenWorkspaceSearch();
     void RefreshWorkspace();
+    void PollWorkspace();
     void CompressLocalPdf();
     void PackLocalDownloads();
     void OnWorkspacePaint();

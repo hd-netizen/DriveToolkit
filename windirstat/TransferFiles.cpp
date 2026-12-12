@@ -1193,7 +1193,9 @@ FilingPreview PreviewFilingList(const std::wstring& file, unsigned threshold, un
         if (threshold || percent) Error(ERROR_NOT_SUPPORTED, "Sampling and flattening require a relative filing list");
         while (ReadListLine(stream,line) && line != FilingListFooter)
         {
-            result.paths += DecodeLine(line) + L"\r\n";
+            if (cancelled()) return {};
+            const auto path = DecodeLine(line);
+            if (measureRoot.empty()) result.paths.emplace_back(path);
             ++result.totals.plannedFiles;
             ++result.totals.unknownSizes;
         }
@@ -1203,14 +1205,20 @@ FilingPreview PreviewFilingList(const std::wstring& file, unsigned threshold, un
         Error(ERROR_INVALID_DATA);
     if (!ReadListLine(stream,line) || !line.starts_with("root\t")) Error(ERROR_INVALID_DATA);
     if (header == SnapshotFilingListHeader) result.root = DecodeLine(std::string_view(line).substr(5));
-    const auto entries = LayoutEntries(stream, threshold, percent, seed, cancelled, adoptLayout);
-    for (const auto& entry : entries)
+    auto entries = LayoutEntries(stream, threshold, percent, seed, cancelled, adoptLayout);
+    // Confirmation only needs the totals. Build destination paths only for the offline tree.
+    if (measureRoot.empty())
     {
-        if (cancelled()) return {};
-        result.paths += entry.layout + (entry.directory ? L"\\\r\n" : L"\r\n");
-        if (!entry.directory) ++result.totals.plannedFiles;
+        result.paths.reserve(entries.size());
+        for (auto& entry : entries)
+        {
+            if (cancelled()) return {};
+            if (entry.directory) entry.layout += L"\\";
+            else ++result.totals.plannedFiles;
+            result.paths.emplace_back(std::move(entry.layout));
+        }
     }
-    if (!measureRoot.empty())
+    else
     {
         const auto root = LongPath(measureRoot);
         const auto rootPins = OpenTransferFolder(measureRoot,"source");
@@ -1219,6 +1227,7 @@ FilingPreview PreviewFilingList(const std::wstring& file, unsigned threshold, un
         {
             if (cancelled()) return {};
             if (entry.directory) continue;
+            ++result.totals.plannedFiles;
             try
             {
                 const auto input = root / entry.source;
