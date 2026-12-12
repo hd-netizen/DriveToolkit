@@ -166,6 +166,10 @@ jobs:
           New-Item -ItemType Directory -Path portable-release
           Copy-Item package/DriveToolkit-portable.exe portable-release/
           Copy-Item package/tools portable-release/tools -Recurse
+          Copy-Item -LiteralPath tool -Destination portable-release/tool -Recurse
+          $template = Get-Content -LiteralPath portable-release/tool/Filing_List_Template.tsv
+          if ($template[0] -cne 'DriveToolkit Snapshot Filing List v1' -or $template[1] -cne "root`tC:\REPLACE_WITH_SOURCE_FOLDER" -or $template[-1] -cne 'DriveToolkit Filing List End') { throw 'Packaged filing-list template is invalid' }
+          if (@($template | Select-Object -Skip 2 | Select-Object -SkipLast 1 | Where-Object { $_ -and !$_.StartsWith('#') }).Count -ne 0) { throw 'Template examples must be commented out' }
           '[Transfer]' | Set-Content -LiteralPath portable-release/DriveToolkit-portable.ini -Encoding unicode
           'DriveToolkit transfer diagnostics' | Set-Content -LiteralPath portable-release/DriveToolkit-portable.log -Encoding ascii
           @(
@@ -175,6 +179,10 @@ jobs:
             (Get-Content -LiteralPath LICENSE.md -Raw)
           ) -join "`r`n`r`n" | Set-Content -LiteralPath portable-release/README.md -Encoding utf8
           Compress-Archive -Path portable-release/* -DestinationPath $name
+          $archive = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $name).Path)
+          try {
+            if (!$archive.GetEntry('tool/Filing_List_Template.tsv')) { throw 'Release ZIP is missing the filing-list template' }
+          } finally { $archive.Dispose() }
           $hash = (Get-FileHash -LiteralPath $name -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $name" | Set-Content -LiteralPath "$name.sha256" -Encoding ascii
       - uses: actions/upload-artifact@v6

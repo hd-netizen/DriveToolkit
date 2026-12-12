@@ -1,0 +1,13 @@
+DriveToolkit Snapshot Filing List v1
+root	C:\REPLACE_WITH_SOURCE_FOLDER
+# Copy this template to a working file and replace the root above with the absolute source folder.
+# UTF-8 TSV columns: Type<TAB>Source relative path<TAB>Desired destination relative path (optional).
+# F = file; D = directory entry (does not recursively select contents).
+# Remove '# ' from example rows and replace the paths, or add your own tab-separated rows.
+# Blank or omitted third column keeps the source-relative path. Use backslashes; no absolute paths or '..'.
+# In Copy, select Use filing list layout to adopt column 3, or Keep source folders to ignore it.
+# F	Reports\Report.pdf	Archive\2026\Report.pdf
+# F	Photos\Photo.jpg	Project Photos\Site 01.jpg
+# F	Records\Notes.txt
+# D	Empty folder	Archive\Empty folder
+DriveToolkit Filing List End

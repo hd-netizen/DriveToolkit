@@ -479,7 +479,6 @@ void CMainFrame::LayoutClient(const CRect& client)
         put(m_extraButton, x + col + gap, top + ScaleForDpi(145), col, true);
         put(m_importButton, x + 2*(col + gap), top + ScaleForDpi(145), col, true);
         put(m_exportButton, right - col, top + ScaleForDpi(56), col, true);
-        put(m_quickButton, right - 2*col-gap, top + ScaleForDpi(56), col, true);
         const int side = right-sideWidth;
         put(m_fitGraph, side, top + ScaleForDpi(225), sideWidth, true);
         put(m_layoutButton, side, top + ScaleForDpi(261), sideWidth, true);
@@ -1459,27 +1458,6 @@ MessageResult CMainFrame::OnNotify(WPARAM wp, LPARAM lp)
     return CDRF_DODEFAULT;
 }
 
-void CMainFrame::ExportFilingTemplate()
-{
-    auto root=m_transferSource;
-    if(root.empty())
-    {
-        const auto selected=CDialog::PickFolder(this);
-        if(!selected) return;
-        root=*selected;
-    }
-    const auto folder=CDialog::PickFolder(this,std::filesystem::path(m_filingList).parent_path().wstring());
-    if(!folder) return;
-    const auto path=TimestampedPath(*folder,L"Filing_List_Template_",L".tsv");
-    std::wstring error;
-    CProgressDlg(0,CProgressDlg::Flags::NoCancel,this,[&](auto*){
-        try {DriveToolkit::WriteFilingListTemplate(root,path);}
-        catch(const std::exception& failure){error=Localization::ConvertToWideString(failure.what());}
-    }).ShowModal();
-    if(!error.empty()) ShowMessageBox(Handle(),error,L"Filing list template",MB_OK|MB_ICONWARNING);
-    else ShowMessageBox(Handle(),path+L"\n\nFill in source-relative paths and, optionally, destination-relative paths. Keep the header, root and end line. Import the TSV and select Use filing list layout or Keep source folders.",L"Filing list template saved",MB_OK|MB_ICONINFORMATION);
-}
-
 void CMainFrame::RefreshCopyPreview()
 {
     m_copyPreviewReady = false;
@@ -2042,7 +2020,6 @@ void CMainFrame::OnWorkspaceCommand(UINT id)
             else m_randomPercent = 0;
             RefreshCopyPreview();
         }
-        if (id == QuickActions) { ExportFilingTemplate(); return; }
         if (id == FitGraph || id == LayoutButton || id == ExpandLayer || id == CollapseLayer)
         {
             m_adoptFilingLayout = id == FitGraph;
@@ -2103,7 +2080,7 @@ void CMainFrame::RefreshWorkspace()
     if (m_workspacePage == Audit) label(m_layoutButton,m_comparePhotos ? L"Back to photos" : m_photoWorkspace ? L"Back to audit" : L"Export sample…");
     m_layoutButton.EnableWindow(m_workspacePage != Audit || m_photoWorkspace || m_sample.selected > 0);
     if (m_workspacePage == Audit) m_layoutButton.active = !m_photoWorkspace && m_sample.selected > 0;
-    label(m_quickButton, m_workspacePage == Transfer ? L"Export template…" : m_photoWorkspace ? L"Preview paths" : L"Sampling…");
+    label(m_quickButton, m_photoWorkspace ? L"Preview paths" : L"Sampling…");
     label(m_folderOptions, m_photoWorkspace ? L"Photo options…" : L"Choose scope…");
     m_scanButton.active = m_workspacePage == Start || m_workspacePage == Pdf || (m_workspacePage == Analyzer && !running && !settled);
     m_extraButton.active = m_workspacePage == Downloads;

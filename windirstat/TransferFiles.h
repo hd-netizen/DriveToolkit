@@ -117,7 +117,6 @@ std::vector<TransferDestinationResult> CopyFilingListToDestinations(const std::w
 
 void WriteRelativeFilingList(const std::wstring& root, const std::wstring& output,
     const std::vector<PlannedCopy>& entries, const std::function<bool()>& cancelled, bool snapshot = false);
-void WriteFilingListTemplate(const std::wstring& root, const std::wstring& output);
 bool IsFilingListPath(std::wstring_view path);
 std::string EncodeFilingPath(std::wstring_view path);
 TransferResult CopySelection(const std::wstring& source, const std::wstring& destination,

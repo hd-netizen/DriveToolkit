@@ -878,27 +878,6 @@ void WriteRelativeFilingList(const std::wstring& root, const std::wstring& outpu
     list.close();
 }
 
-void WriteFilingListTemplate(const std::wstring& root, const std::wstring& output)
-{
-    const auto source=LongPath(root);
-    const auto sourcePins=OpenTransferFolder(root,"template source");
-    const auto path=LongPath(output);
-    const auto pins=OpenTransferFolder(path.parent_path().native(),"template destination");
-    std::ofstream list(path,std::ios::binary|std::ios::noreplace);
-    if(!list) Error(ERROR_OPEN_FAILED,"Creating the filing list template");
-    list << SnapshotFilingListHeader << '\n' << "root\t" << EncodeFilingPath(PlainPath(source.native())) << '\n'
-        << "# UTF-8 TSV. Columns: type<TAB>source relative path<TAB>desired destination relative path (optional)\n"
-        << "# F = file; D = empty directory or explicit directory entry (does not recursively select contents).\n"
-        << "# Remove the leading '# ' from an example and replace its paths with real paths.\n"
-        << "# Blank or omitted destination uses the original relative path. Use backslashes, not absolute paths or '..'.\n"
-        << "# F\tReports\\Report.pdf\tArchive\\2026\\Report.pdf\n"
-        << "# F\tPhotos\\Photo.jpg\n"
-        << "# D\tEmpty folder\tArchive\\Empty folder\n"
-        << FilingListFooter << '\n';
-    list.close();
-    if(!list) Error(ERROR_WRITE_FAULT,"Writing the filing list template");
-}
-
 void VisitRecoverySelection(const std::wstring& filename, const std::wstring& root,
     const std::function<void(std::wstring)>& visit, const std::function<bool()>& cancelled)
 {

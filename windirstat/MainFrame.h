@@ -288,7 +288,6 @@ public:
     bool m_photoWorkspace = false;
     unsigned m_flattenThreshold = 0;
     bool m_adoptFilingLayout = true;
-    void ExportFilingTemplate();
     void RefreshCopyPreview();
     std::map<HTREEITEM,std::wstring> m_copyDetails;
     std::wstring m_copyStatus, m_driveStatus, m_savedListStatus;

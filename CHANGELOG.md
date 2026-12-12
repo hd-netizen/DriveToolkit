@@ -1,3 +1,9 @@
+## 2.11.3 — packaged filing list template
+
+- Remove Export template from the Copy workspace.
+- Include a reusable `tool/Filing_List_Template.tsv` with commented examples and a source-root placeholder in every portable ZIP.
+- Verify the template and its exact archive path during packaging.
+
 ## 2.11.2 — clean copy output and filing list layout
 
 - Consolidate completed verified copy into one Copied-filing-list.tsv, with actual destination layout and SHA-256.

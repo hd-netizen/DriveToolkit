@@ -66,3 +66,7 @@ Check target mode for achievable and impossible sizes, bounded trial count, exac
 
 ## 2.11.2 copy layout/finalization
 Test empty commented template, optional destination path, ignore/adopt preview and execution, case conflicts, traversal, source preservation, final manifest and verified deduplication, cancellation and successful resume. Confirm only data and manifest remain after clean completion. Verify no cleanup of legacy mixed records, unknown/linked state files or source files; manual Windows 10 and USB gates remain.
+
+
+## 2.11.3
+Verify Copy no longer exposes Export template, the release ZIP includes `tool/Filing_List_Template.tsv`, and examples are commented. Edit the root and rows in a copy of the template, then import with either layout choice. Existing copy finalization tests remain required.

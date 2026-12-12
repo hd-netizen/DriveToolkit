@@ -502,7 +502,13 @@ void CheckTransfer(const std::wstring& fixture)
         const auto destination=target/L"clean-layout";
         fs::create_directory(destination);
         const auto list=base/L"optional-layout.tsv", tpl=base/L"template.tsv";
-        DriveToolkit::WriteFilingListTemplate(source.wstring(),tpl.wstring());
+        {
+            std::ofstream file(tpl,std::ios::binary|std::ios::noreplace);
+            file<<DriveToolkit::SnapshotFilingListHeader<<'\n'<<"root\t"<<DriveToolkit::EncodeFilingPath(source.wstring())<<'\n'
+                <<"# F\tReports\\Report.pdf\tArchive\\2026\\Report.pdf\n"
+                <<"# F\tPhotos\\Photo.jpg\n"
+                <<DriveToolkit::FilingListFooter<<'\n';
+        }
         Require(DriveToolkit::PreviewFilingList(tpl.wstring(),0).totals.plannedFiles==0,"template examples are comments");
         DriveToolkit::WriteRelativeFilingList(source.wstring(),list.wstring(),
             {{chosen.wstring(),L"Archive\\renamed.txt"},{(source/L"empty").wstring(),L"Archive\\empty",true}},[]{return false;});
