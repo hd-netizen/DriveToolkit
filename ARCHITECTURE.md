@@ -11,7 +11,9 @@ Inventory reports and filing-list exports consume the settled tree on a worker. 
 | Format | Use and validation |
 | --- | --- |
 | Inventory report v1 | Detailed split CSV reports and JSON export manifest. |
-| Scan snapshot TXT, CSV or JSON | Reopen the recorded inventory. TXT requires a completion marker. A sample of existing entries can be checked against live paths. |
+| Saved scan v1 TXT (frozen) | UTF-8 CSV records with the exact 11 fields in tool/Saved_Scan_Template.txt and a required completion marker. No localization or optional Owner on output. Accept legacy localized headers and Owner on input. |
+| Snapshot filing list v1 TSV (frozen) | See tool/Filing_List_Template.tsv. Absolute root, F/D rows with relative source and optional relative target, mandatory end marker. |
+| Legacy scan imports | Reopen the recorded inventory. TXT requires a completion marker. A sample of existing entries can be checked against live paths. |
 | Filing list v3 | UTF-8 TSV with folder name, creation time, volume serial and directory file index. Relative F and D rows can specify an output layout. Footer required. Transfer also reads v1 absolute paths and v2 relative lists. |
 | Recovery selection v1 | UTF-8 TSV with one declared inventory root, exact relative file rows and a footer. Advance to Transfer after matching against the open inventory and confirming the preview. |
 | AI Review Package v1 | Metadata-based suggestions and the complete recorded inventory. Export manifest is the completion marker. |

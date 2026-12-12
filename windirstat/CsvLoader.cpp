@@ -130,6 +130,17 @@ enum : std::uint8_t
     FIELD_COUNT
 };
 
+// Frozen TXT v1 field names. Owner is a legacy input slot only.
+static const std::vector<std::wstring>& SnapshotColumns()
+{
+    static const std::vector<std::wstring> columns{
+        L"Name", L"Files", L"Folders", L"Logical Size", L"Physical Size",
+        L"Attributes", L"Last Change", L"WinDirStat Attributes", L"Index",
+        L"Owner", L"ScanOutcome", L"ScanError"
+    };
+    return columns;
+}
+
 static std::vector<std::wstring> GetScanColumns()
 {
     // Keep localized field names and their order identical across import and export formats.
@@ -154,7 +165,10 @@ static std::array<size_t, FIELD_COUNT> ParseHeaderLine(const std::vector<std::ws
 {
     std::array<size_t, FIELD_COUNT> orderMap;
     orderMap.fill(std::wstring::npos);
-    const auto columns = GetScanColumns();
+    // Older reports used the current UI language and optionally included Owner.
+    const auto columns = std::ranges::all_of(std::views::take(SnapshotColumns(), FIELD_OWNER),
+        [&](const auto& name) { return std::ranges::find(header, name) != header.end(); })
+        ? SnapshotColumns() : GetScanColumns();
     for (const auto [c, name] : std::views::enumerate(header))
     {
         if (const auto it = std::ranges::find(columns, name); it != columns.end())
@@ -369,6 +383,7 @@ static CItem* LoadResultsCsv(std::ifstream& reader, bool requireCompletion)
     for (std::vector<std::wstring_view> fields; std::getline(reader, linebuf); fields.clear())
     {
         if (linebuf.ends_with('\r')) linebuf.pop_back();
+        if (!headerProcessed && linebuf.starts_with("\xef\xbb\xbf")) linebuf.erase(0, 3);
         if (linebuf.empty()) continue;
         if (requireCompletion && linebuf == SnapshotEnd && headerProcessed && !complete)
         {
@@ -720,9 +735,9 @@ bool SaveResults(const std::wstring& path, CItem* rootItem)
 {
     const std::vector<const CItem*> items       = CollectItems(rootItem);
     const auto                      adjustedSizes = ComputeAdjustedSizes(items);
-    const bool includeOwner = COptions::IsColumnVisible(COptions::FileTreeColumnVisibility.Obj(), COL_OWNER);
+    const bool includeOwner = !IsTextSnapshot(path) && COptions::IsColumnVisible(COptions::FileTreeColumnVisibility.Obj(), COL_OWNER);
 
-    auto cols = GetScanColumns();
+    auto cols = IsTextSnapshot(path) ? SnapshotColumns() : GetScanColumns();
     if (!includeOwner) cols.erase(cols.begin() + FIELD_OWNER);
 
     std::ofstream outf = OpenReport(path);

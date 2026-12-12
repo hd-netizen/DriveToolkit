@@ -1,3 +1,10 @@
+Saved_Scan_Template.txt
+
+Open in Start to review a synthetic snapshot. The file contains no real data.
+Preserve the exact UTF-8 header, parent-before-child order and completion marker.
+Use bytes for sizes and UTC for Last Change. Keep the hexadecimal flags and index.
+Use a real scan as the basis for processing. Edit the filing list to choose files.
+
 Filing_List_Template.tsv
 
 1. Make a copy of the template and edit it as UTF-8 tab-separated text.

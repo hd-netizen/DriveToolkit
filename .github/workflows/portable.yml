@@ -185,6 +185,7 @@ jobs:
           Compress-Archive -Path portable-release/* -DestinationPath $name
           $archive = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $name).Path)
           try {
+            if (!$archive.GetEntry('tool/Saved_Scan_Template.txt')) { throw 'Release ZIP is missing the saved scan template' }
             if (!$archive.GetEntry('tool/Filing_List_Template.tsv')) { throw 'Release ZIP is missing the filing-list template' }
           } finally { $archive.Dispose() }
           $hash = (Get-FileHash -LiteralPath $name -Algorithm SHA256).Hash.ToLowerInvariant()

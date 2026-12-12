@@ -15,3 +15,4 @@ Version 2.8 adds a connected-drive overview, timestamped scan snapshots, saved-i
 - 2.9.1 restores the folder node diagram, adds contextual status summaries and keeps the transfer plan and progress in one window.
 
 - 2.11.4 limits idle refreshes, builds preview trees directly from paths, aggregates folder counts once per folder, and refines launcher and tab colours.
+- 2.11.5 freezes saved scan and snapshot filing list formats, decouples TXT headers from display settings and ships both templates.

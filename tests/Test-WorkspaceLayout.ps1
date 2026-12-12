@@ -203,6 +203,23 @@ public static class WorkspaceUi {
     if (!$process.WaitForExit(10000)) { throw 'The scan workspace could not close.' }
     # Keep the generated inventory in the temporary Windows runner profile.
 
+    $example = (Resolve-Path (Join-Path $PSScriptRoot '../tool/Saved_Scan_Template.txt')).Path
+    $schema = '"Name","Files","Folders","Logical Size","Physical Size","Attributes","Last Change","WinDirStat Attributes","Index","ScanOutcome","ScanError"'
+    foreach ($path in @($example, $snapshot, $newScans[0].FullName)) {
+        if ((Get-Content -LiteralPath $path -TotalCount 1) -cne $schema) { throw 'Frozen scan header changed.' }
+    }
+    $process = Start-Process -FilePath $app -ArgumentList ('/loadfrom "{0}"' -f $example) -PassThru
+    Wait-For { $process.MainWindowHandle -ne [IntPtr]::Zero }
+    $window = $process.MainWindowHandle
+    Wait-For { [WorkspaceUi]::IsWindowEnabled([WorkspaceUi]::GetDlgItem($window,33002)) }
+    [void][WorkspaceUi]::PostMessage($window,0x0111,[IntPtr]33002,[WorkspaceUi]::GetDlgItem($window,33002))
+    Wait-For {
+        $exampleList = [WorkspaceUi]::GetDlgItem([WorkspaceUi]::GetDlgItem($window,33024),33202)
+        [WorkspaceUi]::IsWindowVisible($exampleList) -and [int][WorkspaceUi]::Message($exampleList,0x1004,[IntPtr]::Zero,[IntPtr]::Zero) -eq 1
+    }
+    [void][WorkspaceUi]::PostMessage($window,0x0010,[IntPtr]::Zero,[IntPtr]::Zero)
+    if (!$process.WaitForExit(10000)) { throw 'Scan template did not close.' }
+
     $metrics = [ordered]@{}
     $timing = [Diagnostics.Stopwatch]::StartNew()
     $process = Start-Process -FilePath $app -ArgumentList ('/loadfrom "{0}"' -f $snapshot) -PassThru
