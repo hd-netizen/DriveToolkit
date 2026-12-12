@@ -75,9 +75,10 @@ struct TransferOptions
     std::uint64_t sampleSeed = 0;
 };
 
-struct FilingPreview { std::wstring root, paths; };
+struct FilingPreview { std::wstring root, paths; TransferTotals totals; };
 FilingPreview PreviewFilingList(const std::wstring& file, unsigned threshold,
-    unsigned percent = 0, std::uint64_t seed = 0);
+    unsigned percent = 0, std::uint64_t seed = 0, const std::wstring& measureRoot = {},
+    const std::function<bool()>& cancelled = [] { return false; });
 
 struct ExpectedSourceFile
 {

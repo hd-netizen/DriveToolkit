@@ -21,6 +21,7 @@ ShowElevationPrompt=0
 AutoElevate=0
 DarkMode=$([int][bool]$Dark)
 [Transfer]
+LastDestination=$filingDestination
 LastFilingList=$(Join-Path $filingDestination 'previous.tsv')
 [Inventory]
 LastComparisonBaseline=$baseline
@@ -52,6 +53,7 @@ LastComparisonBaseline=$baseline
     foreach ($n in 1..2048) {
         [IO.File]::WriteAllBytes((Join-Path $large ('Entry-{0:D4}.dat' -f $n)), [byte[]]::new(0))
     }
+    [IO.File]::WriteAllBytes((Join-Path $large 'Entry-0001.dat'), [byte[]]::new(2MB))
     $snapshot = Join-Path $fixture 'saved-inventory.txt'
     $snapshotJob = Start-Process -FilePath $app -ArgumentList ('/saveto "{0}" "{1}"' -f $snapshot, $source) -PassThru
     if (!$snapshotJob.WaitForExit(60000)) { $snapshotJob.Kill(); throw 'Snapshot save timed out.' }
@@ -106,7 +108,7 @@ public static class WorkspaceUi {
         return $buffer.ToString()
     }
 
-    function Save-WorkspacePreview([string]$name) {
+    function Save-WorkspacePreview([string]$name, [IntPtr]$window = $script:window) {
         if (!$PreviewDirectory) { return }
         $bitmap = $null
         $graphics = $null
@@ -325,6 +327,30 @@ public static class WorkspaceUi {
     $copyTree = [WorkspaceUi]::GetDlgItem($window,33190)
     Wait-For { [WorkspaceUi]::IsWindowVisible($copyTree) -and [int][WorkspaceUi]::Message($copyTree,0x1105,[IntPtr]::Zero,[IntPtr]::Zero) -ge 2050 }
     Save-WorkspacePreview 'copy-filing-list.png'
+    $runCopy = [WorkspaceUi]::GetDlgItem($window,33020)
+    Wait-For { [WorkspaceUi]::IsWindowEnabled($runCopy) }
+    [void][WorkspaceUi]::PostMessage($window,0x0111,[IntPtr]33020,$runCopy)
+    Wait-For {
+        $popup = [WorkspaceUi]::GetLastActivePopup($window)
+        $popup -ne $window -and [WorkspaceUi]::IsWindowEnabled([WorkspaceUi]::GetDlgItem($popup,1236))
+    }
+    $dialog = [WorkspaceUi]::GetLastActivePopup($window)
+    $plan = Get-ControlText ([WorkspaceUi]::GetDlgItem($dialog,33400))
+    if ($plan -notmatch '2,?048 files' -or $plan -notmatch '2.*MiB') { throw "Wrong confirmation plan $plan" }
+    Save-WorkspacePreview 'copy-confirm.png' $dialog
+    [void][WorkspaceUi]::PostMessage($dialog,0x0111,[IntPtr]1236,[WorkspaceUi]::GetDlgItem($dialog,1236))
+    Wait-For { (Get-ControlText ([WorkspaceUi]::GetDlgItem($dialog,2))) -in 'Stop','Close' }
+    Start-Sleep -Milliseconds 400
+    Save-WorkspacePreview 'copy-progress.png' $dialog
+    for ($wait = 0; $wait -lt 900; ++$wait) {
+        if ((Get-ControlText ([WorkspaceUi]::GetDlgItem($dialog,2))) -eq 'Close') { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if ($wait -eq 900) { throw 'The copy window did not reach completion.' }
+    Save-WorkspacePreview 'copy-finished.png' $dialog
+    [void][WorkspaceUi]::PostMessage($dialog,0x0111,[IntPtr]2,[WorkspaceUi]::GetDlgItem($dialog,2))
+    Wait-For { [WorkspaceUi]::IsWindowEnabled($window) }
+    if (@(Get-ChildItem $filingDestination -Recurse -Filter 'Entry-*.dat').Count -ne 2048) { throw 'Incorrect number of copied files.' }
     [void][WorkspaceUi]::PostMessage($window,0x0111,[IntPtr]33002,$selectStep)
     Wait-For { [WorkspaceUi]::IsWindowVisible($details) }
     [void][WorkspaceUi]::PostMessage($explorer, 0x0111, [IntPtr]33223, $clear)

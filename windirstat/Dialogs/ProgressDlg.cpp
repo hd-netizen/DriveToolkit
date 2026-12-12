@@ -6,6 +6,7 @@
 
 #include "pch.h"
 #include "ProgressDlg.h"
+#include <ctime>
 
 CProgressDlg::CProgressDlg(const ULONGLONG total, const Flags flags, CWnd* pParent,
     std::function<void(CProgressDlg*)> task)
@@ -15,6 +16,96 @@ CProgressDlg::CProgressDlg(const ULONGLONG total, const Flags flags, CWnd* pPare
     , m_total(total)
     , m_flags(flags)
 {
+}
+
+void CProgressDlg::ConfigureCopy(std::wstring source, std::wstring destination, std::wstring method)
+{
+    m_source = std::move(source);
+    m_destination = std::move(destination);
+    m_method = std::move(method);
+}
+
+void CProgressDlg::LayoutCopy()
+{
+    ModifyStyle(WS_BORDER,WS_CAPTION | WS_SYSMENU,SWP_FRAMECHANGED);
+    RECT frame{0,0,ScaleForDpi(606),ScaleForDpi(370)};
+    AdjustWindowRectEx(&frame,GetStyle(),FALSE,::GetWindowLongW(Handle(),GWL_EXSTYLE));
+    SetWindowPos(nullptr,0,0,frame.right-frame.left,frame.bottom-frame.top,SWP_NOMOVE|SWP_NOZORDER);
+    const auto field = [&](int id,int x,int y,int width,const std::wstring& caption,DWORD style) {
+        const auto control = CreateWindowExW(0,WC_STATICW,caption.c_str(),WS_CHILD|WS_VISIBLE|SS_NOPREFIX|style,
+            ScaleForDpi(x),ScaleForDpi(y),ScaleForDpi(width),ScaleForDpi(24),Handle(),
+            reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),GetAppInstance(),nullptr);
+        ::SendMessageW(control,WM_SETFONT,reinterpret_cast<WPARAM>(GetAppFont(Handle())),0);
+    };
+    field(33400,20,17,566,L"Checking the transfer plan…",SS_ENDELLIPSIS);
+    field(33401,20,52,90,L"From",0);
+    field(33402,112,52,474,m_source,SS_PATHELLIPSIS);
+    field(33403,20,80,90,L"To",0);
+    field(33404,112,80,474,m_destination,SS_PATHELLIPSIS);
+    field(33405,20,108,90,L"Method",0);
+    field(33406,112,108,474,m_method,SS_PATHELLIPSIS);
+    field(33407,20,138,566,L"Checking destination space…",SS_ENDELLIPSIS);
+    field(33408,20,267,566,L"",SS_CENTER);
+    field(33409,20,292,566,L"Originals are preserved. Each new copy is verified with SHA-256.",SS_CENTER);
+    const auto place = [&](int id,int x,int y,int w,int h) {
+        ::SetWindowPos(::GetDlgItem(Handle(),id),nullptr,ScaleForDpi(x),ScaleForDpi(y),ScaleForDpi(w),ScaleForDpi(h),
+            SWP_NOZORDER|SWP_NOACTIVATE);
+    };
+    place(IDC_PROGRESS_MESSAGE,20,175,566,23);
+    place(IDC_PROGRESS_BAR,20,201,566,18);
+    place(IDC_TOOLKIT_TRANSFER_OVERALL,20,231,566,24);
+    place(IDC_TOOLKIT_TRANSFER_PAUSE,326,324,126,32);
+    place(IDCANCEL,462,324,124,32);
+    auto start = GetDlgItem(IDC_TOOLKIT_TRANSFER_PAUSE);
+    start.SetText(L"Start copy");
+    start.EnableWindow(false);
+    m_cancelButton.SetText(L"Cancel");
+    DarkMode::AdjustControls(Handle());
+}
+
+bool CProgressDlg::ConfirmCopy(std::wstring plan, std::wstring space)
+{
+    std::unique_lock lock(m_progressMutex);
+    m_plan = std::move(plan);
+    m_space = std::move(space);
+    m_waiting = true;
+    m_transferReady.wait(lock,[this] { return !m_waiting || m_cancelRequested.load(); });
+    return !m_cancelRequested;
+}
+
+void CProgressDlg::FinishCopy(std::wstring result, bool success)
+{
+    m_result = std::move(result);
+    m_success = success;
+}
+
+void CProgressDlg::UpdateCopyClock(ULONGLONG paused, ULONGLONG verified, ULONGLONG bytes, double partial)
+{
+    const auto now = std::time(nullptr);
+    const auto clock = [](std::time_t when) {
+        std::tm local{};
+        if (localtime_s(&local,&when)) return std::wstring(L"—");
+        return std::format(L"{:02}:{:02}:{:02}",local.tm_hour,local.tm_min,local.tm_sec);
+    };
+    const auto elapsed = m_startedAt ? ((paused ? paused : GetTickCount64()) - m_startedAt - m_pausedMs)/1000 : 0;
+    std::wstring finish = paused ? L"Paused" : m_startedAt ? L"Estimating…" : L"—";
+    const double done = static_cast<double>(verified)+partial;
+    if (!paused && elapsed && done > 0 && done < bytes)
+    {
+        const double seconds = std::ceil(elapsed*(bytes-done)/done);
+        if (seconds < 365.0*86400)
+        {
+            const auto end = now+static_cast<std::time_t>(seconds);
+            std::tm local{};
+            if (!localtime_s(&local,&end))
+                finish = std::format(L"{:02}/{:02} {}",local.tm_mon+1,local.tm_mday,clock(end));
+        }
+    }
+    if (m_finished) finish = clock(now);
+    const auto caption = std::format(L"Now  {}      Elapsed  {:02}:{:02}:{:02}      {}  {}",clock(now),
+        elapsed/3600,elapsed/60%60,elapsed%60,m_finished ? L"Ended" : L"Est. finish",finish);
+    auto field = GetDlgItem(33408);
+    if (field.GetText() != caption) field.SetText(caption);
 }
 
 bool CProgressDlg::OnInitDialog()
@@ -32,6 +123,7 @@ bool CProgressDlg::OnInitDialog()
     // Render the initial reading before the worker starts.
     SetText(HasFlag(Flags::Pausable) ? L"Copy and verify" : L"DriveToolkit");
     if (HasFlag(Flags::Pausable)) m_cancelButton.SetText(L"Stop");
+    if (!m_source.empty()) LayoutCopy();
     UpdateDisplay();
 
     // Configure cancel button
@@ -64,6 +156,7 @@ void CProgressDlg::StartWorkerThread()
     {
         // Execute the task, passing the dialog pointer
         m_task(this);
+        m_workerEnded = true;
 
         // Show the last reading before closing the dialog.
         if (!m_cancelRequested)
@@ -105,10 +198,22 @@ void CProgressDlg::OnPause()
     {
         const std::scoped_lock lock(m_progressMutex);
         const auto now = GetTickCount64();
+        if (m_waiting)
+        {
+            if (!m_readyShown || m_cancelRequested) return;
+            m_startedAt = now;
+            m_waiting = false;
+            GetDlgItem(IDC_TOOLKIT_TRANSFER_PAUSE).SetText(L"Pause");
+            m_cancelButton.SetText(L"Stop");
+            m_transferReady.notify_all();
+            return;
+        }
+        if (!m_source.empty() && (!m_startedAt || m_finished)) return;
         paused = m_pauseStarted == 0;
         if (paused) m_pauseStarted = now;
         else
         {
+            m_pausedMs += now - m_pauseStarted;
             if (m_fileStarted) m_fileStarted += now - m_pauseStarted;
             m_pauseStarted = 0;
         }
@@ -150,6 +255,29 @@ void CProgressDlg::UpdateDisplay()
         verified = m_verifiedBytes;
         total = m_total == 0 ? 0 : m_done + m_total + m_queued;
         current = m_done + std::min(m_current.load(), m_total);
+    }
+
+    if (!m_source.empty())
+    {
+        bool ready;
+        {
+            const std::scoped_lock lock(m_progressMutex);
+            ready = m_waiting;
+        }
+        if (ready && !m_readyShown && !m_cancelRequested)
+        {
+            m_readyShown = true;
+            GetDlgItem(33400).SetText(m_plan);
+            GetDlgItem(33407).SetText(m_space);
+            GetDlgItem(IDC_TOOLKIT_TRANSFER_PAUSE).EnableWindow(true);
+        }
+        const double partial = verifying.has_value() ? (current + (*verifying ? double(total) : 0.0))/2 : 0;
+        UpdateCopyClock(paused,verified,bytes,partial);
+        if (!m_startedAt)
+        {
+            m_messageCtrl.SetText(ready ? L"Ready to copy into a new job folder" : L"Reading file sizes…");
+            return;
+        }
     }
 
     // Work without a total shows the generic message over a marquee
@@ -213,6 +341,7 @@ void CProgressDlg::OnTimer(const UINT_PTR nIDEvent)
 
 void CProgressDlg::OnCancel()
 {
+    if (m_finished) return CDialog::OnCancel();
     // Request cancellation
     CWaitCursor wc;
     {
@@ -240,6 +369,22 @@ void CProgressDlg::OnCancel()
 
 void CProgressDlg::OnOK()
 {
+    if (!m_source.empty())
+    {
+        if (m_finished) return CDialog::OnOK();
+        if (!m_workerEnded || m_cancelRequested) return;
+        if (m_result.empty()) return CDialog::OnOK();
+        m_finished = true;
+        ::KillTimer(Handle(),TIMER_ID);
+        UpdateDisplay();
+        m_progressCtrl.SetMarquee(false,0);
+        m_progressCtrl.ModifyStyle(PBS_MARQUEE,0);
+        m_progressCtrl.SetPos(m_success ? 100 : 0);
+        m_messageCtrl.SetText(m_result);
+        GetDlgItem(IDC_TOOLKIT_TRANSFER_PAUSE).ShowWindow(SW_HIDE);
+        m_cancelButton.SetText(L"Close");
+        return;
+    }
     // A modeless dialog can take on work that arrived after its task ended
     if (!m_closed) return CDialog::OnOK();
     if (m_again && !m_cancelRequested && m_again()) return StartWorkerThread();

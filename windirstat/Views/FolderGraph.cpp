@@ -52,7 +52,7 @@ void CFolderGraph::Reset()
 {
     m_outline.clear();
     m_collapsed.clear();
-    m_firstRow = 0;
+
     {
         const std::scoped_lock lock(m_thumbnailMutex);
         m_thumbnailQueue.clear();
@@ -453,7 +453,7 @@ void CFolderGraph::BuildOutline(const CItem* root)
             if (!IsFolder(*child)) continue;
             row.expandable = true;
             if (m_collapsed.contains(row.item)) break;
-            if (pending.size() - start < 100) pending.push_back({child, row.depth + 1});
+            if (pending.size() - start < 100) pending.push_back({child, row.depth + 1, static_cast<int>(m_outline.size())});
             else ++row.omitted;
         }
         std::sort(pending.begin() + start, pending.end(), [](const FolderRow& a, const FolderRow& b) {
@@ -461,81 +461,96 @@ void CFolderGraph::BuildOutline(const CItem* root)
         });
         m_outline.push_back(row);
     }
+    // Use one slot per leaf, centring every parent between its outer children.
+    double leaf = 0;
+    for (auto& row : m_outline | std::views::reverse)
+    {
+        row.level = row.last < 0 ? leaf++ : (row.level + row.last) / 2;
+        if (row.parent < 0) continue;
+        auto& parent = m_outline[row.parent];
+
+        if (parent.last == -1) parent.last = row.level;
+        parent.level = row.level;
+    }
 }
 
 void CFolderGraph::DrawOutline(HDC dc, const CRect& area, const CItem* root)
 {
     if (m_outline.empty()) BuildOutline(root);
-    const int pitch = ScaleForDpi(58), inset = ScaleForDpi(12);
-    const int page = std::max(1, (area.Height() - inset) / pitch);
-    const int count = static_cast<int>(m_outline.size());
-    m_firstRow = std::clamp(m_firstRow, 0, std::max(0, count - page));
-    const auto foreground = DarkMode::Color(DarkMode::ColorRole::WindowText);
-    const auto dark = DarkMode::IsDarkModeActive();
-    const auto subtle = DarkMode::IsHighContrastActive() ? foreground : dark ? RGB(183,201,219) : RGB(68,90,111);
-    const auto fill = DarkMode::IsHighContrastActive() ? DarkMode::Color(DarkMode::ColorRole::Window) :
-        dark ? RGB(39,49,60) : RGB(239,245,251);
-    const CFont title(-ScaleForDpi(15), FW_SEMIBOLD, wds::strFontSegoeUI);
-    const CFont detail(-ScaleForDpi(13), FW_NORMAL, wds::strFontSegoeUI);
-    const int right = area.right - 2 * inset;
-    const int maxIndent = std::max(0, right - ScaleForDpi(385));
-    const int step = ScaleForDpi(22);
-    const CPen link(PS_SOLID, 1, subtle);
-    const GdiObjectSelection pen(dc, &link);
-    for (int i = m_firstRow; i < count && i <= m_firstRow + page; ++i)
+    if (area.IsEmpty()) return;
+    const int pitch = ScaleForDpi(88), step = ScaleForDpi(291);
+    if (m_fit)
     {
-        const auto& row = m_outline[i];
-        const int y = inset + (i - m_firstRow) * pitch;
-        const int x = inset + std::min(row.depth * step, maxIndent);
-        const int h = pitch - ScaleForDpi(6);
-        if (row.depth)
+        m_zoom = 1.0;
+        m_panX = -ScaleForDpi(20);
+        m_panY = static_cast<int>(-m_outline.front().level*pitch) - area.Height()/2;
+        m_fitZoom = 0.25;
+    }
+    const auto px = [&](int value) { return std::max(1,static_cast<int>(ScaleForDpi(value)*m_zoom)); };
+    const int w = px(233), h = px(68), pad = px(12);
+    const bool dark = DarkMode::IsDarkModeActive(), high = DarkMode::IsHighContrastActive();
+    const auto text = DarkMode::Color(DarkMode::ColorRole::WindowText);
+    const auto muted = high ? text : dark ? RGB(192,210,229) : RGB(62,86,108);
+    const auto blue = high ? text : dark ? RGB(115,189,248) : RGB(29,107,171);
+    const CPen edge(PS_SOLID,px(2),high ? text : dark ? RGB(84,126,162) : RGB(146,182,214));
+    const GdiObjectSelection pen(dc,&edge);
+    for (auto& node : m_outline)
+    {
+        const int x = static_cast<int>(node.depth * double(step) * m_zoom)-m_panX;
+        const int y = static_cast<int>(-node.level*pitch*m_zoom)-m_panY;
+        node.box = CRect(x,y-h/2,x+w,y+h/2);
+        if (node.parent < 0 || x < 0 || x-w > area.right) continue;
+        const auto& from = m_outline[node.parent].box;
+        const int bend = (from.right+x)/2, start = (from.top+from.bottom)/2;
+        const POINT curve[] = {{from.right,start},{bend,start},{bend,y},{x,y}};
+        PolyBezier(dc,curve,4);
+    }
+    const CFont title(-px(15),FW_SEMIBOLD,wds::strFontSegoeUI);
+    const CFont detail(-px(13),FW_NORMAL,wds::strFontSegoeUI);
+    const CBrush face(high ? GetSysColor(COLOR_WINDOW) : dark ? RGB(37,48,61) : RGB(243,248,253));
+    const CBrush marker(blue);
+    const GdiObjectSelection brush(dc,&face);
+    for (const auto& node : m_outline)
+    {
+        const auto& box = node.box;
+        if (box.right < 0 || box.left > area.right || box.bottom < 0 || box.top > area.bottom) continue;
+        RoundRect(dc,box.left,box.top,box.right,box.bottom,pad,pad);
+        const auto* item = node.item;
+        auto name = item->IsTypeOrFlag(IT_MYCOMPUTER) ? std::wstring(L"Scanned locations") : item->GetName();
+        if (item->IsScanRoot() && item->IsTypeOrFlag(IT_DIRECTORY))
         {
-            MoveToEx(dc, x - step / 2, y - ScaleForDpi(6), nullptr);
-            LineTo(dc, x - step / 2, y + h / 2);
-            LineTo(dc, x, y + h / 2);
-        }
-        const CRect card(x, y, right, y + h);
-        const CBrush face(fill);
-        FillRect(dc, &card, face);
-        const int textX = x + ScaleForDpi(32);
-        const int textEnd = right - ScaleForDpi(98);
-        auto name = row.item->IsTypeOrFlag(IT_MYCOMPUTER) ? std::wstring(L"Scanned locations") : row.item->GetName();
-        if (row.item->IsScanRoot() && row.item->IsTypeOrFlag(IT_DIRECTORY))
-        {
-            const auto leaf = std::filesystem::path(name).filename().wstring();
+            auto leaf = std::filesystem::path(name).filename().wstring();
             if (!leaf.empty()) name = leaf;
         }
-        const bool closed = m_collapsed.contains(row.item);
-        if (row.depth * step > maxIndent) name = std::format(L"… {}   {}", row.depth, name);
         const UINT flags = DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS;
-        CRect label(textX, y + ScaleForDpi(4), textEnd, y + h/2);
-        CRect stats(textX, y + h/2, right - inset, y + h - ScaleForDpi(3));
-        CRect size(textEnd, label.top, right - inset, label.bottom);
-        CRect arrow(x, y, textX, y + h);
-        SetTextColor(dc, foreground);
+        CRect label(box.left+pad,box.top+px(5),box.right-pad,box.top+px(30));
+        CRect stats(label.left,label.bottom,label.right,box.bottom-px(17));
+        CRect volume(label.left,stats.bottom,label.right,box.bottom-px(2));
         {
-            const GdiObjectSelection font(dc, &title);
-            if (row.expandable) DrawTextW(dc, closed ? L"›" : L"⌄", -1, &arrow, flags | DT_CENTER);
-            DrawTextW(dc, name.c_str(), -1, &label, flags);
+            const GdiObjectSelection font(dc,&title);
+            SetTextColor(dc,text);
+            DrawTextW(dc,name.c_str(),-1,&label,flags);
         }
-        SetTextColor(dc, subtle);
-        const GdiObjectSelection font(dc, &detail);
-        const auto folders = row.item->GetFoldersCount();
-        const auto files = row.item->GetFilesCount();
-        auto summary = std::format(L"{} {}   ·   {} {}", FormatCount(folders), folders == 1 ? L"folder" : L"folders",
-            FormatCount(files), files == 1 ? L"file" : L"files");
-        if (row.omitted) summary += std::format(L"   ·   {} more subfolders", FormatCount(row.omitted));
-        DrawTextW(dc, summary.c_str(), -1, &stats, flags);
-        DrawTextW(dc, FormatBytes(row.item->GetSizeLogical()).c_str(), -1, &size, flags | DT_RIGHT);
-    }
-    if (count > page)
-    {
-        const int track = std::max(1, area.Height() - 2 * inset);
-        const int height = std::min(track, std::max(ScaleForDpi(20), MulDiv(track, page, count)));
-        const int y = inset + MulDiv(track - height, m_firstRow, count - page);
-        const CBrush thumb(subtle);
-        const CRect bar(right + inset / 2, y, right + inset, y + height);
-        FillRect(dc, &bar, thumb);
+        const GdiObjectSelection font(dc,&detail);
+        SetTextColor(dc,muted);
+        const auto folders = item->GetFoldersCount();
+        const auto files = item->GetFilesCount();
+        auto summary = std::format(L"{} {}   ·   {} {}",FormatCount(folders),folders == 1 ? L"folder" : L"folders",
+            FormatCount(files),files == 1 ? L"file" : L"files");
+        DrawTextW(dc,summary.c_str(),-1,&stats,flags);
+        SetTextColor(dc,blue);
+        auto bytes = FormatBytes(item->GetSizeLogical());
+        if (node.omitted) bytes += std::format(L"   ·   {} hidden",FormatCount(node.omitted));
+        DrawTextW(dc,bytes.c_str(),-1,&volume,flags);
+        if (node.expandable)
+        {
+            const int cx = box.right, cy = (box.top+box.bottom)/2, r = px(9);
+            const GdiObjectSelection dot(dc,&marker);
+            Ellipse(dc,cx-r,cy-r,cx+r,cy+r);
+            CRect sign(cx-r,cy-r,cx+r,cy+r);
+            SetTextColor(dc,high ? GetSysColor(COLOR_WINDOW) : dark ? RGB(10,27,44) : RGB(255,255,255));
+            DrawTextW(dc,m_collapsed.contains(item) ? L"+" : L"−",-1,&sign,flags|DT_CENTER);
+        }
     }
 }
 
@@ -780,25 +795,21 @@ void CFolderGraph::OnLButtonDown(UINT keys, CPoint pt)
 {
     if (m_analysis)
     {
-        const int inset = ScaleForDpi(12);
-        const int pitch = ScaleForDpi(58);
-        if (pt.x >= GetClientRect().right - 2*inset)
+        for (const auto& node : m_outline)
         {
-            const int height = GetClientRect().Height();
-            const int page = std::max(1,(height-inset)/pitch);
-            const int track = std::max(1,height-2*inset);
-            m_firstRow = MulDiv(std::clamp(int(pt.y)-inset,0,track),
-                std::max(0,static_cast<int>(m_outline.size())-page),track);
+            auto box = node.box;
+            box.right += static_cast<int>(ScaleForDpi(10)*m_zoom);
+            if (!node.expandable || !box.Contains(pt)) continue;
+            if (!m_collapsed.erase(node.item)) m_collapsed.insert(node.item);
+            m_outline.clear();
             Invalidate(false);
             return;
         }
-        if (pt.y < inset || (pt.y - inset) % pitch >= pitch - ScaleForDpi(6)) return;
-        const auto index = m_firstRow + (pt.y - inset) / pitch;
-        if (index >= static_cast<int>(m_outline.size()) || !m_outline[index].expandable) return;
-        auto* folder = m_outline[index].item;
-        if (!m_collapsed.erase(folder)) m_collapsed.insert(folder);
-        m_outline.clear();
-        Invalidate(false);
+        m_moved = m_boxSelecting = false;
+        m_dragPath.clear();
+        m_dragStart = pt;
+        m_dragOrigin = CPoint(m_panX,m_panY);
+        ::SetCapture(Handle());
         return;
     }
     if (!Scope()) return;
@@ -958,13 +969,6 @@ void CFolderGraph::SaveNote()
 
 bool CFolderGraph::OnMouseWheel(UINT keys, short delta, CPoint screen)
 {
-    if (m_analysis)
-    {
-        const int amount = std::max(1, std::abs(int(delta)) * 3 / WHEEL_DELTA);
-        m_firstRow = std::max(0, m_firstRow + (delta > 0 ? -amount : amount));
-        Invalidate(false);
-        return true;
-    }
     const auto point = ToClient(screen);
     if (m_photoMode && !(keys & MK_CONTROL))
     {
@@ -977,7 +981,7 @@ bool CFolderGraph::OnMouseWheel(UINT keys, short delta, CPoint screen)
             return true;
         }
     }
-    const auto next = std::clamp(m_zoom * std::pow(1.2, delta / 120.0), std::min(0.01, m_fitZoom), 5.0);
+    const auto next = std::clamp(m_zoom * std::pow(1.2, delta / 120.0), m_analysis ? 0.35 : std::min(0.01, m_fitZoom), 5.0);
     m_fit = false;
     const auto area = GetClientRect();
     const CPoint anchor = delta < 0 ? CPoint(area.Width() / 2, area.Height() / 2) : point;

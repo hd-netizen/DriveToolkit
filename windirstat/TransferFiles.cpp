@@ -1030,7 +1030,8 @@ void ReadJobLine(std::istream& file, std::string& line, std::string_view name)
 }
 }
 
-FilingPreview PreviewFilingList(const std::wstring& file, unsigned threshold, unsigned percent, std::uint64_t seed)
+FilingPreview PreviewFilingList(const std::wstring& file, unsigned threshold, unsigned percent, std::uint64_t seed,
+    const std::wstring& measureRoot, const std::function<bool()>& cancelled)
 {
     FilingPreview result;
     std::ifstream stream(fs::path(file), std::ios::binary);
@@ -1042,15 +1043,47 @@ FilingPreview PreviewFilingList(const std::wstring& file, unsigned threshold, un
     {
         if (threshold || percent) Error(ERROR_NOT_SUPPORTED, "Sampling and flattening require a relative filing list");
         while (ReadListLine(stream,line) && line != FilingListFooter)
+        {
             result.paths += DecodeLine(line) + L"\r\n";
+            ++result.totals.plannedFiles;
+            ++result.totals.unknownSizes;
+        }
         return result;
     }
     if (header != SnapshotFilingListHeader && header != IdentityFilingListHeader && header != RelativeFilingListHeader)
         Error(ERROR_INVALID_DATA);
     if (!ReadListLine(stream,line) || !line.starts_with("root\t")) Error(ERROR_INVALID_DATA);
     if (header == SnapshotFilingListHeader) result.root = DecodeLine(std::string_view(line).substr(5));
-    for (const auto& entry : LayoutEntries(stream, threshold, percent, seed, [] { return false; }))
+    const auto entries = LayoutEntries(stream, threshold, percent, seed, cancelled);
+    for (const auto& entry : entries)
+    {
+        if (cancelled()) return {};
         result.paths += entry.layout + (entry.directory ? L"\\\r\n" : L"\r\n");
+        if (!entry.directory) ++result.totals.plannedFiles;
+    }
+    if (!measureRoot.empty())
+    {
+        const auto root = LongPath(measureRoot);
+        const auto rootPins = OpenTransferFolder(measureRoot,"source");
+        const auto scope = Canonical(rootPins.back());
+        for (const auto& entry : entries)
+        {
+            if (cancelled()) return {};
+            if (entry.directory) continue;
+            try
+            {
+                const auto input = root / entry.source;
+                const auto pins = PinDirectories(input.parent_path());
+                if (!WithinPath(Canonical(pins.back()),scope,false)) Error(ERROR_BAD_PATHNAME);
+                WIN32_FILE_ATTRIBUTE_DATA data{};
+                if (!GetFileAttributesExW(input.c_str(),GetFileExInfoStandard,&data) ||
+                    (data.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) Error(ERROR_INVALID_DATA);
+                const auto bytes = (static_cast<std::uint64_t>(data.nFileSizeHigh)<<32) | data.nFileSizeLow;
+                result.totals.bytes += std::min(bytes,UINT64_MAX-result.totals.bytes);
+            }
+            catch (const std::system_error&) { ++result.totals.unknownSizes; }
+        }
+    }
     return result;
 }
 

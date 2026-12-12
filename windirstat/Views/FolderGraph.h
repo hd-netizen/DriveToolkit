@@ -56,13 +56,16 @@ private:
     {
         const CItem* item;
         int depth;
+        int parent = -1;
+        double level = 0, last = -1;
+        CRect box;
         bool expandable = false;
         size_t omitted = 0;
     };
     bool m_analysis = false;
     std::vector<FolderRow> m_outline;
     std::unordered_set<const CItem*> m_collapsed;
-    int m_firstRow = 0;
+
     void BuildOutline(const CItem* root);
     void DrawOutline(HDC dc, const CRect& area, const CItem* root);
 

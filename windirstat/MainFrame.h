@@ -264,6 +264,9 @@ public:
     bool m_photoWorkspace = false;
     unsigned m_flattenThreshold = 0;
     void RefreshCopyPreview();
+    std::map<HTREEITEM,std::wstring> m_copyDetails;
+    std::wstring m_copyStatus, m_driveStatus;
+    MessageResult OnNotify(WPARAM wParam, LPARAM lParam) override;
     bool m_copyPreviewReady = false;
     std::uint64_t m_sampleSeed = 0;
     unsigned m_randomPercent = 0;

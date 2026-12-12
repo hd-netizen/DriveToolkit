@@ -25,7 +25,9 @@ public:
     CItem* Folder() const { return m_mainFolder; }
     void RefreshSelection();
     bool Reviewing() const { return m_reviewing; }
-    void PopulatePreview(HWND tree, const std::vector<std::filesystem::path>& paths, const wchar_t* emptyText) const;
+    void PopulatePreview(HWND tree, const std::vector<std::filesystem::path>& paths, const wchar_t* emptyText,
+        std::map<HTREEITEM,std::wstring>* details = nullptr) const;
+    std::wstring StatusSummary() const;
     static std::span<const RouteEntry> Routes();
 
 private:

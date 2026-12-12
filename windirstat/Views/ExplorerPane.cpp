@@ -1394,8 +1394,11 @@ void CExplorerPane::LoadBasket()
     ShowSelection();
 }
 
-void CExplorerPane::PopulatePreview(HWND tree, const std::vector<std::filesystem::path>& paths, const wchar_t* emptyText) const
+void CExplorerPane::PopulatePreview(HWND tree, const std::vector<std::filesystem::path>& paths, const wchar_t* emptyText,
+    std::map<HTREEITEM,std::wstring>* details) const
 {
+    if (details) details->clear();
+    std::map<HTREEITEM,std::pair<size_t,size_t>> counts;
     const bool visible = (::GetWindowLongPtrW(tree,GWL_STYLE) & WS_VISIBLE) != 0;
     if (visible) ::SendMessageW(tree,WM_SETREDRAW,FALSE,0);
     TreeView_DeleteAllItems(tree);
@@ -1425,14 +1428,34 @@ void CExplorerPane::PopulatePreview(HWND tree, const std::vector<std::filesystem
                 const auto ext = part.extension().wstring();
                 const bool photo = std::ranges::any_of(std::array{L".jpg",L".jpeg",L".png",L".webp",L".heic",L".gif",L".bmp",L".tif"},
                     [&](const auto* value) { return _wcsicmp(ext.c_str(),value) == 0; });
-                insert(parent,part.native(),photo ? 2 : 1);
+                const auto file = insert(parent,part.native(),photo ? 2 : 1);
+                if (details)
+                {
+                    auto type = ext.empty() ? std::wstring(L"File") : ext.substr(1);
+                    if (!ext.empty()) for (auto& c : type) c = static_cast<wchar_t>(towupper(c));
+                    (*details)[file] = std::move(type);
+                    for (auto node = parent; node && node != TVI_ROOT; node = TreeView_GetParent(tree,node))
+                        ++counts[node].first;
+                }
                 break;
             }
             auto [it,created] = folders.try_emplace(key);
-            if (created) it->second = insert(parent,part.native(),0);
+            if (created)
+            {
+                it->second = insert(parent,part.native(),0);
+                if (details)
+                {
+                    counts.try_emplace(it->second);
+                    for (auto node = parent; node && node != TVI_ROOT; node = TreeView_GetParent(tree,node))
+                        ++counts[node].second;
+                }
+            }
             parent = it->second;
         }
     }
+    if (details) for (const auto& [node,total] : counts)
+        (*details)[node] = std::format(L"{} {} · {} {}", FormatCount(total.first),total.first == 1 ? L"file" : L"files",
+            FormatCount(total.second),total.second == 1 ? L"folder" : L"folders");
     for (const auto& [path,node] : folders)
         if (paths.size() <= 500 || !path.has_parent_path()) TreeView_Expand(tree,node,TVE_EXPAND);
     TreeView_SelectSetFirstVisible(tree,TreeView_GetRoot(tree));
@@ -1505,6 +1528,11 @@ LRESULT CALLBACK CExplorerPane::HeaderClick(HWND window, UINT msg, WPARAM wp, LP
         }
     }
     return DefSubclassProc(window,msg,wp,lp);
+}
+
+std::wstring CExplorerPane::StatusSummary() const
+{
+    return Text(m_summary);
 }
 
 void CExplorerPane::RefreshSelection()

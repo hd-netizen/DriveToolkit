@@ -444,6 +444,9 @@ void CMainFrame::SelectWorkspace(UINT page)
     {
         m_filingList = COptions::LastFilingList.Obj();
         m_transferSource = COptions::LastFilingRoot.Obj();
+    }
+    if (page == Transfer && m_transferTarget.empty())
+    {
         m_transferTarget = COptions::LastTransferDestination.Obj();
     }
     m_photoWorkspace = false;
@@ -1349,6 +1352,34 @@ void CMainFrame::RunMultiDestinationTransfer()
     ShowMessageBox(Handle(), summary, L"Multi-destination copy results", MB_OK | (error.empty() ? MB_ICONINFORMATION : MB_ICONERROR));
 }
 
+MessageResult CMainFrame::OnNotify(WPARAM wp, LPARAM lp)
+{
+    const auto* info = reinterpret_cast<const NMHDR*>(lp);
+    if (!info || info->code != NM_CUSTOMDRAW || info->hwndFrom != m_copyPreview.Handle())
+        return CFrameWnd::OnNotify(wp,lp);
+    const auto& draw = *reinterpret_cast<const NMCUSTOMDRAW*>(lp);
+    if (draw.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
+    if (draw.dwDrawStage == CDDS_ITEMPREPAINT) return CDRF_NOTIFYPOSTPAINT;
+    if (draw.dwDrawStage != CDDS_ITEMPOSTPAINT) return CDRF_DODEFAULT;
+    const auto it = m_copyDetails.find(reinterpret_cast<HTREEITEM>(draw.dwItemSpec));
+    if (it == m_copyDetails.end()) return CDRF_DODEFAULT;
+    const auto dc = draw.hdc;
+    const auto saved = SaveDC(dc);
+    RECT box{};
+    ::GetClientRect(info->hwndFrom,&box);
+    box.top = draw.rc.top;
+    box.bottom = draw.rc.bottom;
+    box.left = std::max<LONG>(box.right/2,box.right-ScaleForDpi(182));
+    const CBrush face(Surface(true));
+    FillRect(dc,&box,face);
+    box.right -= ScaleForDpi(8);
+    SetTextColor(dc,DarkMode::Color(DarkMode::ColorRole::WindowText));
+    SetBkMode(dc,TRANSPARENT);
+    DrawTextW(dc,it->second.c_str(),-1,&box,DT_RIGHT|DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);
+    RestoreDC(dc,saved);
+    return CDRF_DODEFAULT;
+}
+
 void CMainFrame::RefreshCopyPreview()
 {
     m_copyPreviewReady = false;
@@ -1368,7 +1399,8 @@ void CMainFrame::RefreshCopyPreview()
     }
     m_copyPreviewReady = error.empty() && !paths.empty();
     m_explorer.PopulatePreview(m_copyPreview.Handle(),paths,!error.empty() ? error.c_str() :
-        m_filingList.empty() ? L"Choose a filing list to preview its files." : L"No files selected.");
+        m_filingList.empty() ? L"Choose a filing list to preview its files." : L"No files selected.",&m_copyDetails);
+    m_copyStatus = m_copyPreviewReady ? FormatCount(preview.totals.plannedFiles) + L" files listed" : L"No files ready";
     m_layoutButton.active = m_flattenThreshold == 0;
     m_expandLayer.active = m_flattenThreshold == 1;
     m_collapseLayer.active = m_flattenThreshold == 3;
@@ -1385,24 +1417,9 @@ void CMainFrame::RunTransfer(bool verifyOnly, const std::wstring& resumeJob)
     const auto& source = fromFilingList ? m_filingList : folder;
     const auto method = resuming ? L"Resume job: " + resumeJob : fromFilingList ? L"Filing list: " + m_filingList :
         m_randomPercent ? std::format(L"Random sampling, about {}%", m_randomPercent) : L"Copy all";
-    auto confirm = std::format(L"Source folder: {}\nMethod: {}\nDestination: {}\n\n{}", folder, method, destination,
-        resuming ? L"Resume this job and reverify existing output with SHA-256?" :
-        L"Copy into a new folder here and verify files with SHA-256?");
-    if (fromFilingList && m_randomPercent)
-        confirm += std::format(L"\nSample: approximately {}% of listed files", m_randomPercent);
-    if (fromFilingList && m_flattenThreshold)
-        confirm += std::format(L"\nFlatten folders with up to {} selected files", m_flattenThreshold);
-    if (!verifyOnly)
-    {
-        ULARGE_INTEGER available{}, capacity{};
-        bool spaceKnown = false;
-        CProgressDlg(0, CProgressDlg::Flags::None, this, [&](auto*)
-        { spaceKnown = GetDiskFreeSpaceExW(destination.c_str(), &available, &capacity, nullptr) != FALSE; }).ShowModal();
-        if (spaceKnown) confirm += std::format(L"\n\nDestination: {} free of {}.", FormatBytes(available.QuadPart), FormatBytes(capacity.QuadPart));
-        else confirm += L"\n\nDestination free space could not be read; the copy engine will check again.";
-        confirm += L"\nThe engine checks the transfer plan and available capacity before copying. Original files are preserved.";
-        if (ShowMessageBox(Handle(), confirm, L"Confirm verified copy", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) return;
-    }
+    auto description = fromFilingList ? std::filesystem::path(m_filingList).filename().wstring() : method;
+    if (fromFilingList && m_randomPercent) description = std::format(L"{}% sample · {}",m_randomPercent,description);
+    if (fromFilingList && m_flattenThreshold) description = std::format(L"Flatten ≤ {} · {}",m_flattenThreshold,description);
     std::wstring reconciliation;
     if (verifyOnly)
     {
@@ -1412,9 +1429,27 @@ void CMainFrame::RunTransfer(bool verifyOnly, const std::wstring& resumeJob)
     }
     DriveToolkit::TransferResult report;
     std::wstring error;
-    CProgressDlg(0, CProgressDlg::Flags::Pausable, this, [&](auto* progress)
+    CProgressDlg copy(0, CProgressDlg::Flags::Pausable, this, [&](auto* progress)
     {
         try {
+            if (!verifyOnly)
+            {
+                std::wstring plan = resuming ? L"Resume and reverify the saved job" : L"Copy and verify the selected folder";
+                if (fromFilingList)
+                {
+                    const auto preview = DriveToolkit::PreviewFilingList(source,m_flattenThreshold,m_randomPercent,
+                        m_sampleSeed,folder,[progress] { return progress->IsCancelled(); });
+                    if (progress->IsCancelled()) return;
+                    const auto& totals = preview.totals;
+                    plan = std::format(L"{} files    ·    {}",FormatCount(totals.plannedFiles),FormatBytes(totals.bytes));
+                    if (totals.unknownSizes) plan += std::format(L" known    ·    {} sizes unavailable",FormatCount(totals.unknownSizes));
+                }
+                ULARGE_INTEGER available{}, capacity{};
+                const auto space = GetDiskFreeSpaceExW(destination.c_str(), &available, &capacity, nullptr) ?
+                    std::format(L"Destination    {} free of {}",FormatBytes(available.QuadPart),FormatBytes(capacity.QuadPart)) :
+                    std::wstring(L"Free space unavailable. Capacity will be checked during planning.");
+                if (!progress->ConfirmCopy(plan,space)) return;
+            }
             report = DriveToolkit::CopySelection(source, destination, fromFilingList,
                 [progress] { return progress->TransferCheckpoint(); },
                 [progress](bool verifying, std::uint64_t done, std::uint64_t size)
@@ -1422,9 +1457,16 @@ void CMainFrame::RunTransfer(bool verifyOnly, const std::wstring& resumeJob)
                 {fromFilingList ? folder : std::wstring{}, resuming ? 0u : m_randomPercent, nullptr, verifyOnly, reconciliation, resumeJob,
                     [progress](const DriveToolkit::TransferTotals& totals)
                     { progress->SetTransferOverall(totals.scannedFiles, totals.plannedFiles, totals.bytes, totals.verifiedBytes); }, m_flattenThreshold, m_sampleSeed});
+            if (!verifyOnly)
+                progress->FinishCopy(std::format(L"{} copied and verified   ·   {} failed   ·   {} unverified",
+                    FormatCount(report.copied),FormatCount(report.failed),FormatCount(report.unverified)),
+                    !report.failed && !report.unverified && !report.capacityBlocked && !report.cancelled);
         }
         catch (const std::exception& failure) { error = Localization::ConvertToWideString(failure.what()); }
-    }).ShowModal();
+    });
+    if (!verifyOnly) copy.ConfigureCopy(folder,destination,description);
+    copy.ShowModal();
+    if (!verifyOnly && !copy.CopyStarted() && error.empty()) return;
 
     const auto summary = error.empty() ? std::format(
         L"Copied {}    Failed {}    Already verified {}    Unverified {}{}\r\n{}",
@@ -1487,6 +1529,8 @@ void CMainFrame::RunTransfer(bool verifyOnly, const std::wstring& resumeJob)
         text += L"\n\nThe retry list could not be completed.";
     if (!logged) text += L"\n\nCould not write the portable log.";
     RefreshWorkspace();
+    if (logged && !report.failed && !report.cancelled && !report.capacityBlocked && !report.unverified &&
+        report.receiptComplete && report.historyComplete) return;
     ShowMessageBox(Handle(), text, L"Copy results", MB_OK | (report.failed || report.cancelled || report.capacityBlocked || report.unverified ? MB_ICONWARNING : MB_ICONINFORMATION));
 }
 
@@ -1708,6 +1752,7 @@ void CMainFrame::OnWorkspacePaint()
                 return result;
             });
         }
+        m_driveStatus = std::format(L"{} connected drives", FormatCount(volumes.size()));
         const int columns = right-x >= ScaleForDpi(560) ? 2 : 1;
         const int width = std::min(ScaleForDpi(410),(right-x-gap*(columns-1))/columns);
         const int height = ScaleForDpi(86);
@@ -1832,70 +1877,38 @@ void CMainFrame::MoveFocus(const LOGICAL_FOCUS logicalFocus)
 
 void CMainFrame::UpdatePaneText()
 {
-    const auto focus = GetLogicalFocus();
     const auto* model = CWinDirStatModel::Get();
-    std::wstring fileSelectionText = model->IsScanRunning() ? L"" :
-        model->IsScanSettled() ? L"Scan complete" : L"Ready";
-    ULONGLONG size = MAXULONGLONG;
-    bool logicalSize = COptions::TreeMapUseLogical;
-
-    // Allow the active visualization to override the selection text while hovered
-    if (const auto hoverInfo = GetActiveVisualization()->GetHoverInfo(); !hoverInfo.path.empty())
+    const auto* root = model->IsScanSettled() ? model->GetRootItem() : nullptr;
+    std::wstring status, summary;
+    switch (m_workspacePage)
     {
-        fileSelectionText = hoverInfo.path;
-        size = hoverInfo.size;
-        logicalSize |= hoverInfo.logicalSize;
+    case Start:
+        status = L"Choose a drive or open a saved scan";
+        summary = m_driveStatus;
+        break;
+    case Analyzer:
+        status = model->IsScanRunning() ? L"Scanning…" : root ? L"Drag to pan   ·   Scroll to zoom   ·   Click a folder to collapse or expand" : L"Ready to scan";
+        if (root) summary = std::format(L"{} folders · {} files · {}",FormatCount(root->GetFoldersCount()),
+            FormatCount(root->GetFilesCount()),FormatBytes(root->GetSizeLogical()));
+        break;
+    case Explorer:
+        status = L"Saved scan";
+        summary = m_explorer.StatusSummary();
+        break;
+    case Transfer:
+        status = !m_copyPreviewReady ? L"Choose a filing list" : m_transferSource.empty() ? L"Choose a source" :
+            m_transferTarget.empty() ? L"Choose a destination" : L"Ready to review copy";
+        summary = m_copyStatus;
+        break;
+    case Audit:
+        status = m_photoWorkspace && !m_comparePhotos ? L"Scroll over a folder to set its sample percentage" : m_beforeLabel;
+        if (!m_photoWorkspace || m_comparePhotos) summary = m_afterLabel;
+        break;
     }
-
-    // Only get the data if the scan model is not actively updating
-    else if (CWinDirStatModel::Get()->IsScanSettled())
-    {
-        if (focus != LF_EXTLIST)
-        {
-            const auto& items = CWinDirStatModel::Get()->GetAllSelected();
-            logicalSize |= std::ranges::any_of(items, [](const CItem* item) { return !item->HasSizePhysical(); });
-            if (items.size() == 1)
-            {
-                // If single item selected, show full path
-                const auto path = items.front()->GetPath();
-                if (!path.empty()) fileSelectionText = path;
-            }
-            else if (items.size() > 1)
-            {
-                // If multiple items are selected, show the statistics of selected items, files, and folders
-                ULONGLONG totalFiles = 0;
-                ULONGLONG totalFolders = 0;
-                for (const auto& item : items)
-                {
-                    if (item->IsTypeOrFlag(IT_FILE)) totalFiles++;
-                    if (item->IsTypeOrFlag(IT_DIRECTORY)) totalFolders++;
-                    totalFiles += item->GetFilesCount();
-                    totalFolders += item->GetFoldersCount();
-                }
-                fileSelectionText = Localization::Format(IDS_ITEMSs_SELECTED_FILESs_FOLDERSs,
-                    FormatCount(items.size()), FormatCount(totalFiles), FormatCount(totalFolders));
-            }
-
-            for (size = 0; const auto& item : items)
-            {
-                size += logicalSize ? item->GetSizeLogical() : item->GetSizePhysical();
-            }
-
-        }
-        else if (fileSelectionText.empty())
-        {
-            fileSelectionText = wds::chrStar + CWinDirStatModel::Get()->GetHighlightExtension();
-        }
-    }
-
-    // Update selected size
     CClientDC dc(this);
-    const GdiObjectSelection selectFont(&dc, GetAppFont(m_hWnd));
-    SetStatusPaneText(dc, CStatusBar::PaneId::Idle, fileSelectionText);
-    SetStatusPaneText(dc, CStatusBar::PaneId::Size, (size == MAXULONGLONG) ? wds::strEmpty :
-        std::format(L"{}: \u2211 {}", Localization::Lookup(logicalSize ?
-            IDS_COL_SIZE_LOGICAL : IDS_COL_SIZE_PHYSICAL), FormatBytes(size)), 175);
-
+    const GdiObjectSelection selectFont(&dc,GetAppFont(m_hWnd));
+    SetStatusPaneText(dc,CStatusBar::PaneId::Idle,status);
+    SetStatusPaneText(dc,CStatusBar::PaneId::Size,summary,100);
     LayoutProgress();
 }
 
