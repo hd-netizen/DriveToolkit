@@ -19,6 +19,8 @@ for path in root.rglob("*"):
         # Only the identity-checked, exclusively created PDF scratch cleanup is permitted.
         if path.name == "PdfTools.h" and line.strip() == "SetFileInformationByHandle(file.value,FileDispositionInfo,&disposition,sizeof(disposition)); // PDF_OWNED_SCRATCH_ONLY":
             continue
+        if path.name == "TransferFiles.cpp" and line.strip() == "return SetFileInformationByHandle(file,FileDispositionInfo,&disposition,sizeof(disposition))!=FALSE; // COPY_OWNED_STATE_ONLY":
+            continue
         if match := forbidden.search(line) or (path.name != "resource.h" and cleanup_command.search(line)):
             failures.append(f"{path.relative_to(root)}:{line_number}: {match.group()}")
 

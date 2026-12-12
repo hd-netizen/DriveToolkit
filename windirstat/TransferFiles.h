@@ -54,6 +54,8 @@ struct TransferResult
     bool capacityBlocked = false;
     TransferTotals totals;
     std::uint64_t historyLoadMilliseconds = 0;
+    std::wstring copiedFilingListPath;
+    bool finalized = false, cleanupComplete = false;
 };
 
 struct PlannedCopy
@@ -73,12 +75,14 @@ struct TransferOptions
     std::function<void(const TransferTotals&)> overall;
     unsigned flattenThreshold = 0;
     std::uint64_t sampleSeed = 0;
+    bool adoptLayout = true;
+    bool cleanCompletedJob = false;
 };
 
 struct FilingPreview { std::wstring root, paths; TransferTotals totals; };
 FilingPreview PreviewFilingList(const std::wstring& file, unsigned threshold,
     unsigned percent = 0, std::uint64_t seed = 0, const std::wstring& measureRoot = {},
-    const std::function<bool()>& cancelled = [] { return false; });
+    const std::function<bool()>& cancelled = [] { return false; }, bool adoptLayout = true);
 
 struct ExpectedSourceFile
 {
@@ -108,10 +112,12 @@ struct TransferDestinationResult
 
 std::vector<TransferDestinationResult> CopyFilingListToDestinations(const std::wstring& list, const std::wstring& sourceRoot,
     const std::vector<std::wstring>& destinations, const std::function<bool()>& cancelled,
-    const TransferProgress& progress = {}, const std::function<void(const TransferTotals&)>& overall = {});
+    const TransferProgress& progress = {}, const std::function<void(const TransferTotals&)>& overall = {},
+    bool adoptLayout = true, bool cleanCompletedJob = false, unsigned flattenThreshold = 0, unsigned randomPercent = 0, std::uint64_t seed = 0);
 
 void WriteRelativeFilingList(const std::wstring& root, const std::wstring& output,
     const std::vector<PlannedCopy>& entries, const std::function<bool()>& cancelled, bool snapshot = false);
+void WriteFilingListTemplate(const std::wstring& root, const std::wstring& output);
 bool IsFilingListPath(std::wstring_view path);
 std::string EncodeFilingPath(std::wstring_view path);
 TransferResult CopySelection(const std::wstring& source, const std::wstring& destination,

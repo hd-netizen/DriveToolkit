@@ -497,6 +497,45 @@ void CheckTransfer(const std::wstring& fixture)
         const auto conflicted = copy(conflict);
         Require(conflicted.copied == 1 && conflicted.failed == 1, "case-insensitive destination collision reported");
     });
+    Test("clean copy publishes one manifest and honors optional layout choice", [&]
+    {
+        const auto destination=target/L"clean-layout";
+        fs::create_directory(destination);
+        const auto list=base/L"optional-layout.tsv", tpl=base/L"template.tsv";
+        DriveToolkit::WriteFilingListTemplate(source.wstring(),tpl.wstring());
+        Require(DriveToolkit::PreviewFilingList(tpl.wstring(),0).totals.plannedFiles==0,"template examples are comments");
+        DriveToolkit::WriteRelativeFilingList(source.wstring(),list.wstring(),
+            {{chosen.wstring(),L"Archive\\renamed.txt"},{(source/L"empty").wstring(),L"Archive\\empty",true}},[]{return false;});
+        auto preview=DriveToolkit::PreviewFilingList(list.wstring(),0,0,0,{},[]{return false;},false);
+        Require(preview.paths.find(L"Archive")==preview.paths.npos&&preview.paths.find(L"sub\\")!=preview.paths.npos,"ignore custom layout in preview");
+        const auto copied=DriveToolkit::CopySelection(list.wstring(),destination.wstring(),true,[]{return false;},{},
+            {.sourceScope=source.wstring(),.adoptLayout=true,.cleanCompletedJob=true});
+        const auto job=fs::path(copied.outputFolder);
+        Require(copied.copied==1&&copied.finalized&&copied.cleanupComplete&&fs::exists(job/L"Copied-filing-list.tsv"),"completed copy consolidates records");
+        Require(!fs::exists(job/L".DriveToolkit-state")&&fs::is_directory(job/L"Archive"/L"empty")&&
+            ReadBytes((job/L"Archive"/L"renamed.txt").wstring())==bytes,"clean output preserves custom layout and bytes");
+        size_t top=0;for(const auto& entry:fs::directory_iterator(job)) { (void)entry;++top; }
+        Require(top==2,"only copied folder and manifest at job root");
+        const auto repeated=DriveToolkit::CopySelection(list.wstring(),destination.wstring(),true,[]{return false;},{},
+            {.sourceScope=source.wstring(),.adoptLayout=true,.cleanCompletedJob=true});
+        Require(repeated.alreadyCopied==1&&repeated.copied==0&&repeated.finalized,"consolidated manifest supports verified deduplication");
+        const auto original=DriveToolkit::CopySelection(list.wstring(),destination.wstring(),true,[]{return false;},{},
+            {.sourceScope=source.wstring(),.adoptLayout=false,.cleanCompletedJob=true});
+        Require(original.copied==1&&original.finalized&&fs::exists(fs::path(original.outputFolder)/L"sub"/chosen.filename()),"ignore list layout in execution");
+        Require(ReadBytes(chosen.wstring())==bytes,"source remains unchanged");
+    });
+    Test("interrupted clean job retains state and successful resume finalizes", [&]
+    {
+        const auto destination=target/L"clean-resume";fs::create_directory(destination);
+        bool stop=false;
+        const auto first=DriveToolkit::CopySelection(source.wstring(),destination.wstring(),false,[&]{return stop;},
+            [&](bool,auto,auto){stop=true;},{.cleanCompletedJob=true});
+        const auto job=fs::path(first.outputFolder);
+        Require(first.cancelled&&!first.finalized&&fs::exists(job/L".DriveToolkit-state"/L"Job.tsv"),"cancel retains recovery state");
+        const auto done=DriveToolkit::CopySelection(source.wstring(),destination.wstring(),false,[]{return false;},{},
+            {.resumeJob=first.outputFolder,.cleanCompletedJob=true});
+        Require(done.failed==0&&done.finalized&&done.cleanupComplete&&!fs::exists(job/L".DriveToolkit-state"),"resume finalizes and removes interrupted scratch");
+    });
     Test("sample plan survives cancellation and can be imported", [&]
     {
         const auto destination = target / L"sample-plan";

@@ -479,11 +479,13 @@ void CMainFrame::LayoutClient(const CRect& client)
         put(m_extraButton, x + col + gap, top + ScaleForDpi(145), col, true);
         put(m_importButton, x + 2*(col + gap), top + ScaleForDpi(145), col, true);
         put(m_exportButton, right - col, top + ScaleForDpi(56), col, true);
+        put(m_quickButton, right - 2*col-gap, top + ScaleForDpi(56), col, true);
         const int side = right-sideWidth;
-        put(m_layoutButton, side, top + ScaleForDpi(225), sideWidth, true);
-        put(m_expandLayer, side, top + ScaleForDpi(269), sideWidth, true);
-        put(m_collapseLayer, side, top + ScaleForDpi(313), sideWidth, true);
-        put(m_copyButton, side, std::max(top + ScaleForDpi(360),int(client.bottom)-pad-row), sideWidth, true);
+        put(m_fitGraph, side, top + ScaleForDpi(225), sideWidth, true);
+        put(m_layoutButton, side, top + ScaleForDpi(261), sideWidth, true);
+        put(m_expandLayer, side, top + ScaleForDpi(297), sideWidth, true);
+        put(m_collapseLayer, side, top + ScaleForDpi(333), sideWidth, true);
+        put(m_copyButton, side, std::max(top + ScaleForDpi(374),int(client.bottom)-pad-row), sideWidth, true);
     }
     m_copyPreview.SetWindowPos(nullptr, x, top+ScaleForDpi(225), std::max(1,available-sideWidth-gap),
         std::max(1,int(client.bottom)-top-ScaleForDpi(245)), position | (copy ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
@@ -574,7 +576,7 @@ void CMainFrame::ShowQuickActions()
         {
             if (m_transferSource.empty() || m_transferTarget.empty())
                 ShowMessageBox(Handle(), L"Choose the original source and destination first.", L"Resume copy", MB_OK | MB_ICONINFORMATION);
-            else RunTransfer(false, std::filesystem::path(history).parent_path().wstring());
+            else {auto job=std::filesystem::path(history).parent_path();if(job.filename()==L".DriveToolkit-state")job=job.parent_path();RunTransfer(false,job.wstring());}
         }
         else if (command >= 100 && command - 100 + 3 < jobs.size() && (command - 100) % 4 == 0)
         {
@@ -1400,7 +1402,7 @@ void CMainFrame::RunMultiDestinationTransfer()
                 [progress](bool verifying, std::uint64_t done, std::uint64_t size)
                 { progress->SetFileProgress(verifying, done, size); },
                 [progress](const DriveToolkit::TransferTotals& totals)
-                { progress->SetTransferOverall(totals.scannedFiles, totals.plannedFiles, totals.bytes, totals.verifiedBytes); });
+                { progress->SetTransferOverall(totals.scannedFiles, totals.plannedFiles, totals.bytes, totals.verifiedBytes); },m_adoptFilingLayout,true,m_flattenThreshold,m_randomPercent,m_sampleSeed);
         }
         catch (const std::exception& failure) { error = Localization::ConvertToWideString(failure.what()); }
     });
@@ -1417,7 +1419,9 @@ void CMainFrame::RunMultiDestinationTransfer()
             summary += std::format(L"{} copied · {} already verified · {} failed{}",
                 run.copied, run.alreadyCopied, run.failed, run.cancelled ? L" · cancelled" : L"");
             if (!run.outputFolder.empty()) summary += L"\r\nJob: " + run.outputFolder;
-            if (run.receiptComplete) summary += L"\r\nReceipt: " + run.receiptPath;
+            if (run.finalized) summary += L"\r\nCopied filing list: " + run.copiedFilingListPath;
+            else if (run.receiptComplete) summary += L"\r\nReceipt: " + run.receiptPath;
+            if(!run.details.empty()) summary+=run.details;
         }
     }
     if (results.size() < choices.size() && dialog.WasCancelled())
@@ -1455,13 +1459,34 @@ MessageResult CMainFrame::OnNotify(WPARAM wp, LPARAM lp)
     return CDRF_DODEFAULT;
 }
 
+void CMainFrame::ExportFilingTemplate()
+{
+    auto root=m_transferSource;
+    if(root.empty())
+    {
+        const auto selected=CDialog::PickFolder(this);
+        if(!selected) return;
+        root=*selected;
+    }
+    const auto folder=CDialog::PickFolder(this,std::filesystem::path(m_filingList).parent_path().wstring());
+    if(!folder) return;
+    const auto path=TimestampedPath(*folder,L"Filing_List_Template_",L".tsv");
+    std::wstring error;
+    CProgressDlg(0,CProgressDlg::Flags::NoCancel,this,[&](auto*){
+        try {DriveToolkit::WriteFilingListTemplate(root,path);}
+        catch(const std::exception& failure){error=Localization::ConvertToWideString(failure.what());}
+    }).ShowModal();
+    if(!error.empty()) ShowMessageBox(Handle(),error,L"Filing list template",MB_OK|MB_ICONWARNING);
+    else ShowMessageBox(Handle(),path+L"\n\nFill in source-relative paths and, optionally, destination-relative paths. Keep the header, root and end line. Import the TSV and select Use filing list layout or Keep source folders.",L"Filing list template saved",MB_OK|MB_ICONINFORMATION);
+}
+
 void CMainFrame::RefreshCopyPreview()
 {
     m_copyPreviewReady = false;
     DriveToolkit::FilingPreview preview;
     std::wstring error;
     if (!m_filingList.empty()) CProgressDlg(0,CProgressDlg::Flags::NoCancel,this,[&](auto*) {
-        try { preview = DriveToolkit::PreviewFilingList(m_filingList, m_flattenThreshold, m_randomPercent, m_sampleSeed); }
+        try { preview = DriveToolkit::PreviewFilingList(m_filingList, m_flattenThreshold, m_randomPercent, m_sampleSeed, {}, []{return false;},m_adoptFilingLayout); }
         catch (const std::exception& e) { error = Localization::ConvertToWideString(e.what()); }
     }).ShowModal();
     if (!preview.root.empty()) m_transferSource = preview.root;
@@ -1476,10 +1501,11 @@ void CMainFrame::RefreshCopyPreview()
     m_explorer.PopulatePreview(m_copyPreview.Handle(),paths,!error.empty() ? error.c_str() :
         m_filingList.empty() ? L"Choose a filing list to preview its files." : L"No files selected.",&m_copyDetails);
     m_copyStatus = m_copyPreviewReady ? FormatCount(preview.totals.plannedFiles) + L" files listed" : L"No files ready";
-    m_layoutButton.active = m_flattenThreshold == 0;
-    m_expandLayer.active = m_flattenThreshold == 1;
-    m_collapseLayer.active = m_flattenThreshold == 3;
-    for (auto* b : {&m_layoutButton,&m_expandLayer,&m_collapseLayer}) b->Invalidate(false);
+    m_fitGraph.active = m_adoptFilingLayout;
+    m_layoutButton.active = !m_adoptFilingLayout && m_flattenThreshold == 0;
+    m_expandLayer.active = !m_adoptFilingLayout && m_flattenThreshold == 1;
+    m_collapseLayer.active = !m_adoptFilingLayout && m_flattenThreshold == 3;
+    for (auto* b : {&m_fitGraph,&m_layoutButton,&m_expandLayer,&m_collapseLayer}) b->Invalidate(false);
 }
 
 void CMainFrame::RunTransfer(bool verifyOnly, const std::wstring& resumeJob)
@@ -1494,6 +1520,7 @@ void CMainFrame::RunTransfer(bool verifyOnly, const std::wstring& resumeJob)
         m_randomPercent ? std::format(L"Random sampling, about {}%", m_randomPercent) : L"Copy all";
     auto description = fromFilingList ? std::filesystem::path(m_filingList).filename().wstring() : method;
     if (fromFilingList && m_randomPercent) description = std::format(L"{}% sample · {}",m_randomPercent,description);
+    if (fromFilingList && m_adoptFilingLayout) description = L"Use list layout · " + description;
     if (fromFilingList && m_flattenThreshold) description = std::format(L"Flatten ≤ {} · {}",m_flattenThreshold,description);
     std::wstring reconciliation;
     if (verifyOnly)
@@ -1513,7 +1540,7 @@ void CMainFrame::RunTransfer(bool verifyOnly, const std::wstring& resumeJob)
                 if (fromFilingList)
                 {
                     const auto preview = DriveToolkit::PreviewFilingList(source,m_flattenThreshold,m_randomPercent,
-                        m_sampleSeed,folder,[progress] { return progress->IsCancelled(); });
+                        m_sampleSeed,folder,[progress] { return progress->IsCancelled(); },m_adoptFilingLayout);
                     if (progress->IsCancelled()) return;
                     const auto& totals = preview.totals;
                     plan = std::format(L"{} files    ·    {}",FormatCount(totals.plannedFiles),FormatBytes(totals.bytes));
@@ -1531,7 +1558,7 @@ void CMainFrame::RunTransfer(bool verifyOnly, const std::wstring& resumeJob)
                 { progress->SetFileProgress(verifying, done, size); },
                 {fromFilingList ? folder : std::wstring{}, resuming ? 0u : m_randomPercent, nullptr, verifyOnly, reconciliation, resumeJob,
                     [progress](const DriveToolkit::TransferTotals& totals)
-                    { progress->SetTransferOverall(totals.scannedFiles, totals.plannedFiles, totals.bytes, totals.verifiedBytes); }, m_flattenThreshold, m_sampleSeed});
+                    { progress->SetTransferOverall(totals.scannedFiles, totals.plannedFiles, totals.bytes, totals.verifiedBytes); }, m_flattenThreshold, m_sampleSeed, m_adoptFilingLayout, true});
             if (!verifyOnly)
                 progress->FinishCopy(std::format(L"{} copied and verified   ·   {} failed   ·   {} unverified",
                     FormatCount(report.copied),FormatCount(report.failed),FormatCount(report.unverified)),
@@ -1551,7 +1578,7 @@ void CMainFrame::RunTransfer(bool verifyOnly, const std::wstring& resumeJob)
         verifyOnly ? L"Destination check" : L"Transfer", folder, destination, method, summary));
     if (!verifyOnly && !report.outputFolder.empty())
     {
-        COptions::LastTransferHistory = report.historyPath;
+        COptions::LastTransferHistory = report.finalized ? std::wstring{} : report.historyPath;
         COptions::LastTransferSummary = std::format(L"Copied {}, failed {}, already verified {}{}",
             report.copied, report.failed, report.alreadyCopied, report.cancelled ? L", cancelled" : L"");
         COptions::LastTransferHistory.WritePersistedProperty();
@@ -1559,7 +1586,7 @@ void CMainFrame::RunTransfer(bool verifyOnly, const std::wstring& resumeJob)
         auto& jobs = COptions::RecentTransferJobs.Obj();
         for (size_t i = 0; i + 3 < jobs.size(); i += 4)
             if (jobs[i] == report.outputFolder) { jobs.erase(jobs.begin() + i, jobs.begin() + i + 4); break; }
-        jobs.insert(jobs.begin(), { report.outputFolder, folder, destination, COptions::LastTransferSummary.Obj() });
+        if(!report.finalized) jobs.insert(jobs.begin(), { report.outputFolder, folder, destination, COptions::LastTransferSummary.Obj() });
         if (jobs.size() > 60) jobs.resize(60);
         COptions::RecentTransferJobs.WritePersistedProperty();
     }
@@ -1582,7 +1609,7 @@ void CMainFrame::RunTransfer(bool verifyOnly, const std::wstring& resumeJob)
     }
     auto text = std::format(L"{} files copied and SHA-256 verified. {} failed.{}\n\n{}{}",
         report.copied, report.failed, report.cancelled ? L" Copy cancelled." : L"",
-        report.receiptComplete ? L"Transfer receipt: " + report.receiptPath :
+        report.finalized ? L"Copied filing list: " + report.copiedFilingListPath : report.receiptComplete ? L"Transfer receipt: " + report.receiptPath :
             report.outputFolder.empty() ? L"No job folder created." : L"Incomplete receipt in " + report.outputFolder,
         report.details);
     if (report.totals.plannedFiles)
@@ -1609,6 +1636,8 @@ void CMainFrame::RunTransfer(bool verifyOnly, const std::wstring& resumeJob)
         m_copyStatus = FormatCount(report.copied) + L" verified · " + FormatBytes(report.totals.verifiedBytes);
         if (!logged) m_copyStatus += L" · Log unavailable";
         if (!report.receiptComplete || !report.historyComplete) m_copyStatus += L" · Incomplete records";
+        if(report.finalized&&report.cleanupComplete) m_copyStatus+=L" · Copied-filing-list.tsv saved";
+        else if(!report.details.empty()||!report.finalized) {UpdatePaneText();ShowMessageBox(Handle(),text,L"Copy complete — records retained",MB_OK|MB_ICONWARNING);return;}
         UpdatePaneText();
         return;
     }
@@ -2013,9 +2042,11 @@ void CMainFrame::OnWorkspaceCommand(UINT id)
             else m_randomPercent = 0;
             RefreshCopyPreview();
         }
-        if (id == LayoutButton || id == ExpandLayer || id == CollapseLayer)
+        if (id == QuickActions) { ExportFilingTemplate(); return; }
+        if (id == FitGraph || id == LayoutButton || id == ExpandLayer || id == CollapseLayer)
         {
-            m_flattenThreshold = id == LayoutButton ? 0 : id == ExpandLayer ? 1 : 3;
+            m_adoptFilingLayout = id == FitGraph;
+            m_flattenThreshold = id == ExpandLayer ? 1 : id == CollapseLayer ? 3 : 0;
             RefreshCopyPreview();
         }
         if (id == ExportButton)
@@ -2027,6 +2058,7 @@ void CMainFrame::OnWorkspaceCommand(UINT id)
                 m_transferSource = *list == COptions::LastFilingList.Obj() ? COptions::LastFilingRoot.Obj() : std::wstring{};
                 m_randomPercent = 0;
                 m_flattenThreshold = 0;
+                m_adoptFilingLayout = true;
                 RefreshCopyPreview();
                 if (m_copyPreviewReady) RememberFilingList(m_transferSource,*list);
             }
@@ -2062,7 +2094,8 @@ void CMainFrame::RefreshWorkspace()
     label(m_exportButton, m_workspacePage == Transfer ? L"Import filing list…" : m_workspacePage == Audit ? (m_photoWorkspace ? L"Export photo list…" : L"Photo sampling…") : L"Save scan as…");
     if (m_workspacePage == Transfer)
     {
-        label(m_layoutButton,L"Keep folders");
+        label(m_fitGraph,L"Use filing list layout");
+        label(m_layoutButton,L"Keep source folders");
         label(m_expandLayer,L"Flatten single-file folders");
         label(m_collapseLayer,L"Flatten folders with ≤3 files");
     }
@@ -2070,7 +2103,7 @@ void CMainFrame::RefreshWorkspace()
     if (m_workspacePage == Audit) label(m_layoutButton,m_comparePhotos ? L"Back to photos" : m_photoWorkspace ? L"Back to audit" : L"Export sample…");
     m_layoutButton.EnableWindow(m_workspacePage != Audit || m_photoWorkspace || m_sample.selected > 0);
     if (m_workspacePage == Audit) m_layoutButton.active = !m_photoWorkspace && m_sample.selected > 0;
-    label(m_quickButton, m_photoWorkspace ? L"Preview paths" : L"Sampling…");
+    label(m_quickButton, m_workspacePage == Transfer ? L"Export template…" : m_photoWorkspace ? L"Preview paths" : L"Sampling…");
     label(m_folderOptions, m_photoWorkspace ? L"Photo options…" : L"Choose scope…");
     m_scanButton.active = m_workspacePage == Start || m_workspacePage == Pdf || (m_workspacePage == Analyzer && !running && !settled);
     m_extraButton.active = m_workspacePage == Downloads;
@@ -2136,7 +2169,7 @@ void CMainFrame::OnWorkspacePaint()
         const CFont heading(-ScaleForDpi(20), FW_SEMIBOLD, wds::strFontSegoeUI);
         const GdiObjectSelection titleFont(hdc, &heading);
         DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(48), ShowsExplorer() ? right - ScaleForDpi(170) : right, top + ScaleForDpi(84)),
-            m_workspacePage == Start ? L"Connected drives" : m_workspacePage == Analyzer ? L"Analysis" : m_workspacePage == Transfer ? L"Copy from a filing list" :
+            m_workspacePage == Start ? L"Connected drives" : m_workspacePage == Analyzer ? L"Analysis" : m_workspacePage == Transfer ? L"Copy" :
             m_workspacePage == Audit ? (m_photoWorkspace ? L"Photo sampling" : L"Audit") : m_workspacePage == Pdf ? L"PDF compression" : m_workspacePage == Downloads ? L"Pack Downloads" : m_workspacePage == Home ? L"DriveToolkit" : m_workspacePage == Others ? L"Other utilities" : L"Select files and folders", text);
     }
     if (m_workspacePage == Home) return;

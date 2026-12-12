@@ -1,3 +1,9 @@
+## 2.11.2 — clean copy output and filing list layout
+
+- Consolidate completed verified copy into one Copied-filing-list.tsv, with actual destination layout and SHA-256.
+- Isolate job state, retain on failure, clean only reserved generated state after finalization.
+- Export editable filing-list template and choose whether to use custom destination-relative paths or preserve/flatten source folders.
+
 ## 2.11.1 — size target and actual output preview
 
 - Target MB optimization using up to eight actual candidate compressions, preserving method and other settings.

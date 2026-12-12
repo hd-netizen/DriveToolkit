@@ -41,3 +41,7 @@ Upstream mutating cleanup routes and menu entries remain disconnected. Source ch
 
 ## PDF workspace
 Separate QPDF structural optimization from Ghostscript pdfwrite and pdfimage devices. Both run as external console programs with absolute paths, no shell, cancellation and no replacement of original files. Preview PNG and page count captured through a bounded pipe and copied into a GDI+ bitmap. Page preview is at 96 DPI, independent of output DPI. No network access at runtime. Ghostscript SAFER mode is enabled; rewriting is not equivalent to lossless preservation of PDF interactive features. Exact upstream binary/source provenance recorded in package.
+
+
+## Copy finalization
+New UI jobs reserve `.DriveToolkit-state` and `Copied-filing-list.tsv` at job root. All plan/receipt/lock/history/retry/partial artifacts stay in the state directory. A checked final manifest is published without replacement before cleanup; source and copy contents are untouched. Cleanup is limited to known generated filenames inside the pinned state directory and checks file identities, links and attributes. No recursive deletion. Incomplete jobs retain state; legacy root-level state is preserved. Final manifests are read as prior verification history, and actual output bytes are rehashed before deduplication. The copied list is a receipt, not an input selection template.

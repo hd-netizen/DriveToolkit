@@ -62,3 +62,7 @@ The CI gate runs QPDF lossless plus Ghostscript vector/raster compression of a s
 
 ## 2.11.1
 Check target mode for achievable and impossible sizes, bounded trial count, exact preview/save bytes, cancellation, no original mutation, scratch cleanup and identity checks, and light/dark compact target control. Test wheel anchor and comparison at 50%, fit, 200% and 600%. Verify the corrected Ghostscript JPEG spelling and real raster output. Manual large-photo report quality review remains required.
+
+
+## 2.11.2 copy layout/finalization
+Test empty commented template, optional destination path, ignore/adopt preview and execution, case conflicts, traversal, source preservation, final manifest and verified deduplication, cancellation and successful resume. Confirm only data and manifest remain after clean completion. Verify no cleanup of legacy mixed records, unknown/linked state files or source files; manual Windows 10 and USB gates remain.
