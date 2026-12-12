@@ -831,9 +831,15 @@ void CMainFrame::ExportFilingList(bool transfer)
             SelectWorkspace(Transfer);
             return;
         }
-        ShowMessageBox(Handle(), path + (status == DriveToolkit::ReportResult::Partial ?
-            L"\n\nSome entries were excluded. Review the scan before relying on this list." : L""),
-            L"Filing list saved", MB_OK | MB_ICONINFORMATION);
+        if (status == DriveToolkit::ReportResult::Partial)
+            ShowMessageBox(Handle(),path + L"\n\nSome entries were excluded. Review the scan before relying on this list.",
+                L"Incomplete filing list",MB_OK | MB_ICONWARNING);
+        else
+        {
+            m_savedListStatus = L"Saved " + std::filesystem::path(path).filename().wstring();
+            m_savedListUntil = GetTickCount64() + 10000;
+            UpdatePaneText();
+        }
     }
 }
 
@@ -1900,7 +1906,7 @@ void CMainFrame::UpdatePaneText()
             FormatCount(root->GetFilesCount()),FormatBytes(root->GetSizeLogical()));
         break;
     case Explorer:
-        status = L"Saved scan";
+        status = GetTickCount64() < m_savedListUntil ? m_savedListStatus : L"Saved scan";
         summary = m_explorer.StatusSummary();
         break;
     case Transfer:

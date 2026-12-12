@@ -265,7 +265,8 @@ public:
     unsigned m_flattenThreshold = 0;
     void RefreshCopyPreview();
     std::map<HTREEITEM,std::wstring> m_copyDetails;
-    std::wstring m_copyStatus, m_driveStatus;
+    std::wstring m_copyStatus, m_driveStatus, m_savedListStatus;
+    ULONGLONG m_savedListUntil = 0;
     MessageResult OnNotify(WPARAM wParam, LPARAM lParam) override;
     bool m_copyPreviewReady = false;
     std::uint64_t m_sampleSeed = 0;
