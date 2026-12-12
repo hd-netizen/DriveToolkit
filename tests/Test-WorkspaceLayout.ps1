@@ -152,17 +152,24 @@ public static class WorkspaceUi {
     $window = $process.MainWindowHandle
     $scan = [WorkspaceUi]::GetDlgItem($window, 33010)
     $export = [WorkspaceUi]::GetDlgItem($window, 33011)
-    Wait-For { [WorkspaceUi]::IsWindowVisible($scan) -and ![WorkspaceUi]::IsWindowEnabled($export) }
+    $driveTile = [WorkspaceUi]::GetDlgItem($window, 33500)
+    Wait-For { [WorkspaceUi]::IsWindowVisible($driveTile) -and ![WorkspaceUi]::IsWindowVisible($scan) }
     [void][WorkspaceUi]::SetWindowPos($window, [IntPtr]::Zero, 20, 20, 940, 725, 0x0014)
-    $startOpen = [WorkspaceUi]::GetDlgItem($window, 33021)
-    $startBrowse = [WorkspaceUi]::GetDlgItem($window, 33012)
-    if (![WorkspaceUi]::IsWindowVisible($startOpen) -or [WorkspaceUi]::IsWindowVisible($startBrowse)) { throw 'Unexpected launch controls.' }
+    Save-WorkspacePreview 'module-home.png'
+    foreach ($id in 33500..33503) {
+        if (![WorkspaceUi]::IsWindowVisible([WorkspaceUi]::GetDlgItem($window,$id))) { throw 'Missing module tile' }
+    }
+    [void][WorkspaceUi]::PostMessage($window,0x0111,[IntPtr]33501,[IntPtr]::Zero)
+    Wait-For { (Get-ControlText $scan) -eq 'Choose PDF…' -and [WorkspaceUi]::IsWindowVisible([WorkspaceUi]::GetDlgItem($window,33510)) }
+    Save-WorkspacePreview 'pdf-empty.png'
+    [void][WorkspaceUi]::PostMessage($window,0x0111,[IntPtr]33504,[IntPtr]::Zero)
+    Wait-For { [WorkspaceUi]::IsWindowVisible($driveTile) }
+    [void][WorkspaceUi]::PostMessage($window,0x0111,[IntPtr]33502,[IntPtr]::Zero)
+    Wait-For { (Get-ControlText ([WorkspaceUi]::GetDlgItem($window,33012))) -eq 'Pack Downloads…' }
+    Save-WorkspacePreview 'downloads.png'
+    [void][WorkspaceUi]::PostMessage($window,0x0111,[IntPtr]33500,[IntPtr]::Zero)
+    Wait-For { [WorkspaceUi]::IsWindowVisible($scan) }
     Save-WorkspacePreview 'first-launch.png'
-    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33006, [IntPtr]::Zero)
-    Wait-For { (Get-ControlText $scan) -eq 'Compress PDF…' -and (Get-ControlText $startBrowse) -eq 'Pack Downloads…' -and [WorkspaceUi]::IsWindowVisible($startBrowse) }
-    Save-WorkspacePreview 'utilities.png'
-    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33005, [IntPtr]::Zero)
-    Wait-For { [WorkspaceUi]::IsWindowVisible($startOpen) -and ![WorkspaceUi]::IsWindowVisible($startBrowse) }
     $selectStep = [WorkspaceUi]::GetDlgItem($window, 33002)
     if ([WorkspaceUi]::IsWindowEnabled($selectStep)) { throw 'Select needs a completed scan.' }
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33003, [IntPtr]::Zero)

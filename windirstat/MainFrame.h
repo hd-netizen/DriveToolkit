@@ -156,6 +156,7 @@ class CWorkspaceButton final : public CButton
 public:
     bool nav = false;
     bool active = false;
+    int moduleIcon = -1;
     void DrawItem(LPDRAWITEMSTRUCT item) override;
 };
 
@@ -230,6 +231,20 @@ public:
 
     CWdsSplitterWnd m_subSplitter{ COptions::SubSplitterPos.Ptr() }; // Nested splitter holding two of the panes
     std::array<CWorkspaceButton, 6> m_navigation;
+    std::array<CWorkspaceButton, 4> m_moduleTiles;
+    CWorkspaceButton m_homeButton;
+    std::array<HWND, 8> m_pdfSettings{};
+    std::filesystem::path m_pdfSource, m_pdfOutput;
+    std::unique_ptr<Gdiplus::Bitmap> m_pdfPreview;
+    std::wstring m_pdfInfo, m_pdfResult;
+    unsigned m_pdfPage = 1, m_pdfPages = 0;
+    bool m_pdfCompare = false;
+    void CreatePdfSettings();
+    void LayoutPdfSettings(int x, int y, int width, bool show);
+    void ChoosePdf();
+    void PreviewPdf();
+    void OnPdfSettingsChanged(UINT);
+    void PaintPdf(HDC dc, const CRect& bounds);
     CWorkspaceButton m_scanButton, m_exportButton, m_extraButton, m_copyButton, m_importButton, m_advancedButton, m_layoutButton,
         m_folderOptions, m_expandLayer, m_collapseLayer, m_fitGraph, m_quickButton;
     CFolderGraph m_folderGraph;
@@ -276,7 +291,7 @@ public:
     bool IsAuditReady() const;
     bool m_workspaceScanSettled = false;
     bool m_workspaceHasRoot = false;
-    unsigned m_workspacePage = 5; // Connected drives
+    unsigned m_workspacePage = 7; // Module launcher
     CRect m_workspace;
     bool CreateWorkspace();
     bool ShowsExplorer() const;
@@ -436,7 +451,10 @@ inline std::span<const RouteEntry> CMainFrame::Routes()
     static constexpr std::array entries
     {
         Route::Control<&OnWorkspaceCommand>(BN_CLICKED, 33000, 33024),
-        Route::Command<&OnWorkspaceCommand>(33001, 33006),
+        Route::Command<&OnWorkspaceCommand>(33001, 33009),
+        Route::Control<&OnWorkspaceCommand>(BN_CLICKED, 33500, 33504),
+        Route::Control<&OnPdfSettingsChanged>(CBN_SELCHANGE, 33510, 33515),
+        Route::Control<&OnPdfSettingsChanged>(BN_CLICKED, 33516, 33517),
         Route::Command<&OnWorkspaceCommand>(ID_WORKSPACE_TREEMAP, ID_WORKSPACE_ADVANCED),
         Route::Update<&OnUpdateWorkspaceTreemap>(ID_WORKSPACE_TREEMAP),
         Route::Window<&OnWorkspacePaint>(WM_PAINT),

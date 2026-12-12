@@ -1,3 +1,9 @@
+## 2.11.0 — module launcher and advanced PDF
+
+- Four large Home tiles and module-local navigation.
+- Dedicated PDF workspace with page preview, separate vector and raster modes and configurable compression.
+- QPDF and pinned Ghostscript engines; original preserved and checked output only.
+
 ## 2.10.0 — Utilities
 
 - Add an independent Utilities workspace for offline PDF compression and timestamped Downloads packing.

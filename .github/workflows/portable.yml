@@ -88,6 +88,32 @@ jobs:
           Copy-Item -Path (Join-Path $engine.Directory.Parent.FullName '*') -Destination package/tools/qpdf -Recurse
           & ./package/tools/qpdf/bin/qpdf.exe --version
           if ($LASTEXITCODE -ne 0) { throw 'QPDF engine cannot start' }
+      - name: Bundle Ghostscript renderer and optimizer
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'gs10081w64.exe'
+          Invoke-WebRequest 'https://github.com/ArtifexSoftware/ghostpdl-downloads/releases/download/gs10081/gs10081w64.exe' -OutFile $installer
+          if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'e661bfbbbbbd3935a5b6f26dd5e5856e3b1434288178a1132be1cdd5fc28adb8') { throw 'Ghostscript checksum mismatch' }
+          $extract = Join-Path $env:RUNNER_TEMP 'ghostscript-extracted'
+          & 'C:\Program Files\7-Zip\7z.exe' x $installer "-o$extract" -y
+          if ($LASTEXITCODE -ne 0) { throw 'Ghostscript extraction failed' }
+          $engine = Get-ChildItem -LiteralPath $extract -Recurse -File -Filter gswin64c.exe | Select-Object -First 1
+          if (!$engine) { throw 'Missing Ghostscript console engine' }
+          $root = if ($engine.Directory.Name -eq 'bin') { $engine.Directory.Parent.FullName } else { $engine.Directory.FullName }
+          New-Item -ItemType Directory -Path package/tools/ghostscript/bin -Force | Out-Null
+          if ($engine.Directory.Name -eq 'bin') {
+            foreach ($name in @('bin','lib','Resource','iccprofiles','doc','examples','LICENSE','COPYING','LICENSE.txt')) {
+              $item = Join-Path $root $name
+              if (Test-Path -LiteralPath $item) { Copy-Item -LiteralPath $item -Destination package/tools/ghostscript -Recurse -Force }
+            }
+          } else {
+            Copy-Item -Path (Join-Path $root '*') -Destination package/tools/ghostscript/bin -Recurse -Force
+          }
+          $source = 'https://github.com/ArtifexSoftware/ghostpdl-downloads/releases/download/gs10081/ghostscript-10.08.1.tar.xz'
+          @("Ghostscript 10.08.1, Copyright Artifex Software, Inc.", "GNU AGPL v3; unmodified upstream binary.", "Complete corresponding source: $source", "SHA-256 d0fd005b1c4bdefdc7f4810c944854475579cd0d64dfdb4aca45203d8744eca8", "License: https://www.gnu.org/licenses/agpl-3.0.html") | Set-Content package/tools/ghostscript/SOURCE.txt
+          Invoke-WebRequest 'https://www.gnu.org/licenses/agpl-3.0.txt' -OutFile package/tools/ghostscript/AGPL-3.0.txt
+          & ./package/tools/ghostscript/bin/gswin64c.exe --version
+          if ($LASTEXITCODE -ne 0) { throw 'Ghostscript engine cannot start' }
       - name: Exercise local PDF and Downloads utilities
         shell: pwsh
         run: |

@@ -16,6 +16,7 @@
 #include "ProgressDlg.h"
 #include "ToolkitReports.h"
 #include "UtilityTools.h"
+#include "PdfTools.h"
 #include "TransferFiles.h"
 #include <random>
 #include <future>
@@ -28,12 +29,12 @@
 namespace
 {
 constexpr UINT NavFirst = 33000;
-enum Workspace : UINT { Analyzer = 1, Explorer, Transfer, Audit, Start, Utilities };
+enum Workspace : UINT { Analyzer = 1, Explorer, Transfer, Audit, Start, Pdf, Home, Downloads, Others };
 struct WorkspaceLabel { UINT id; const wchar_t* title; };
 constexpr std::array Workspaces{
     WorkspaceLabel{ Analyzer, L"Analysis" }, WorkspaceLabel{ Explorer, L"Explorer" },
     WorkspaceLabel{ Transfer, L"Copy" }, WorkspaceLabel{ Audit, L"Audit" }, WorkspaceLabel{ Start, L"Start" },
-    WorkspaceLabel{ Utilities, L"Utilities" }
+    WorkspaceLabel{ Pdf, L"Compress" }
 };
 constexpr UINT ScanButton = NavFirst + 10;
 constexpr UINT ExportButton = ScanButton + 1;
@@ -257,6 +258,27 @@ void DrawCard(HDC dc, CRect r, const std::wstring& label, const std::wstring& va
 void CWorkspaceButton::DrawItem(LPDRAWITEMSTRUCT item)
 {
     const bool focused = (item->itemState & ODS_FOCUS) != 0;
+    if (moduleIcon >= 0)
+    {
+        const HDC dc = item->hDC;
+        CRect face(item->rcItem); face.Deflate(ScaleForDpi(3), ScaleForDpi(3));
+        const CBrush surface(Surface(false)), fill(DarkMode::Color(DarkMode::ColorRole::Window));
+        FillRect(dc, &item->rcItem, surface); FillRect(dc, &face, fill);
+        const CBrush outline(DarkMode::Color(DarkMode::ColorRole::Edge)); FrameRect(dc, &face, outline);
+        const int side = std::min(ScaleForDpi(52), face.Height()/3), cx = (face.left + face.right)/2, cy = face.top + face.Height()/3;
+        const CPen pen(PS_SOLID, std::max(2,ScaleForDpi(2)), DarkMode::IsHighContrastActive() ? DarkMode::Color(DarkMode::ColorRole::WindowText) : Accent());
+        const GdiObjectSelection p(dc, &pen), b(dc, GetStockObject(NULL_BRUSH));
+        const int l = cx-side/2, r = cx+side/2, t = cy-side/2, bot = cy+side/2;
+        if (moduleIcon == 0) { RoundRect(dc,l,t+side/5,r,bot-side/5,6,6); MoveToEx(dc,l+side/8,cy+side/8,nullptr); LineTo(dc,r-side/8,cy+side/8); Ellipse(dc,r-side/4,cy-side/8,r-side/8,cy); }
+        else if (moduleIcon == 1) { Rectangle(dc,l+side/8,t,r-side/8,bot); for (int i=1;i<4;++i) { MoveToEx(dc,l+side/4,t+i*side/5,nullptr); LineTo(dc,r-side/4,t+i*side/5); } }
+        else if (moduleIcon == 2) { POINT folder[]{{l,t+side/4},{cx,t+side/4},{cx+side/8,t+side/3},{r,t+side/3},{r,bot},{l,bot},{l,t+side/4}}; Polyline(dc,folder,7); MoveToEx(dc,cx,cy,nullptr); LineTo(dc,cx,bot-side/8); MoveToEx(dc,cx-side/8,bot-side/4,nullptr); LineTo(dc,cx,bot-side/8); LineTo(dc,cx+side/8,bot-side/4); }
+        else { Ellipse(dc,l,t,r,bot); MoveToEx(dc,cx,t+side/4,nullptr); LineTo(dc,cx,bot-side/4); MoveToEx(dc,l+side/4,cy,nullptr); LineTo(dc,r-side/4,cy); }
+        const CFont font(-ScaleForDpi(18), FW_SEMIBOLD, wds::strFontSegoeUI); const GdiObjectSelection tf(dc,&font);
+        SetBkMode(dc,TRANSPARENT); SetTextColor(dc,DarkMode::Color(DarkMode::ColorRole::WindowText));
+        CRect label(face.left+4,cy+side/2+ScaleForDpi(10),face.right-4,face.bottom-ScaleForDpi(8)); const auto title=GetText();
+        DrawTextW(dc,title.c_str(),-1,&label,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
+        if (focused) DrawFocusRect(dc,&face); return;
+    }
     const bool disabled = (item->itemState & ODS_DISABLED) != 0;
     const bool selected = !disabled && (active || (item->itemState & ODS_SELECTED) != 0);
     const auto back = selected && !nav ? Accent() : Surface(nav);
@@ -302,6 +324,14 @@ bool CMainFrame::CreateWorkspace()
         if (!button.Create(Workspaces[i].title, style, CRect(), this, NavFirst + Workspaces[i].id))
             return false;
     }
+    constexpr std::array<const wchar_t*,4> modules{L"Drive Analysis",L"PDF",L"Pack Downloads",L"Others"};
+    for (size_t i=0;i<modules.size();++i)
+    {
+        m_moduleTiles[i].moduleIcon=static_cast<int>(i);
+        if (!m_moduleTiles[i].Create(modules[i],style,CRect(),this,33500+static_cast<UINT>(i))) return false;
+    }
+    if (!m_homeButton.Create(L"← Home",style,CRect(),this,33504)) return false;
+    CreatePdfSettings();
     m_navigation[1].EnableWindow(false);
     m_navigation[3].EnableWindow(false);
     if (!m_copyPreview.CreateEx(WS_EX_CLIENTEDGE, WC_TREEVIEWW, L"Destination preview", WS_CHILD | WS_TABSTOP | TVS_HASLINES | TVS_LINESATROOT | TVS_HASBUTTONS | TVS_SHOWSELALWAYS, CRect(), this, 33190)) return false;
@@ -370,9 +400,24 @@ void CMainFrame::LayoutClient(const CRect& client)
     const bool photos = m_workspacePage == Audit, copy = m_workspacePage == Transfer;
     const auto* model = CWinDirStatModel::Get();
     const bool ready = model && model->IsScanSettled();
-    const int tab = std::max(1, std::min(ScaleForDpi(116), (available - 5 * gap) / 6));
-    constexpr std::array order{4,0,1,2,3,5};
-    for (int i = 0; i < 6; ++i) put(m_navigation[order[i]], x + i * (tab + gap), top + gap, tab, true);
+    const bool drive = m_workspacePage >= Analyzer && m_workspacePage <= Start;
+    const bool home = m_workspacePage == Home;
+    const int homeWidth=ScaleForDpi(85);
+    const int tab = std::max(1, std::min(ScaleForDpi(116), (available - homeWidth - 5 * gap) / 5));
+    put(m_homeButton,x,top+gap,homeWidth,!home);
+    constexpr std::array order{4,0,1,2,3};
+    for (int i = 0; i < 5; ++i) put(m_navigation[order[i]], x+homeWidth+gap+i*(tab+gap), top+gap,tab,drive);
+    put(m_navigation[5],x+homeWidth+gap,top+gap,ScaleForDpi(116),m_workspacePage==Pdf);
+    const int tileW=std::min(ScaleForDpi(340),(available-gap)/2);
+    const int tileH=std::max(ScaleForDpi(80),std::min(ScaleForDpi(168),(client.Height()-ScaleForDpi(120)-gap)/2));
+    const int tileX=x+(available-2*tileW-gap)/2;
+    for(int i=0;i<4;++i)
+    {
+        auto& tile=m_moduleTiles[i];
+        tile.SetWindowPos(nullptr,tileX+(i%2)*(tileW+gap),top+ScaleForDpi(100)+(i/2)*(tileH+gap),tileW,tileH,position);
+        tile.ShowWindow(home?SW_SHOWNA:SW_HIDE);
+    }
+    LayoutPdfSettings(right-std::min(ScaleForDpi(330),available/2),top+ScaleForDpi(128),std::min(ScaleForDpi(330),available/2),m_workspacePage==Pdf);
     const int y = top + ScaleForDpi(112);
     const int w = std::min(ScaleForDpi(165), (available - 3 * gap) / 4);
     for (auto* button : {&m_layoutButton, &m_expandLayer, &m_collapseLayer, &m_fitGraph, &m_advancedButton,
@@ -392,12 +437,17 @@ void CMainFrame::LayoutClient(const CRect& client)
         put(m_scanButton,x,top+ScaleForDpi(91),width,true);
         put(m_importButton,x+width+gap,top+ScaleForDpi(91),width,true);
     }
-    if (m_workspacePage == Utilities)
+    if (m_workspacePage == Pdf)
     {
-        const int width = std::min(ScaleForDpi(230), available);
-        put(m_scanButton, x + ScaleForDpi(14), top + ScaleForDpi(150), width - ScaleForDpi(14), true);
-        put(m_extraButton, x + ScaleForDpi(14), top + ScaleForDpi(264), width - ScaleForDpi(14), true);
+        const int side=std::min(ScaleForDpi(330),available/2), panel=right-side;
+        put(m_scanButton,x,top+ScaleForDpi(91),ScaleForDpi(145),true);
+        put(m_importButton,x,top+ScaleForDpi(128),ScaleForDpi(68),true);
+        put(m_extraButton,x+ScaleForDpi(76),top+ScaleForDpi(128),ScaleForDpi(68),true);
+        put(m_quickButton,x+ScaleForDpi(152),top+ScaleForDpi(128),std::max(1,std::min(ScaleForDpi(128),panel-x-ScaleForDpi(160))),true);
+        put(m_copyButton,panel, std::max(top+ScaleForDpi(384),int(client.bottom)-pad-row),side,true);
     }
+    if (m_workspacePage == Downloads)
+        put(m_extraButton,x,top+ScaleForDpi(139),std::min(ScaleForDpi(230),available),true);
     if (photos)
     {
         const int start = m_photoWorkspace ? x + w + gap : x;
@@ -1557,48 +1607,186 @@ void CMainFrame::RunTransfer(bool verifyOnly, const std::wstring& resumeJob)
 }
 
 
-void CMainFrame::CompressLocalPdf()
+void CMainFrame::CreatePdfSettings()
 {
-    namespace util = DriveToolkit::Utilities;
-    const auto engine = util::QpdfPath();
-    if (GetFileAttributesW(engine.c_str()) == INVALID_FILE_ATTRIBUTES)
+    constexpr std::array<const wchar_t*,2> checks{L"Flatten visible layers",L"Flatten annotations"};
+    for(size_t i=0;i<m_pdfSettings.size();++i)
     {
-        ShowMessageBox(Handle(), L"PDF compression needs the QPDF engine included in the portable package. Extract the complete ZIP, including tools.", L"PDF compression", MB_OK | MB_ICONINFORMATION);
-        return;
+        const bool checkbox=i>=6;
+        auto hwnd=CreateWindowExW(0,checkbox?WC_BUTTONW:WC_COMBOBOXW,checkbox?checks[i-6]:L"",
+            WS_CHILD|WS_TABSTOP|(checkbox?BS_AUTOCHECKBOX:(CBS_DROPDOWNLIST|WS_VSCROLL)),
+            0,0,0,0,Handle(),reinterpret_cast<HMENU>(static_cast<INT_PTR>(33510+i)),GetAppInstance(),nullptr);
+        m_pdfSettings[i]=hwnd;
+        if(hwnd) ::SendMessageW(hwnd,WM_SETFONT,reinterpret_cast<WPARAM>(GetAppFont(hwnd)),0);
     }
-    auto menu = CMenu::CreatePopup();
-    menu.Append(MF_STRING, 1, L"Lossless compression (recommended)");
-    menu.Append(MF_STRING, 2, L"Image compression (may reduce image quality)");
-    const auto anchor = m_scanButton.GetWindowRect();
-    const auto choice = menu.ShowPopup(TPM_RETURNCMD | TPM_LEFTALIGN, POINT{anchor.left, anchor.bottom}, this);
-    if (!choice) return;
-    const auto file = CDialog::PickFile(CDialog::FilePickerMode::Open, L"PDF files (*.pdf)|*.pdf||", this, L"pdf");
-    if (!file) return;
-    if (ShowMessageBox(Handle(), *file + L"\n\nA new PDF will be saved beside the source. The original is unchanged. "
-        L"Rewriting PDFs can invalidate digital signatures. " + (choice == 2 ? std::wstring(L"Image quality may be reduced. ") : std::wstring{}) +
-        L"Continue?", L"Compress PDF", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) return;
-    util::PdfResult result;
-    CProgressDlg progress(0, CProgressDlg::Flags::None, this, [&](auto* p)
+    const auto combo=[&](int i,std::initializer_list<const wchar_t*> values,int initial)
     {
-        try { result = util::CompressPdf(engine, *file, choice == 2, [p] { return p->IsCancelled(); }); }
-        catch (const std::exception& error) { result.error = Localization::ConvertToWideString(error.what()); }
+        for(auto* value:values) ::SendMessageW(m_pdfSettings[i],CB_ADDSTRING,0,reinterpret_cast<LPARAM>(value));
+        ::SendMessageW(m_pdfSettings[i],CB_SETCURSEL,initial,0);
+    };
+    combo(0,{L"Lossless (QPDF)",L"Preserve vectors",L"Rasterize pages"},1);
+    combo(1,{L"150 DPI",L"200 DPI",L"250 DPI",L"300 DPI",L"400 DPI",L"600 DPI"},2);
+    combo(2,{L"Very high",L"High",L"Good",L"Medium",L"Low",L"Very low"},1);
+    combo(3,{L"300 DPI",L"600 DPI",L"1200 DPI"},1);
+    combo(4,{L"Keep original",L"RGB colour",L"Grayscale"},0);
+    combo(5,{L"JPEG (lossy)",L"Flate (lossless)"},0);
+    DarkMode::AdjustControls(Handle());
+}
+
+void CMainFrame::LayoutPdfSettings(int x,int y,int width,bool show)
+{
+    const int row=ScaleForDpi(34), label=std::min(ScaleForDpi(126),width/2);
+    for(size_t i=0;i<m_pdfSettings.size();++i)
+    {
+        if(!m_pdfSettings[i]) continue;
+        const bool checkbox=i>=6;
+        ::SetWindowPos(m_pdfSettings[i],nullptr,x+(checkbox?0:label),y+static_cast<int>(i)*row,
+            std::max(1,width-(checkbox?0:label)),checkbox?ScaleForDpi(30):ScaleForDpi(220),
+            SWP_NOACTIVATE|SWP_NOZORDER|(show?SWP_SHOWWINDOW:SWP_HIDEWINDOW));
+    }
+}
+
+void CMainFrame::OnPdfSettingsChanged(UINT)
+{
+    const auto selected=[&](int i){return static_cast<int>(::SendMessageW(m_pdfSettings[i],CB_GETCURSEL,0,0));};
+    const int mode=selected(0);
+    const bool rewrite=mode==1||mode==2;
+    for(int i:{1,4,5}) ::EnableWindow(m_pdfSettings[i],rewrite);
+    ::EnableWindow(m_pdfSettings[2],rewrite&&selected(5)==0);
+    ::EnableWindow(m_pdfSettings[3],mode==1);
+    ::EnableWindow(m_pdfSettings[6],mode==1);
+    ::EnableWindow(m_pdfSettings[7],mode!=2);
+    if(m_workspacePage==Pdf) Invalidate(false);
+}
+
+void CMainFrame::ChoosePdf()
+{
+    const auto chosen=CDialog::PickFile(CDialog::FilePickerMode::Open,L"PDF files (*.pdf)|*.pdf||",this,L"pdf");
+    if(!chosen) return;
+    m_pdfSource=*chosen; m_pdfOutput.clear(); m_pdfPage=1; m_pdfPages=0; m_pdfCompare=false;
+    m_pdfPreview.reset(); m_pdfResult.clear(); m_pdfInfo.clear();
+    PreviewPdf();
+}
+
+void CMainFrame::PreviewPdf()
+{
+    namespace pdf=DriveToolkit::PdfTools;
+    if(m_pdfSource.empty()) return;
+    const auto path=m_pdfCompare?m_pdfOutput:m_pdfSource;
+    std::vector<unsigned char> png;
+    unsigned count=m_pdfPages;
+    m_pdfPreview.reset();
+    CProgressDlg progress(0,CProgressDlg::Flags::None,this,[&](auto* p)
+    {
+        try
+        {
+            if(!count) count=pdf::PageCount(m_pdfSource,[p]{return p->IsCancelled();});
+            if(count) png=pdf::Render(path,m_pdfPage,[p]{return p->IsCancelled();});
+        }
+        catch(...) { png.clear(); }
     });
     progress.ShowModal();
-    if (!result.error.empty() || result.output.empty())
+    m_pdfPages=count;
+    if(!png.empty())
     {
-        ShowMessageBox(Handle(), (result.error.empty() ? L"Compression cancelled." : result.error) +
-            (result.partial.empty() ? std::wstring{} : L"\n\nIncomplete output retained at:\n" + result.partial.wstring()),
-            L"PDF compression", MB_OK | MB_ICONWARNING);
+        // Clone into a self-contained bitmap before the backing stream is released.
+        CComPtr<IStream> stream;
+        stream.Attach(SHCreateMemStream(png.data(),static_cast<UINT>(png.size())));
+        if(stream)
+        {
+            std::unique_ptr<Gdiplus::Bitmap> decoded(Gdiplus::Bitmap::FromStream(stream));
+            if(decoded&&decoded->GetLastStatus()==Gdiplus::Ok&&decoded->GetWidth()&&decoded->GetHeight()&&
+                static_cast<uint64_t>(decoded->GetWidth())*decoded->GetHeight()<=64000000)
+                m_pdfPreview.reset(decoded->Clone(0,0,static_cast<INT>(decoded->GetWidth()),static_cast<INT>(decoded->GetHeight()),PixelFormat32bppARGB));
+        }
+    }
+    if(m_pdfPreview)
+    {
+        const auto w=m_pdfPreview->GetWidth()*25.4/96.0,h=m_pdfPreview->GetHeight()*25.4/96.0;
+        m_pdfInfo=std::format(L"Page {} / {}  ·  {:.0f} × {:.0f} mm (visible page)",m_pdfPage,m_pdfPages,w,h);
+    }
+    else m_pdfInfo=count?std::format(L"Page {} / {} · preview unavailable",m_pdfPage,count):L"Cannot read PDF page count";
+    RefreshWorkspace(); UpdateLayout();
+}
+
+void CMainFrame::PaintPdf(HDC dc,const CRect& bounds)
+{
+    const int pad=ScaleForDpi(20),x=bounds.left+pad,right=int(bounds.right)-pad,top=bounds.top;
+    const int side=std::min(ScaleForDpi(330),(right-x)/2),panel=right-side;
+    const auto text=DarkMode::Color(DarkMode::ColorRole::WindowText);
+    const auto muted=DarkMode::Color(DarkMode::ColorRole::DisabledText);
+    DrawWorkspaceText(dc,CRect(x+ScaleForDpi(155),top+ScaleForDpi(91),right,top+ScaleForDpi(123)),
+        m_pdfSource.empty()?L"Choose a local PDF":m_pdfSource.filename().wstring(),text);
+    DrawWorkspaceText(dc,CRect(panel,top+ScaleForDpi(94),right,top+ScaleForDpi(123)),L"Compression settings",text);
+    constexpr std::array<const wchar_t*,6> labels{L"Method",L"Image / page DPI",L"Image quality",L"Mono image DPI",L"Colour",L"Image encoding"};
+    for(size_t i=0;i<labels.size();++i)
+    {
+        const int y=top+ScaleForDpi(128)+static_cast<int>(i)*ScaleForDpi(34);
+        DrawWorkspaceText(dc,CRect(panel,y,panel+std::min(ScaleForDpi(126),side/2),y+ScaleForDpi(30)),labels[i],text);
+    }
+    const int bottom=int(bounds.bottom)-pad;
+    const CRect preview(x,top+ScaleForDpi(166),panel-ScaleForDpi(14),std::max(top+ScaleForDpi(168),bottom-ScaleForDpi(45)));
+    const CBrush background(DarkMode::IsDarkModeActive()?RGB(35,39,45):RGB(230,234,239));
+    FillRect(dc,&preview,background);
+    if(m_pdfPreview && preview.Width()>0 && preview.Height()>0)
+    {
+        Gdiplus::Graphics graphics(dc);
+        const auto scale=std::min(static_cast<double>(preview.Width()-12)/m_pdfPreview->GetWidth(),
+            static_cast<double>(preview.Height()-12)/m_pdfPreview->GetHeight());
+        if(scale>0)
+        {
+            const int w=static_cast<int>(m_pdfPreview->GetWidth()*scale),h=static_cast<int>(m_pdfPreview->GetHeight()*scale);
+            graphics.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+            graphics.DrawImage(m_pdfPreview.get(),preview.left+(preview.Width()-w)/2,preview.top+(preview.Height()-h)/2,w,h);
+        }
+    }
+    else
+    {
+        auto rect=preview;
+        const auto message=m_pdfSource.empty()?L"Select a PDF to preview its pages":L"Page preview unavailable";
+        SetBkMode(dc,TRANSPARENT); SetTextColor(dc,text);
+        DrawTextW(dc,message,-1,&rect,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
+    }
+    DrawWorkspaceText(dc,CRect(x,preview.bottom+ScaleForDpi(2),preview.right,bottom-ScaleForDpi(22)),m_pdfInfo,text);
+    DrawWorkspaceText(dc,CRect(x,bottom-ScaleForDpi(23),preview.right,bottom),m_pdfResult,text);
+    if(!DriveToolkit::PdfTools::Available(DriveToolkit::PdfTools::GhostscriptPath()))
+        DrawWorkspaceText(dc,CRect(panel,bottom-ScaleForDpi(64),right,bottom-ScaleForDpi(36)),L"Ghostscript missing: use lossless mode",muted);
+}
+
+void CMainFrame::CompressLocalPdf()
+{
+    namespace pdf=DriveToolkit::PdfTools;
+    if(m_pdfSource.empty()) return;
+    const auto choice=[&](int i,int n){return std::clamp(static_cast<int>(::SendMessageW(m_pdfSettings[i],CB_GETCURSEL,0,0)),0,n-1);};
+    constexpr int dpi[]{150,200,250,300,400,600},quality[]{95,90,85,75,60,40},mono[]{300,600,1200};
+    pdf::Settings s;
+    s.mode=choice(0,3); s.dpi=dpi[choice(1,6)]; s.quality=quality[choice(2,6)]; s.mono=mono[choice(3,3)];
+    s.color=choice(4,3); s.encoding=choice(5,2);
+    s.flattenLayers=s.mode==1&&::SendMessageW(m_pdfSettings[6],BM_GETCHECK,0,0)==BST_CHECKED;
+    s.flattenAnnotations=s.mode!=2&&::SendMessageW(m_pdfSettings[7],BM_GETCHECK,0,0)==BST_CHECKED;
+    const auto warning=s.mode==2?L"Entire pages will become images. Text will no longer be searchable or selectable.":s.mode==1?
+        L"Text and vectors are retained where possible. Image resampling and PDF rewriting may change content, forms or annotations.":L"Lossless structural optimization.";
+    if(ShowMessageBox(Handle(),std::wstring(warning)+L"\n\nSave a new PDF beside the original? Rewriting can invalidate digital signatures.",
+        L"Compress PDF",MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)!=IDYES) return;
+    DriveToolkit::Utilities::PdfResult result;
+    CProgressDlg progress(0,CProgressDlg::Flags::None,this,[&](auto* p)
+    {
+        try { result=pdf::Compress(m_pdfSource,s,[p]{return p->IsCancelled();}); }
+        catch(const std::exception& e){result.error=Localization::ConvertToWideString(e.what());}
+    });
+    progress.ShowModal();
+    if(!result.error.empty()||result.output.empty())
+    {
+        ShowMessageBox(Handle(),(result.error.empty()?L"Compression cancelled.":result.error)+
+            (result.partial.empty()?std::wstring{}:L"\nIncomplete output: "+result.partial.wstring()),L"PDF compression",MB_OK|MB_ICONWARNING);
         return;
     }
-    const double saving = result.before ? 100.0 * (1.0 - static_cast<double>(result.after) / result.before) : 0.0;
-    auto message = std::format(L"Original: {}\nNew file: {}\n{}\n\n{}",
-        FormatBytes(result.before), FormatBytes(result.after),
-        saving > 0 ? std::format(L"Size reduced by {:.1f}%", saving) : L"No size reduction; use the original if preferred.",
-        result.output.wstring());
-    message += L"\n\nPDF structure check passed. Review the document before replacing or sharing an important copy.";
-    if (ShowMessageBox(Handle(), message + L"\n\nOpen output folder?", L"PDF compression complete", MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2) == IDYES)
-        ShellExecuteW(Handle(), L"open", result.output.parent_path().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    m_pdfOutput=result.output; m_pdfCompare=true;
+    const auto saving=result.before?100.0*(1.0-static_cast<double>(result.after)/result.before):0.0;
+    m_pdfResult=std::format(L"{} → {} ({:+.1f}% saved)",FormatBytes(result.before),FormatBytes(result.after),saving);
+    PreviewPdf();
+    ShowMessageBox(Handle(),m_pdfResult+L"\n\n"+m_pdfOutput.wstring()+L"\n\nUse Show original / Show compressed to compare the same page.",
+        L"PDF compression complete",MB_OK|MB_ICONINFORMATION);
 }
 
 void CMainFrame::PackLocalDownloads()
@@ -1656,13 +1844,22 @@ void CMainFrame::PackLocalDownloads()
 void CMainFrame::OnWorkspaceCommand(UINT id)
 {
     const auto* model = CWinDirStatModel::Get();
-    if (id >= NavFirst + Analyzer && id <= NavFirst + Utilities)
-        SelectWorkspace(id - NavFirst);
-    else if (m_workspacePage == Utilities)
+    if (id >= 33500 && id <= 33504)
     {
-        if (id == ScanButton) CompressLocalPdf();
-        else if (id == ExtraButton) PackLocalDownloads();
+        constexpr std::array pages{Start,Pdf,Downloads,Others,Home};
+        SelectWorkspace(pages[id-33500]);
     }
+    else if (id >= NavFirst + Analyzer && id <= NavFirst + Others)
+        SelectWorkspace(id - NavFirst);
+    else if (m_workspacePage == Pdf)
+    {
+        if (id == ScanButton) ChoosePdf();
+        else if (id == ImportInventory && m_pdfPage>1) { --m_pdfPage; PreviewPdf(); }
+        else if (id == ExtraButton && m_pdfPage<m_pdfPages) { ++m_pdfPage; PreviewPdf(); }
+        else if (id == QuickActions && !m_pdfOutput.empty()) { m_pdfCompare=!m_pdfCompare; PreviewPdf(); }
+        else if (id == RunCopy) CompressLocalPdf();
+    }
+    else if (m_workspacePage == Downloads && id == ExtraButton) PackLocalDownloads();
     else if (m_workspacePage == Analyzer || m_workspacePage == Start)
     {
         SelectWorkspace(Analyzer);
@@ -1793,16 +1990,10 @@ void CMainFrame::RefreshWorkspace()
     if (m_workspacePage == Audit) m_layoutButton.active = !m_photoWorkspace && m_sample.selected > 0;
     label(m_quickButton, m_photoWorkspace ? L"Preview paths" : L"Sampling…");
     label(m_folderOptions, m_photoWorkspace ? L"Photo options…" : L"Choose scope…");
-    m_scanButton.active = m_workspacePage == Start || m_workspacePage == Utilities || (m_workspacePage == Analyzer && !running && !settled);
-    m_extraButton.active = m_workspacePage == Utilities;
-    if (m_workspacePage == Utilities)
-    {
-        label(m_scanButton, L"Compress PDF…");
-        label(m_extraButton, L"Pack Downloads…");
-        m_scanButton.EnableWindow(!running);
-        m_extraButton.EnableWindow(!running);
-    }
-    else { m_scanButton.EnableWindow(true); m_extraButton.EnableWindow(true); }
+    m_scanButton.active = m_workspacePage == Start || m_workspacePage == Pdf || (m_workspacePage == Analyzer && !running && !settled);
+    m_extraButton.active = m_workspacePage == Downloads;
+    m_scanButton.EnableWindow(true); m_extraButton.EnableWindow(true);
+    if(m_workspacePage==Downloads) { label(m_extraButton,L"Pack Downloads…"); m_extraButton.EnableWindow(!running); }
     m_quickButton.active = false;
     m_exportButton.active = (m_workspacePage == Audit && m_photoWorkspace) || (m_workspacePage == Transfer && m_filingList.empty());
     m_navigation[1].EnableWindow(settled && model->IsLoadedInventory());
@@ -1810,6 +2001,16 @@ void CMainFrame::RefreshWorkspace()
     m_importButton.EnableWindow(m_workspacePage == Transfer ? !m_filingList.empty() : !running);
     m_exportButton.EnableWindow(m_workspacePage == Transfer || settled);
     m_copyButton.EnableWindow(m_copyPreviewReady && !m_filingList.empty() && !m_transferSource.empty() && !m_transferTarget.empty());
+    label(m_copyButton,L"Start verified copy");
+    if(m_workspacePage==Pdf)
+    {
+        label(m_scanButton,L"Choose PDF…"); label(m_importButton,L"Previous"); label(m_extraButton,L"Next");
+        label(m_quickButton,m_pdfCompare?L"Show original":L"Show compressed"); label(m_copyButton,L"Compress PDF…");
+        m_scanButton.EnableWindow(!running); m_importButton.EnableWindow(!running && m_pdfPage>1);
+        m_extraButton.EnableWindow(!running && m_pdfPage<m_pdfPages); m_quickButton.EnableWindow(!running && !m_pdfOutput.empty());
+        m_copyButton.EnableWindow(!running && !m_pdfSource.empty());
+        OnPdfSettingsChanged(0);
+    }
     const auto* graphRoot = model && model->HasRootItem() ? model->GetRootItem() : nullptr;
     const bool hasRoot = model && model->HasRootItem();
     if (hasRoot != std::exchange(m_workspaceHasRoot, hasRoot))
@@ -1847,22 +2048,14 @@ void CMainFrame::OnWorkspacePaint()
         const GdiObjectSelection titleFont(hdc, &heading);
         DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(48), ShowsExplorer() ? right - ScaleForDpi(170) : right, top + ScaleForDpi(84)),
             m_workspacePage == Start ? L"Connected drives" : m_workspacePage == Analyzer ? L"Analysis" : m_workspacePage == Transfer ? L"Copy from a filing list" :
-            m_workspacePage == Audit ? (m_photoWorkspace ? L"Photo sampling" : L"Audit") : m_workspacePage == Utilities ? L"Utilities" : L"Select files and folders", text);
+            m_workspacePage == Audit ? (m_photoWorkspace ? L"Photo sampling" : L"Audit") : m_workspacePage == Pdf ? L"PDF compression" : m_workspacePage == Downloads ? L"Pack Downloads" : m_workspacePage == Home ? L"DriveToolkit" : m_workspacePage == Others ? L"Other utilities" : L"Select files and folders", text);
     }
-    if (m_workspacePage == Utilities)
+    if (m_workspacePage == Home) return;
+    if (m_workspacePage == Pdf) { PaintPdf(hdc,bounds); return; }
+    if (m_workspacePage == Downloads || m_workspacePage == Others)
     {
-        const auto card = [&](int y, const wchar_t* title, const wchar_t* description)
-        {
-            const CRect panel(x, top + ScaleForDpi(y), right, top + ScaleForDpi(y + 104));
-            dc.FillSolidRect(panel, DarkMode::Color(DarkMode::ColorRole::Window));
-            const CBrush outline(DarkMode::Color(DarkMode::ColorRole::Edge));
-            FrameRect(hdc, &panel, outline);
-            const int inset = ScaleForDpi(14);
-            DrawWorkspaceText(hdc, CRect(x + inset, panel.top + ScaleForDpi(8), right - inset, panel.top + ScaleForDpi(31)), title, text);
-            DrawWorkspaceText(hdc, CRect(x + inset, panel.top + ScaleForDpi(32), right - inset, panel.top + ScaleForDpi(54)), description, text);
-        };
-        card(91, L"PDF compression", L"Reduce a PDF file locally. Save a new copy next to the original.");
-        card(205, L"Pack Downloads", L"Move existing items into a dated folder in Downloads after preview.");
+        DrawWorkspaceText(hdc,CRect(x,top+ScaleForDpi(91),right,top+ScaleForDpi(125)),
+            m_workspacePage==Downloads ? L"Preview and move Downloads into a new timestamped folder." : L"No additional utilities configured.",text);
         return;
     }
     if (ShowsExplorer() && !m_explorerDetails)
@@ -2032,9 +2225,10 @@ void CMainFrame::UpdatePaneText()
     std::wstring status, summary;
     switch (m_workspacePage)
     {
-    case Utilities:
-        status = model->IsScanRunning() ? L"Wait for the current scan to finish" : L"Local utilities · no upload";
-        break;
+    case Home: status=L"Choose a module"; break;
+    case Pdf: status=L"Offline PDF compression"; summary=m_pdfResult; break;
+    case Downloads: status=L"Preview before moving downloads"; break;
+    case Others: status=L"Additional utilities"; break;
     case Start:
         status = L"Choose a drive or open a saved scan";
         summary = m_driveStatus;

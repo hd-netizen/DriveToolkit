@@ -194,8 +194,8 @@ inline DWORD RunQpdf(const fs::path& engine, const std::vector<std::wstring>& ar
     return GetExitCodeProcess(process.value, &code) ? code : GetLastError();
 }
 struct PdfResult { fs::path output, partial; ULONGLONG before = 0, after = 0; std::wstring error; };
-inline PdfResult CompressPdf(const fs::path& engine, const fs::path& input, bool images,
-    const std::function<bool()>& cancelled)
+inline PdfResult CompressPdfAdvanced(const fs::path& engine, const fs::path& input, const fs::path& optimizer,
+    std::vector<std::wstring> args, const std::function<bool()>& cancelled)
 {
     PdfResult result;
     const auto attrs = GetFileAttributesW(engine.c_str());
@@ -225,10 +225,7 @@ inline PdfResult CompressPdf(const fs::path& engine, const fs::path& input, bool
     Handle output(CreateFileW(partial.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &security, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
     if (!output.Valid()) { result.error = ErrorText(GetLastError()); return result; }
     result.partial = partial;
-    std::vector<std::wstring> args{L"--object-streams=generate", L"--recompress-flate", L"--compression-level=9"};
-    if (images) { args.push_back(L"--optimize-images"); args.push_back(L"--jpeg-quality=75"); }
-    args.push_back(input.wstring()); args.push_back(L"-");
-    const auto code = run(args, output.value);
+    const auto code = RunQpdf(optimizer, args, output.value, cancelled);
     const bool flushed = FlushFileBuffers(output.value) != FALSE;
     output.Close();
     if (code != 0 || !flushed || cancelled())
@@ -244,5 +241,12 @@ inline PdfResult CompressPdf(const fs::path& engine, const fs::path& input, bool
     { result.error = ErrorText(GetLastError()); return result; }
     result.output = final; result.partial.clear();
     return result;
+}
+inline PdfResult CompressPdf(const fs::path& engine, const fs::path& input, bool images, const std::function<bool()>& cancelled)
+{
+    std::vector<std::wstring> args{L"--object-streams=generate", L"--recompress-flate", L"--compression-level=9"};
+    if(images) { args.push_back(L"--optimize-images"); args.push_back(L"--jpeg-quality=75"); }
+    args.push_back(input.wstring()); args.push_back(L"-");
+    return CompressPdfAdvanced(engine,input,engine,std::move(args),cancelled);
 }
 }

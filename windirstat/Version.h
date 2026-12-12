@@ -23,7 +23,7 @@
 #endif
 
 #define PRD_MAJVER                  2 // major product version
-#define PRD_MINVER                  10 // minor product version
+#define PRD_MINVER                  11 // minor product version
 #define PRD_PATCH                   0 // patch number for product
 #define PRD_BUILD                   GIT_COUNT // build number for product
 #define FILE_MAJVER                 PRD_MAJVER // major file version
