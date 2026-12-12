@@ -797,6 +797,12 @@ LRESULT CMainFrame::OnCallbackRequest(WPARAM, const LPARAM lParam)
 void CMainFrame::OnAppearanceChanged()
 {
     const bool dark = DarkMode::IsDarkModeActive();
+    if (const auto tree = m_copyPreview.Handle())
+    {
+        ::SendMessageW(tree, TVM_SETBKCOLOR, 0, DarkMode::Color(DarkMode::ColorRole::Window));
+        ::SendMessageW(tree, TVM_SETTEXTCOLOR, 0, DarkMode::Color(DarkMode::ColorRole::WindowText));
+        ::SendMessageW(tree, TVM_SETLINECOLOR, 0, DarkMode::Color(DarkMode::ColorRole::Shadow));
+    }
     if (m_progress.Handle() == nullptr) return;
     SetWindowTheme(m_progress.Handle(), dark ? L"" : nullptr, dark ? L"" : nullptr);
     m_progress.SetBkColor(dark ? DarkMode::Color(DarkMode::ColorRole::Frame) : CLR_DEFAULT);

@@ -161,6 +161,24 @@ public static class WorkspaceUi {
     [void][WorkspaceUi]::PostMessage($window, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
     if (!$process.WaitForExit(10000)) { throw 'The empty workspace could not close.' }
 
+    # A normal folder launch must publish and reopen a complete inventory before enabling Explorer.
+    $downloads = [Environment]::ExpandEnvironmentVariables((Get-ItemPropertyValue -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders' -Name '{374DE290-123F-4565-9164-39C4925E467B}' -ErrorAction SilentlyContinue) ?? (Join-Path $env:USERPROFILE 'Downloads'))
+    [void][IO.Directory]::CreateDirectory($downloads)
+    $before = @(Get-ChildItem -LiteralPath $downloads -Filter 'DriveToolkit_Scan_*.txt' -File).FullName
+    $process = Start-Process -FilePath $app -ArgumentList ('"{0}"' -f $source) -PassThru
+    Wait-For { $process.MainWindowHandle -ne [IntPtr]::Zero }
+    $window = $process.MainWindowHandle
+    $selectStep = [WorkspaceUi]::GetDlgItem($window, 33002)
+    Wait-For { [WorkspaceUi]::IsWindowEnabled($selectStep) }
+    $newScans = @(Get-ChildItem -LiteralPath $downloads -Filter 'DriveToolkit_Scan_*.txt' -File |
+        Where-Object { $_.FullName -notin $before -and $_.Name -match '^DriveToolkit_Scan_[0-9]{8}_[0-9]{6}_[0-9]{3}\.txt$' })
+    if ($newScans.Count -ne 1 -or (Get-Content -LiteralPath $newScans[0].FullName -Tail 1) -cne '# DriveToolkit snapshot complete') {
+        throw 'Interactive scan did not save one complete timestamped inventory.'
+    }
+    [void][WorkspaceUi]::PostMessage($window, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
+    if (!$process.WaitForExit(10000)) { throw 'The scan workspace could not close.' }
+    # Keep the generated inventory in the temporary Windows runner profile.
+
     $metrics = [ordered]@{}
     $timing = [Diagnostics.Stopwatch]::StartNew()
     $process = Start-Process -FilePath $app -ArgumentList ('/loadfrom "{0}"' -f $snapshot) -PassThru

@@ -403,7 +403,7 @@ void CWinDirStatModel::AutoSaveInventory()
     m_saveAttempted = true;
     PWSTR downloads = nullptr;
     bool saved = false;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Downloads, KF_FLAG_DEFAULT, nullptr, &downloads)))
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Downloads, KF_FLAG_CREATE, nullptr, &downloads)))
     {
         const std::filesystem::path folder(downloads);
         CoTaskMemFree(downloads);

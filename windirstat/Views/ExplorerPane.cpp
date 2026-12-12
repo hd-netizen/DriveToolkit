@@ -357,7 +357,7 @@ void CExplorerPane::FitColumns(int width)
     std::array<int, columns.size()> target{};
     target[1] = ScaleForDpi(78);
     target[6] = ScaleForDpi(64);
-    if (available >= ScaleForDpi(360)) target[2] = ScaleForDpi(122);
+    if (available >= ScaleForDpi(360)) target[2] = ScaleForDpi(102);
     if (available >= ScaleForDpi(540) && m_mode != 3) { target[3] = ScaleForDpi(68); target[5] = ScaleForDpi(64); }
     target[0] = std::max(ScaleForDpi(100), available - target[1] - target[2] - target[3] - target[5] - target[6]);
     for (size_t i = 0; i < target.size(); ++i)
@@ -479,7 +479,7 @@ void CExplorerPane::Layout()
     };
     const auto control = [&](int id) { return ::GetDlgItem(Handle(), id); };
     const int bottom = std::max(2 * row + gap, height - row - 2 * gap);
-    m_body = CRect(0, 2 * row + gap, width, bottom);
+    m_body = CRect(0, 2 * (row + gap), width, bottom);
     const bool live = m_mode == 3;
     const bool treeVisible = !live && COptions::ExplorerTreeVisible && width >= ScaleForDpi(780);
     const bool peekVisible = COptions::ExplorerPeekVisible && width >= ScaleForDpi(560);
@@ -573,7 +573,8 @@ void CExplorerPane::Layout()
     const int footer = bottom + gap;
     const int actionWidth = ScaleForDpi(128);
     const int actions = 2 * actionWidth + gap;
-    place(m_summary, actionWidth + gap, footer, std::max(1, width - actions - actionWidth - 2 * gap), row);
+    const int summaryLeft = m_reviewing ? 0 : actionWidth + gap;
+    place(m_summary, summaryLeft, footer, std::max(1, width - actions - summaryLeft - gap), row);
     SetWindowTextW(control(SelectResults), L"Check layer…");
     SetWindowTextW(control(Review), m_reviewing ? L"Back to files" : L"Review checked");
     SetWindowTextW(control(Export), L"Export filing list");
@@ -1369,7 +1370,7 @@ void CExplorerPane::RefreshSelection()
     }
     const auto summary = files || folders ? std::format(L"Checked: {} {}  ·  {} {}  ·  {}",
         FormatCount(files), files == 1 ? L"file" : L"files", FormatCount(folders), folders == 1 ? L"folder" : L"folders",
-        FormatBytes(bytes)) : L"Click a row to peek. Tick a box to include it in the filing list.";
+        FormatBytes(bytes)) : L"Click to peek. Check to include.";
     SetWindowTextW(m_summary, summary.c_str());
     for (const auto id : {Review, Clear, Export, Transfer, Audit})
         ::EnableWindow(::GetDlgItem(Handle(), id), files != 0 || folders != 0);
@@ -1792,7 +1793,7 @@ MessageResult CExplorerPane::OnNotify(WPARAM wParam, LPARAM lParam)
                     std::format(L"{} MB", bytes / 1000000) : std::format(L"{:.1f} GB", bytes / 1.0e9);
                 break;
             }
-            case 2: value = Modified(item); break;
+            case 2: value = Modified(item).substr(0, 10); break;
             case 3: if (IsFolder(&item)) value = FormatCount(item.GetFilesCount()); break;
             case 4: if (IsFolder(&item)) value = FormatCount(item.GetFoldersCount()); break;
             case 5:
