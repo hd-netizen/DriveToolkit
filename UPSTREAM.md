@@ -19,3 +19,4 @@ Version 2.8 adds a connected-drive overview, timestamped scan snapshots, saved-i
 - 2.11.6 supersedes the draft TXT layout with a seven-column scan TSV, restores counts from the tree and retains legacy input.
 - 2.11.7 adds offline extension categories and direct and recursive inventory counts, retaining the compact scan reader.
 - 2.11.8 limits the saved scan to factual metadata. Existing reports retain their independent classification logic.
+- 2.11.9 streams ordinary filing lists, simplifies source selection, verifies PDF page counts and adds local page assembly with bundled QPDF.

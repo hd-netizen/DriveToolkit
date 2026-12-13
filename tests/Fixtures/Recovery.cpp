@@ -382,6 +382,19 @@ void CheckTransfer(const std::wstring& fixture)
                 ReadBytes((fs::path(flat.outputFolder) / L"Albums_2000_01_photo.jpg").wstring()) == bytes,
                 "verified output matches the flatten preview");
         }
+        bool mismatch=false;
+        try { (void)DriveToolkit::PreviewFilingList(list.wstring(),0,0,0,destination.wstring()); }
+        catch(const std::system_error&) { mismatch=true; }
+        Require(mismatch,"reject mismatched source before confirmation");
+        const auto truncated=base / L"truncated-legacy.tsv";
+        {
+            std::ofstream bad(truncated,std::ios::binary|std::ios::noreplace);
+            bad<<DriveToolkit::FilingListHeader<<'\n'<<DriveToolkit::EncodeFilingPath(chosen.wstring())<<'\n';
+        }
+        bool incomplete=false;
+        try { (void)DriveToolkit::PreviewFilingList(truncated.wstring(),0); }
+        catch(const std::system_error&) { incomplete=true; }
+        Require(incomplete,"incomplete absolute lists must not appear ready");
         const auto other = offline / L"other.jpg";
         const auto sampledList = base / L"snapshot-sample.tsv";
         const auto sampledOutput = destination / L"sampled";
@@ -389,6 +402,9 @@ void CheckTransfer(const std::wstring& fixture)
         fs::create_directory(sampledOutput);
         DriveToolkit::WriteRelativeFilingList(offline.wstring(), sampledList.wstring(),
             {{photo.wstring(), L"Album\\photo.jpg"}, {other.wstring(), L"Album\\other.jpg"}}, [] { return false; }, true);
+        const auto siblings=DriveToolkit::PreviewFilingList(sampledList.wstring(),0,0,0,offline.wstring());
+        Require(siblings.totals.plannedFiles==2 && siblings.totals.bytes==2*fs::file_size(photo) &&
+            !siblings.totals.unknownSizes && siblings.paths.empty(),"streamed sibling measurement");
         const auto sample = DriveToolkit::PreviewFilingList(sampledList.wstring(), 1, 3, 42);
         Require(sample.paths == std::vector<fs::path>{L"Album_other.jpg"}, "sampling precedes the folder count");
         const auto measured = DriveToolkit::PreviewFilingList(sampledList.wstring(),1,3,42,offline.wstring());
@@ -766,6 +782,20 @@ int wmain(const int argc, wchar_t** argv)
             Require(pdf::PageCountWithEngine(q,input,never)==1,"read source page count");
             auto png=pdf::RenderWithEngine(gs,input,1,never);
             Require(png.size()>8 && png[0]==137 && png[1]==80 && png[2]==78 && png[3]==71,"real page preview is PNG");
+            const auto merged=input.parent_path()/L"merged documents.pdf";
+            const auto extracted=input.parent_path()/L"selected pages.pdf";
+            const auto mergeError=pdf::AssemblePages(q,{input,input},L"",merged,never);
+            if (!mergeError.empty()) std::wcerr<<mergeError<<std::endl;
+            Require(mergeError.empty() && pdf::PageCountWithEngine(q,merged,never)==2,"merge local PDFs");
+            Require(pdf::AssemblePages(q,{merged},L"2",extracted,never).empty() &&
+                pdf::PageCountWithEngine(q,extracted,never)==1,"extract selected page");
+            Require(!pdf::AssemblePages(q,{merged},L"1-2",extracted,never).empty() &&
+                pdf::PageCountWithEngine(q,extracted,never)==1,"never overwrite extracted pages");
+            std::wstring range;
+            unsigned selected=0;
+            Require(pdf::NormalizePages(L" 1-3, 5 ",5,range,selected)&&selected==4&&range==L"1-3,5","normalize page ranges");
+            for (auto invalid : {L"0",L"4-1",L"6",L"1,",L"1, -3",L"--check"})
+                Require(!pdf::NormalizePages(invalid,5,range,selected),"reject invalid page ranges");
             pdf::Settings settings;
             for(int mode:{1,2})
             {

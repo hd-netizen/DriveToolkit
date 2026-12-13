@@ -11,7 +11,7 @@ Download **DriveToolkit-portable-x64.zip** from [GitHub Releases](https://github
 1. **Start** shows connected drives, their capacity and free space. New installations use light mode and standard scanning. Choose a drive or folder to scan, or open an existing inventory.
 2. **Analysis** opens every folder level and shows up to 100 subfolders per parent. Counts include files hidden from this view. A completed scan is saved in Downloads with a timestamp.
 3. **Explorer** reviews the saved inventory. Click a row to peek inside. Tick a checkbox to include it in the filing list. Tick **Name** to check the current list. **Review checked** shows your selection in its original folders. Export the list as a TSV.
-4. **Copy** opens the last filing list. Confirm the source and destination. Choose all listed files or a random percentage, then review the proposed paths. Keep the folders or flatten folders containing at most one or three selected files. Review the file count, known size and available space. Start copy creates a new job folder. The same window tracks SHA-256 verification, elapsed time and estimated finish.
+4. **Copy** opens the last filing list. Confirm the source and destination. Choose all listed files or a random percentage, then review the proposed paths. Keep the folders or flatten folders containing at most one or three selected files. Review the file count, known size and available space. Review & copy opens a confirmation window. Starting the transfer creates a new job folder. The same window tracks SHA-256 verification, elapsed time and estimated finish.
 
 **Audit** creates a filing list from a sample. Choose a folder in the inventory, select random or systematic sampling, and optionally filter by extension. Compare the file counts and sizes before and after sampling, then export the sample to Copy. **Photo sampling** opens the folder-layer sampler with thumbnail and destination previews, including custom year/month folders.
 
@@ -49,6 +49,7 @@ Both files use **UTF-8 tab-separated text (.tsv)**. Keep the header and end mark
 ## Other tools
 
 - **PDF** previews and compresses PDFs locally using QPDF and Ghostscript. Target size is approximate. Compare the result before saving a new file. Raster mode can remove searchable text, and rewriting may invalidate signatures. Encrypted PDFs are unsupported.
+- **Merge & extract PDFs** creates a new PDF locally. Add multiple PDFs, order them with Move up and Move down, then merge. For extraction, add one PDF and enter pages such as `1-3, 5`. Use a new filename. Check the resulting pages, especially for forms, bookmarks and signatures.
 - **Pack Downloads** previews eligible items and moves them into a timestamped folder in Downloads. Cancelled moves stay in that folder. Check the preview before confirming.
 
 Extract the entire ZIP. Keep `tools` for the PDF engines and `tool` for the templates. A verified copy retains the copied data and receipt. Incomplete jobs keep their recovery files in `.DriveToolkit-state`.

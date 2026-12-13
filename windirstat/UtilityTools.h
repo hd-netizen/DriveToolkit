@@ -195,7 +195,8 @@ inline DWORD RunQpdf(const fs::path& engine, const std::vector<std::wstring>& ar
 }
 struct PdfResult { fs::path output, partial; ULONGLONG before = 0, after = 0; std::wstring error; };
 inline PdfResult CompressPdfAdvanced(const fs::path& engine, const fs::path& input, const fs::path& optimizer,
-    std::vector<std::wstring> args, const std::function<bool()>& cancelled, const fs::path& outputFolder = {})
+    std::vector<std::wstring> args, const std::function<bool()>& cancelled, const fs::path& outputFolder = {},
+    bool lockedSourceValidated = false)
 {
     PdfResult result;
     const auto attrs = GetFileAttributesW(engine.c_str());
@@ -214,9 +215,9 @@ inline PdfResult CompressPdfAdvanced(const fs::path& engine, const fs::path& inp
     result.before = original.QuadPart;
     const auto run = [&](std::vector<std::wstring> args, HANDLE out = INVALID_HANDLE_VALUE)
         { return RunQpdf(engine, args, out, cancelled); };
-    if (run({L"--is-encrypted", input.wstring()}) != 2)
+    if (!lockedSourceValidated && run({L"--is-encrypted", input.wstring()}) != 2)
     { result.error = L"Encrypted PDFs are not supported, or the source could not be read."; return result; }
-    if (run({L"--check", input.wstring()}) != 0)
+    if (!lockedSourceValidated && run({L"--check", input.wstring()}) != 0)
     { result.error = L"Source PDF failed validation or compression was cancelled."; return result; }
     const auto stem = input.stem().wstring() + L"_compressed_" + LocalStamp();
     const auto folder = outputFolder.empty() ? input.parent_path() : outputFolder;

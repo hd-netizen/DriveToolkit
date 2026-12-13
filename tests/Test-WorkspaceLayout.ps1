@@ -166,6 +166,12 @@ public static class WorkspaceUi {
     Wait-For { (Get-ControlText $scan) -eq 'Choose PDF…' -and [WorkspaceUi]::IsWindowVisible([WorkspaceUi]::GetDlgItem($window,33510)) }
     if (![WorkspaceUi]::IsWindowVisible([WorkspaceUi]::GetDlgItem($window,33518)) -or [WorkspaceUi]::IsWindowEnabled([WorkspaceUi]::GetDlgItem($window,33507))) { throw 'Target input or save gate missing.' }
     Save-WorkspacePreview 'pdf-empty.png'
+    [void][WorkspaceUi]::PostMessage($window,0x0111,[IntPtr]33009,[IntPtr]::Zero)
+    Wait-For { [WorkspaceUi]::IsWindowVisible([WorkspaceUi]::GetDlgItem($window,33520)) -and (Get-ControlText $scan) -eq 'Add PDFs…' }
+    if ([WorkspaceUi]::IsWindowEnabled([WorkspaceUi]::GetDlgItem($window,33020))) { throw 'Empty page list must not enable merge.' }
+    Save-WorkspacePreview 'pdf-pages.png'
+    [void][WorkspaceUi]::PostMessage($window,0x0111,[IntPtr]33006,[IntPtr]::Zero)
+    Wait-For { (Get-ControlText $scan) -eq 'Choose PDF…' }
     [void][WorkspaceUi]::SetWindowPos($window,[IntPtr]::Zero,20,20,680,530,0x0014)
     Save-WorkspacePreview 'pdf-compact.png'
     [void][WorkspaceUi]::SetWindowPos($window,[IntPtr]::Zero,20,20,940,725,0x0014)
@@ -384,6 +390,7 @@ public static class WorkspaceUi {
     [void][WorkspaceUi]::PostMessage($window,0x0111,[IntPtr]33003,[IntPtr]::Zero)
     $copyTree = [WorkspaceUi]::GetDlgItem($window,33190)
     Wait-For { [WorkspaceUi]::IsWindowVisible($copyTree) -and [int][WorkspaceUi]::Message($copyTree,0x1105,[IntPtr]::Zero,[IntPtr]::Zero) -ge 2050 }
+    if ([WorkspaceUi]::IsWindowVisible([WorkspaceUi]::GetDlgItem($window,33010))) { throw 'A snapshot source must follow the filing list.' }
     Save-WorkspacePreview 'copy-filing-list.png'
     $runCopy = [WorkspaceUi]::GetDlgItem($window,33020)
     Wait-For { [WorkspaceUi]::IsWindowEnabled($runCopy) }

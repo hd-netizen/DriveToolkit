@@ -69,10 +69,10 @@ inline std::vector<std::wstring> Arguments(const fs::path& path, const Settings&
     }
     a.push_back(L"-f"); a.push_back(path.wstring()); return a;
 }
-inline util::PdfResult CompressWithEngines(const fs::path& q,const fs::path& gs,const fs::path& input,const Settings& s,const std::function<bool()>& cancelled,const fs::path& folder={})
+inline util::PdfResult CompressWithEngines(const fs::path& q,const fs::path& gs,const fs::path& input,const Settings& s,const std::function<bool()>& cancelled,const fs::path& folder={}, bool lockedSourceValidated=false)
 {
     if(s.mode!=0&&!Available(gs)) { util::PdfResult r; r.error=L"Ghostscript is missing. Extract the complete portable package."; return r; }
-    return util::CompressPdfAdvanced(q,input,s.mode==0?q:gs,Arguments(input,s),cancelled,folder);
+    return util::CompressPdfAdvanced(q,input,s.mode==0?q:gs,Arguments(input,s),cancelled,folder,lockedSourceValidated);
 }
 inline util::PdfResult Compress(const fs::path& input,const Settings& s,const std::function<bool()>& cancelled)
 { return CompressWithEngines(util::QpdfPath(),GhostscriptPath(),input,s,cancelled); }
@@ -136,6 +136,8 @@ struct Scratch
         if(!folder.empty()) Dispose(folder,identity,true);
     }
 };
+inline unsigned PageCountWithEngine(const fs::path&,const fs::path&,const std::function<bool()>&);
+
 struct TargetResult
 {
     util::PdfResult pdf;
@@ -167,10 +169,12 @@ inline TargetResult Optimize(const fs::path& q,const fs::path& gs,const fs::path
     util::Handle source(CreateFileW(input.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,
         FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
     if(!source.Valid()) {best.pdf.error=L"Cannot lock the source PDF for preview.";return best;}
+    const auto pages=PageCountWithEngine(q,input,cancelled);
+    if (!pages) {best.pdf.error=cancelled()?L"Preview cancelled.":L"Cannot read PDF pages. Check the PDF and the bundled QPDF tools.";return best;}
     for(const auto& trial:Trials(settings,target))
     {
         if(cancelled()) break;
-        auto candidate=CompressWithEngines(q,gs,input,trial,cancelled,scratch.folder);
+        auto candidate=CompressWithEngines(q,gs,input,trial,cancelled,scratch.folder,best.attempts!=0);
         ++best.attempts;
         if(!candidate.partial.empty()) {scratch.Track(candidate.partial);scratch.Discard(candidate.partial);}
         if(!candidate.output.empty()) scratch.Track(candidate.output);
@@ -188,6 +192,12 @@ inline TargetResult Optimize(const fs::path& q,const fs::path& gs,const fs::path
         }
         else scratch.Discard(candidate.output);
         if(meets) break;
+    }
+    if(!cancelled() && !best.pdf.output.empty() && PageCountWithEngine(q,best.pdf.output,cancelled)!=pages)
+    {
+        scratch.Discard(best.pdf.output);
+        best.pdf.output.clear();
+        best.pdf.error=L"Page count verification failed. Original PDF unchanged.";
     }
     if(cancelled()) {if(!best.pdf.output.empty()) scratch.Discard(best.pdf.output);best.pdf.output.clear();best.pdf.error=L"Preview cancelled.";}
     return best;
@@ -247,4 +257,102 @@ inline std::vector<unsigned char> RenderWithEngine(const fs::path& gs,const fs::
 }
 inline std::vector<unsigned char> Render(const fs::path& path,unsigned page,const std::function<bool()>& cancelled,int dpi=96)
 { return RenderWithEngine(GhostscriptPath(),path,page,cancelled,dpi); }
+
+// Accept positive page numbers and ascending, comma-separated ranges only.
+// The normalized string goes to QPDF as a single argument.
+inline bool NormalizePages(std::wstring_view input, unsigned available, std::wstring& range, unsigned& count)
+{
+    range.clear();
+    count = 0;
+    if (!available) return false;
+    auto spaces = [&] { while (input.starts_with(L' ')) input.remove_prefix(1); };
+    const auto number = [&]() {
+        spaces();
+        unsigned value = 0;
+        while (!input.empty() && input.front() >= L'0' && input.front() <= L'9')
+        {
+            const auto next = 10ULL * value + (input.front() - L'0');
+            if (next > available) return 0u;
+            value = static_cast<unsigned>(next);
+            input.remove_prefix(1);
+        }
+        spaces();
+        return value;
+    };
+    spaces();
+    if (input.empty()) { range = L"1-z"; count = available; return true; }
+    for (;;)
+    {
+        const auto first = number();
+        if (!first) return false;
+        auto last = first;
+        if (input.starts_with(L'-'))
+        {
+            input.remove_prefix(1);
+            last = number();
+            if (last < first) return false;
+        }
+        if (!range.empty()) range += L',';
+        range += std::to_wstring(first);
+        if (last != first) range += L"-" + std::to_wstring(last);
+        if (count > UINT_MAX - (last - first + 1)) return false;
+        count += last - first + 1;
+        if (input.empty()) return true;
+        if (!input.starts_with(L',')) return false;
+        input.remove_prefix(1);
+    }
+}
+
+inline std::wstring AssemblePages(const fs::path& q, const std::vector<fs::path>& inputs,
+    std::wstring_view pages, const fs::path& output, const std::function<bool()>& cancelled)
+{
+    if (!Available(q)) return L"Extract the full portable ZIP to use QPDF.";
+    if (inputs.empty() || (inputs.size() > 1 && !pages.empty())) return L"Choose a single PDF to extract pages.";
+    if (util::Lower(output.extension().wstring()) != L".pdf" || output.filename().native().contains(L':'))
+        return L"Choose a new PDF filename.";
+    if (GetFileAttributesW(output.c_str()) != INVALID_FILE_ATTRIBUTES) return L"That name is already in use. Choose a new filename.";
+    Scratch scratch;
+    if (scratch.folder.empty()) return L"Cannot prepare a temporary folder.";
+    std::vector<std::unique_ptr<util::Handle>> locks;
+    std::vector<std::wstring> args{L"--empty", L"--pages"};
+    size_t length = q.native().size()+64;
+    uint64_t expected = 0;
+    for (const auto& path : inputs)
+    {
+        if (cancelled()) return L"Cancelled.";
+        length += path.native().size()+12;
+        if (length + pages.size() > 32000) return L"Too many paths for one operation. Combine fewer files at a time.";
+        if (!path.is_absolute() || util::Lower(path.extension().wstring()) != L".pdf") return L"Select local PDF files.";
+        auto lock = std::make_unique<util::Handle>(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ,
+            nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OPEN_NO_RECALL, nullptr));
+        BY_HANDLE_FILE_INFORMATION info{};
+        const auto file = path.filename().wstring();
+        if (!lock->Valid() || !GetFileInformationByHandle(lock->value,&info) ||
+            (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_OFFLINE)))
+            return L"Cannot open this local file: " + file;
+        locks.push_back(std::move(lock));
+        if (util::RunQpdf(q,{L"--is-encrypted",path.wstring()},INVALID_HANDLE_VALUE,cancelled) != 2 ||
+            util::RunQpdf(q,{L"--check",path.wstring()},INVALID_HANDLE_VALUE,cancelled) != 0)
+            return L"Check that this PDF is valid and unencrypted: " + file;
+        const auto available = PageCountWithEngine(q,path,cancelled);
+        if (!available) return L"Cannot read pages in " + file;
+        std::wstring range;
+        unsigned count = 0;
+        if (!NormalizePages(pages,available,range,count))
+            return std::format(L"Use page numbers from 1 to {} and ascending ranges, such as 1-3, 5.",available);
+        expected += count;
+        args.push_back(path.wstring());
+        args.push_back(range);
+    }
+    args.insert(args.end(),{L"--",L"-"});
+    const auto result = util::CompressPdfAdvanced(q,inputs.front(),q,std::move(args),cancelled,scratch.folder,true);
+    scratch.Track(result.partial);
+    scratch.Track(result.output);
+    if (cancelled()) return L"Cancelled.";
+    if (result.output.empty() || !result.error.empty() || PageCountWithEngine(q,result.output,cancelled) != expected)
+        return L"Could not verify the new PDF. No output was saved.";
+    if (cancelled()) return L"Cancelled.";
+    if (!CopyFileW(result.output.c_str(),output.c_str(),TRUE)) return util::ErrorText(GetLastError());
+    return {};
+}
 }

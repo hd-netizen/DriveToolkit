@@ -965,8 +965,8 @@ bool SampleMetadata(std::string_view line)
     return line.starts_with("sample\tfnv1a-path-v1\t") || line.starts_with('#');
 }
 
-std::vector<RelativePlanEntry> LayoutEntries(std::istream& list, unsigned threshold,
-    unsigned percent, std::uint64_t seed, const std::function<bool()>& cancelled, bool adoptLayout = true)
+void VisitLayoutEntries(std::istream& list, unsigned threshold,
+    unsigned percent, std::uint64_t seed, const std::function<bool()>& cancelled, bool adoptLayout, const auto& visit)
 {
     std::vector<RelativePlanEntry> entries;
     std::map<std::wstring, size_t> counts;
@@ -984,35 +984,42 @@ std::vector<RelativePlanEntry> LayoutEntries(std::istream& list, unsigned thresh
         auto entry = ParsePlanEntry(line);
         if (!adoptLayout) entry.layout = entry.source;
         if (percent && (entry.directory || !InSample(EncodeFilingPath(entry.source), percent, seed))) continue;
-        if (threshold && !entry.directory)
+        // Only flattening needs a second pass over the selected rows.
+        if (!threshold) { visit(std::move(entry)); continue; }
+        if (!entry.directory)
             for (auto dir = fs::path(entry.layout).parent_path(); !dir.empty(); dir = dir.parent_path()) ++counts[key(dir)];
         entries.push_back(std::move(entry));
     }
-    if (cancelled()) return {};
+    if (cancelled()) return;
     if (!complete || ReadListLine(list,line)) Error(ERROR_INVALID_DATA);
-    if (!threshold) return entries;
+    if (!threshold) return;
+    const auto countIn = [&](const fs::path& folder) -> size_t {
+        const auto found = counts.find(key(folder));
+        return found == counts.end() ? 0 : found->second;
+    };
     std::set<std::wstring> occupied;
-    for (const auto& entry : entries)
-        for (auto dir = fs::path(entry.layout).parent_path(); !dir.empty(); dir = dir.parent_path())
-            if (counts[key(dir)] > threshold) occupied.insert(key(dir));
+    for (const auto& [folder, count] : counts)
+        if (count > threshold) occupied.insert(folder);
     for (const auto& entry : entries)
     {
+        if (cancelled()) return;
         const fs::path layout(entry.layout);
-        if (entry.directory || layout.parent_path().empty() || counts[key(layout.parent_path())] > threshold)
+        if (entry.directory || layout.parent_path().empty() || countIn(layout.parent_path()) > threshold)
             occupied.insert(key(layout));
     }
     std::erase_if(entries, [&](const auto& entry) {
-        const auto n = counts[key(entry.layout)];
-        return entry.directory && n && n <= threshold;
+        if (!entry.directory) return false;
+        const auto n = countIn(entry.layout);
+        return n && n <= threshold;
     });
     for (auto& entry : entries)
     {
-        if (cancelled()) return {};
+        if (cancelled()) return;
         if (entry.directory) continue;
         const fs::path original(entry.layout);
         auto dir = original.parent_path();
         std::wstring prefix;
-        while (!dir.empty() && counts[key(dir)] <= threshold)
+        while (!dir.empty() && countIn(dir) <= threshold)
         {
             prefix = dir.filename().native() + L"_" + prefix;
             dir = dir.parent_path();
@@ -1025,7 +1032,11 @@ std::vector<RelativePlanEntry> LayoutEntries(std::istream& list, unsigned thresh
             dest = dir / (stem + L"_" + std::to_wstring(suffix++) + original.extension().native());
         entry.layout = dest.native();
     }
-    return entries;
+    for (auto& entry : entries)
+    {
+        if (cancelled()) return;
+        visit(std::move(entry));
+    }
 }
 
 TransferTotals MeasurePlan(std::istream& plan, const fs::path& root, const fs::path& destination,
@@ -1194,45 +1205,60 @@ FilingPreview PreviewFilingList(const std::wstring& file, unsigned threshold, un
         while (ReadListLine(stream,line) && line != FilingListFooter)
         {
             if (cancelled()) return {};
+            if (line.empty()) continue;
             const auto path = DecodeLine(line);
+            if (!IsFilingListPath(path) || path.ends_with(L'\\')) Error(ERROR_INVALID_NAME);
             if (measureRoot.empty()) result.paths.emplace_back(path);
             ++result.totals.plannedFiles;
             ++result.totals.unknownSizes;
         }
+        if (line != FilingListFooter || ReadListLine(stream,line))
+            Error(ERROR_INVALID_DATA, "Incomplete filing list. Export the list again.");
         return result;
     }
+    if (header.starts_with("Type\tPath\tBytes\t"))
+        throw std::runtime_error("This is a saved scan. Open it in Start, then export a filing list from Explorer.");
     if (header != SnapshotFilingListHeader && header != IdentityFilingListHeader && header != RelativeFilingListHeader)
-        Error(ERROR_INVALID_DATA);
+        throw std::runtime_error("Choose a filing list exported from Explorer or Audit.");
     if (!ReadListLine(stream,line) || !line.starts_with("root\t")) Error(ERROR_INVALID_DATA);
-    if (header == SnapshotFilingListHeader) result.root = DecodeLine(std::string_view(line).substr(5));
-    auto entries = LayoutEntries(stream, threshold, percent, seed, cancelled, adoptLayout);
-    // Confirmation only needs the totals. Build destination paths only for the offline tree.
+    if (header == SnapshotFilingListHeader)
+    {
+        result.root = DecodeLine(std::string_view(line).substr(5));
+        if (!IsFilingListPath(result.root)) Error(ERROR_INVALID_NAME, "Invalid source folder in filing list");
+        if (!measureRoot.empty() && CompareStringOrdinal(result.root.c_str(), -1,
+            PlainPath(LongPath(measureRoot).native()).c_str(), -1, TRUE) != CSTR_EQUAL)
+            Error(ERROR_BAD_PATHNAME, "The source folder must match the filing list");
+    }
     if (measureRoot.empty())
     {
-        result.paths.reserve(entries.size());
-        for (auto& entry : entries)
-        {
-            if (cancelled()) return {};
+        VisitLayoutEntries(stream, threshold, percent, seed, cancelled, adoptLayout, [&](RelativePlanEntry&& entry) {
             if (entry.directory) entry.layout += L"\\";
             else ++result.totals.plannedFiles;
             result.paths.emplace_back(std::move(entry.layout));
-        }
+        });
     }
     else
     {
         const auto root = LongPath(measureRoot);
         const auto rootPins = OpenTransferFolder(measureRoot,"source");
         const auto scope = Canonical(rootPins.back());
-        for (const auto& entry : entries)
-        {
-            if (cancelled()) return {};
-            if (entry.directory) continue;
+        // Keep the validated parent open across adjacent siblings during measurement.
+        fs::path current;
+        std::vector<Handle> pins;
+        VisitLayoutEntries(stream, threshold, percent, seed, cancelled, adoptLayout, [&](const RelativePlanEntry& entry) {
+            if (entry.directory) return;
             ++result.totals.plannedFiles;
             try
             {
                 const auto input = root / entry.source;
-                const auto pins = PinDirectories(input.parent_path());
-                if (!WithinPath(Canonical(pins.back()),scope,false)) Error(ERROR_BAD_PATHNAME);
+                const auto parent = input.parent_path();
+                if (parent != current)
+                {
+                    auto next = PinDirectories(parent);
+                    if (!WithinPath(Canonical(next.back()),scope,false)) Error(ERROR_BAD_PATHNAME);
+                    current = parent;
+                    pins = std::move(next);
+                }
                 WIN32_FILE_ATTRIBUTE_DATA data{};
                 if (!GetFileAttributesExW(input.c_str(),GetFileExInfoStandard,&data) ||
                     (data.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) Error(ERROR_INVALID_DATA);
@@ -1240,8 +1266,9 @@ FilingPreview PreviewFilingList(const std::wstring& file, unsigned threshold, un
                 result.totals.bytes += std::min(bytes,UINT64_MAX-result.totals.bytes);
             }
             catch (const std::system_error&) { ++result.totals.unknownSizes; }
-        }
+        });
     }
+    if (cancelled()) return {};
     return result;
 }
 
@@ -1511,9 +1538,10 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
                         {
                             if (options.randomPercent)
                                 plan << "sample\tfnv1a-path-v1\t" << options.sampleSeed << '\t' << options.randomPercent << '\n';
-                            for (const auto& entry : LayoutEntries(list, options.flattenThreshold,
-                                options.randomPercent, options.sampleSeed, cancelled, options.adoptLayout))
-                                WritePlanRow(plan, entry.source, entry.layout, entry.directory);
+                            VisitLayoutEntries(list, options.flattenThreshold, options.randomPercent, options.sampleSeed,
+                                cancelled, options.adoptLayout, [&](const RelativePlanEntry& entry) {
+                                    WritePlanRow(plan, entry.source, entry.layout, entry.directory);
+                                });
                         }
                         else while (!cancelled() && ReadListLine(list, line) && line != FilingListFooter)
                             plan << line << '\n';

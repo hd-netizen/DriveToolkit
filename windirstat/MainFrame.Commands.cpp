@@ -29,12 +29,12 @@
 namespace
 {
 constexpr UINT NavFirst = 33000;
-enum Workspace : UINT { Analyzer = 1, Explorer, Transfer, Audit, Start, Pdf, Home, Downloads, Others };
+enum Workspace : UINT { Analyzer = 1, Explorer, Transfer, Audit, Start, Pdf, Home, Downloads, PdfPages };
 struct WorkspaceLabel { UINT id; const wchar_t* title; };
 constexpr std::array Workspaces{
     WorkspaceLabel{ Analyzer, L"Analysis" }, WorkspaceLabel{ Explorer, L"Explorer" },
     WorkspaceLabel{ Transfer, L"Copy" }, WorkspaceLabel{ Audit, L"Audit" }, WorkspaceLabel{ Start, L"Start" },
-    WorkspaceLabel{ Pdf, L"Compress" }
+    WorkspaceLabel{ Pdf, L"Compress" }, WorkspaceLabel{ PdfPages, L"Merge & extract" }
 };
 constexpr UINT ScanButton = NavFirst + 10;
 constexpr UINT ExportButton = ScanButton + 1;
@@ -336,7 +336,7 @@ bool CMainFrame::CreateWorkspace()
         if (!button.Create(Workspaces[i].title, style, CRect(), this, NavFirst + Workspaces[i].id))
             return false;
     }
-    constexpr std::array<const wchar_t*,4> modules{L"Drive Analysis",L"PDF",L"Pack Downloads",L"Others"};
+    constexpr std::array<const wchar_t*,4> modules{L"Drive Analysis",L"Compress PDF",L"Pack Downloads",L"Merge & extract PDFs"};
     for (size_t i=0;i<modules.size();++i)
     {
         m_moduleTiles[i].moduleIcon=static_cast<int>(i);
@@ -347,6 +347,14 @@ bool CMainFrame::CreateWorkspace()
         !m_pdfZoomButton.Create(L"Fit page",style,CRect(),this,33505) ||
         !m_pdfOpenButton.Create(L"Open PDF",style,CRect(),this,33506) ||
         !m_pdfSaveButton.Create(L"Save PDF…",style,CRect(),this,33507)) return false;
+    m_pageList=CreateWindowExW(WS_EX_CLIENTEDGE,WC_LISTBOXW,L"",WS_CHILD|WS_TABSTOP|WS_VSCROLL|LBS_NOINTEGRALHEIGHT|LBS_NOTIFY,
+        0,0,0,0,Handle(),reinterpret_cast<HMENU>(33520),GetAppInstance(),nullptr);
+    m_pageRange=CreateWindowExW(WS_EX_CLIENTEDGE,WC_EDITW,L"",WS_CHILD|WS_TABSTOP|ES_AUTOHSCROLL,
+        0,0,0,0,Handle(),reinterpret_cast<HMENU>(33521),GetAppInstance(),nullptr);
+    if (!m_pageList || !m_pageRange) return false;
+    for (auto window : {m_pageList,m_pageRange}) ::SendMessageW(window,WM_SETFONT,reinterpret_cast<WPARAM>(GetAppFont(window)),0);
+    ::SendMessageW(m_pageRange,EM_SETLIMITTEXT,1024,0);
+    ::SendMessageW(m_pageRange,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(L"Example: 1-3, 5, 8-10"));
     CreatePdfSettings();
     m_navigation[1].EnableWindow(false);
     m_navigation[3].EnableWindow(false);
@@ -423,7 +431,9 @@ void CMainFrame::LayoutClient(const CRect& client)
     put(m_homeButton,x,top+gap,homeWidth,!home);
     constexpr std::array order{4,0,1,2,3};
     for (int i = 0; i < 5; ++i) put(m_navigation[order[i]], x+homeWidth+gap+i*(tab+gap), top+gap,tab,drive);
-    put(m_navigation[5],x+homeWidth+gap,top+gap,ScaleForDpi(116),m_workspacePage==Pdf);
+    const bool pages=m_workspacePage==PdfPages;
+    put(m_navigation[5],x+homeWidth+gap,top+gap,ScaleForDpi(116),m_workspacePage==Pdf || pages);
+    put(m_navigation[6],x+homeWidth+2*gap+ScaleForDpi(116),top+gap,ScaleForDpi(148),m_workspacePage==Pdf || pages);
     const int tileW=std::min(ScaleForDpi(340),(available-gap)/2);
     const int tileH=std::max(ScaleForDpi(80),std::min(ScaleForDpi(168),(client.Height()-ScaleForDpi(120)-gap)/2));
     const int tileX=x+(available-2*tileW-gap)/2;
@@ -468,6 +478,23 @@ void CMainFrame::LayoutClient(const CRect& client)
         put(m_pdfZoomButton,x,footer,ScaleForDpi(86),true);
         put(m_pdfOpenButton,x+ScaleForDpi(94),footer,ScaleForDpi(90),true);
     }
+    ::ShowWindow(m_pageList,pages?SW_SHOWNA:SW_HIDE);
+    ::ShowWindow(m_pageRange,pages && m_pageInputs.size()==1?SW_SHOWNA:SW_HIDE);
+    if (pages)
+    {
+        const int side=std::min(ScaleForDpi(185),available/3);
+        const int listWidth=available-side-2*gap;
+        const int first=top+ScaleForDpi(136), foot=int(client.bottom)-pad-row;
+        const int actions=right-side;
+        ::SetWindowPos(m_pageList,nullptr,x,first,listWidth,std::max(1,foot-first-2*gap),position);
+        ::SetWindowPos(m_pageRange,nullptr,x+ScaleForDpi(66),foot,listWidth-ScaleForDpi(66),row,position);
+        put(m_scanButton,actions,first,side,true);
+        put(m_importButton,actions,first+row+2*gap,side,true);
+        put(m_extraButton,actions,first+2*row+3*gap,side,true);
+        put(m_layoutButton,actions,first+3*row+5*gap,side,true);
+        put(m_quickButton,actions,first+4*row+6*gap,side,true);
+        put(m_copyButton,actions,foot,side,true);
+    }
     if (m_workspacePage == Downloads)
         put(m_extraButton,x,top+ScaleForDpi(139),std::min(ScaleForDpi(230),available),true);
     if (photos)
@@ -488,10 +515,10 @@ void CMainFrame::LayoutClient(const CRect& client)
     const int sideWidth = std::min(col,ScaleForDpi(300));
     if (copy)
     {
-        put(m_scanButton, x, top + ScaleForDpi(145), col, true);
+        put(m_exportButton, x, top + ScaleForDpi(145), col, true);
         put(m_extraButton, x + col + gap, top + ScaleForDpi(145), col, true);
         put(m_importButton, x + 2*(col + gap), top + ScaleForDpi(145), col, true);
-        put(m_exportButton, right - col, top + ScaleForDpi(56), col, true);
+        put(m_scanButton, right - col, top + ScaleForDpi(52), col, m_copyPreviewReady && !m_sourceFromList);
         const int side = right-sideWidth;
         put(m_fitGraph, side, top + ScaleForDpi(225), sideWidth, true);
         put(m_layoutButton, side, top + ScaleForDpi(261), sideWidth, true);
@@ -1481,11 +1508,19 @@ void CMainFrame::RefreshCopyPreview()
         try { preview = DriveToolkit::PreviewFilingList(m_filingList, m_flattenThreshold, m_randomPercent, m_sampleSeed, {}, []{return false;},m_adoptFilingLayout); }
         catch (const std::exception& e) { error = Localization::ConvertToWideString(e.what()); }
     }).ShowModal();
-    if (!preview.root.empty()) m_transferSource = preview.root;
+    m_sourceFromList = !preview.root.empty();
+    if (m_sourceFromList) m_transferSource = preview.root;
+    else if (!error.empty() || m_filingList.empty()) m_transferSource.clear();
     m_copyPreviewReady = error.empty() && !preview.paths.empty();
     m_explorer.PopulatePreview(m_copyPreview.Handle(),preview.paths,!error.empty() ? error.c_str() :
-        m_filingList.empty() ? L"Choose a filing list to preview its files." : L"No files selected.",&m_copyDetails);
-    m_copyStatus = m_copyPreviewReady ? FormatCount(preview.totals.plannedFiles) + L" files listed" : L"No files ready";
+        m_filingList.empty() ? L"Import a filing list from Explorer or Audit." :
+        m_randomPercent ? L"No files in this sample. Try a larger percentage." : L"The filing list has no entries.",&m_copyDetails);
+    const auto files = preview.totals.plannedFiles;
+    const auto folders = preview.paths.size() - files;
+    m_copySelection = m_copyPreviewReady ? FormatCount(files) + (files == 1 ? L" file" : L" files") :
+        m_randomPercent && error.empty() ? L"No matching files" : L"—";
+    m_copyStatus = m_copyPreviewReady ? m_copySelection : std::wstring{};
+    if (folders) m_copyStatus += L" · " + FormatCount(folders) + (folders==1 ? L" listed folder" : L" listed folders");
     m_fitGraph.active = m_adoptFilingLayout;
     m_layoutButton.active = !m_adoptFilingLayout && m_flattenThreshold == 0;
     m_expandLayer.active = !m_adoptFilingLayout && m_flattenThreshold == 1;
@@ -1685,7 +1720,19 @@ void CMainFrame::OnPdfSettingsChanged(UINT id)
     if(mode==2 && selected(4)==0) ::SendMessageW(m_pdfSettings[4],CB_SETCURSEL,1,0);
     if(id && m_pdfTrialReady)
     {
-        m_pdfTrialReady=false; m_pdfResult=L"Settings changed — regenerate preview";
+        m_pdfTrialReady=false;
+        m_pdfResult=L"Settings changed. Try compression again.";
+        m_pdfOutput.clear();
+        m_quickButton.EnableWindow(false);
+        if (m_pdfCompare)
+        {
+            m_pdfCompare=false;
+            m_pdfPreview.reset();
+            m_pdfInfo.clear();
+            m_pdfOpenButton.EnableWindow(!m_pdfSource.empty());
+            m_pdfZoomButton.EnableWindow(false);
+            m_quickButton.SetText(L"Show compressed");
+        }
         m_pdfSaveButton.EnableWindow(false);
     }
     if (id && m_workspacePage == Pdf)
@@ -1693,6 +1740,94 @@ void CMainFrame::OnPdfSettingsChanged(UINT id)
         m_pdfSaveButton.active = m_pdfTrialReady;
         UpdatePaneText();
         Invalidate(false);
+    }
+}
+
+void CMainFrame::RefreshPageList(int selected)
+{
+    ::SendMessageW(m_pageList,WM_SETREDRAW,FALSE,0);
+    ::SendMessageW(m_pageList,LB_RESETCONTENT,0,0);
+    for (size_t i=0;i<m_pageInputs.size();++i)
+    {
+        const auto& path=m_pageInputs[i];
+        const auto line=std::format(L"  {}.   {}    ·    {}",i+1,path.filename().wstring(),path.parent_path().wstring());
+        ::SendMessageW(m_pageList,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(line.c_str()));
+    }
+    if (!m_pageInputs.empty())
+        ::SendMessageW(m_pageList,LB_SETCURSEL,std::clamp(selected,0,static_cast<int>(m_pageInputs.size())-1),0);
+    ::SendMessageW(m_pageList,WM_SETREDRAW,TRUE,0);
+    ::InvalidateRect(m_pageList,nullptr,TRUE);
+    if (m_pageInputs.size()!=1) ::SetWindowTextW(m_pageRange,L"");
+    RefreshWorkspace();
+    UpdateLayout();
+}
+
+void CMainFrame::EditPdfPages(UINT id)
+{
+    const int selected=static_cast<int>(::SendMessageW(m_pageList,LB_GETCURSEL,0,0));
+    const int count=static_cast<int>(m_pageInputs.size());
+    if (id==ScanButton)
+    {
+        CComPtr<IFileOpenDialog> dialog;
+        DWORD options=0;
+        const COMDLG_FILTERSPEC filter{L"PDF documents",L"*.pdf"};
+        if (FAILED(dialog.CoCreateInstance(CLSID_FileOpenDialog)) || FAILED(dialog->GetOptions(&options)) ||
+            FAILED(dialog->SetOptions(options|FOS_ALLOWMULTISELECT|FOS_FORCEFILESYSTEM|FOS_DONTADDTORECENT|FOS_FILEMUSTEXIST)) ||
+            FAILED(dialog->SetFileTypes(1,&filter))) return;
+        dialog->SetTitle(L"Add PDF files");
+        if (FAILED(dialog->Show(Handle()))) return;
+        CComPtr<IShellItemArray> items;
+        DWORD n=0;
+        if (FAILED(dialog->GetResults(&items)) || FAILED(items->GetCount(&n))) return;
+        std::vector<std::filesystem::path> added;
+        for (DWORD i=0;i<n;++i)
+        {
+            CComPtr<IShellItem> item;
+            CComHeapPtr<wchar_t> path;
+            if (FAILED(items->GetItemAt(i,&item)) || FAILED(item->GetDisplayName(SIGDN_FILESYSPATH,&path)) || !path) return;
+            added.emplace_back(static_cast<const wchar_t*>(path));
+        }
+        m_pageInputs.insert(m_pageInputs.end(),added.begin(),added.end());
+        RefreshPageList(count);
+    }
+    else if (id==RunCopy && count)
+    {
+        wchar_t pages[1025]{};
+        if (count==1) ::GetWindowTextW(m_pageRange,pages,static_cast<int>(std::size(pages)));
+        if (count==1 && std::wstring_view(pages).find_first_not_of(L' ')==std::wstring_view::npos)
+        {
+            ShowMessageBox(Handle(),L"Enter the pages to extract or add another PDF to merge.",L"PDF pages",MB_OK);
+            return;
+        }
+        const auto& first=m_pageInputs.front();
+        const auto name=first.parent_path()/(first.stem().wstring()+(count==1?L"_pages_":L"_merged_")+
+            DriveToolkit::Utilities::LocalStamp()+L".pdf");
+        const auto output=CDialog::PickFile(CDialog::FilePickerMode::Save,L"PDF files (*.pdf)|*.pdf||",this,L"pdf",name.wstring());
+        if (!output) return;
+        std::wstring error;
+        CProgressDlg progress(0,CProgressDlg::Flags::None,this,[&](auto* p) {
+            try
+            {
+                error=DriveToolkit::PdfTools::AssemblePages(DriveToolkit::Utilities::QpdfPath(),
+                    m_pageInputs,pages,*output,[p]{return p->IsCancelled();});
+            }
+            catch (const std::exception& e) { error=Localization::ConvertToWideString(e.what()); }
+        });
+        progress.ShowModal();
+        if (!error.empty()) ShowMessageBox(Handle(),error,L"PDF not saved",MB_OK|MB_ICONWARNING);
+        else if (ShowMessageBox(Handle(),*output+L"\n\nOpen the new PDF?",L"PDF saved",MB_YESNO|MB_ICONINFORMATION)==IDYES)
+            ShellExecuteW(Handle(),L"open",output->c_str(),nullptr,nullptr,SW_SHOWNORMAL);
+    }
+    else if (id==QuickActions) { m_pageInputs.clear(); RefreshPageList(0); }
+    else if (selected>=0 && selected<count)
+    {
+        if (id==LayoutButton) { m_pageInputs.erase(m_pageInputs.begin()+selected); RefreshPageList(selected); }
+        else if ((id==ImportInventory && selected>0) || (id==ExtraButton && selected+1<count))
+        {
+            const int to=selected+(id==ImportInventory?-1:1);
+            std::swap(m_pageInputs[selected],m_pageInputs[to]);
+            RefreshPageList(to);
+        }
     }
 }
 
@@ -1789,7 +1924,7 @@ void CMainFrame::PaintPdf(HDC dc,const CRect& bounds)
     else if (!m_pdfPreview)
     {
         auto rect=preview;
-        const auto message=m_pdfSource.empty()?L"Select a PDF to preview its pages":L"Page preview unavailable";
+        const auto message=m_pdfSource.empty()?L"Select a PDF to preview its pages":m_pdfInfo.empty()?L"Preview needs updating":L"Page preview unavailable";
         SetBkMode(dc,TRANSPARENT); SetTextColor(dc,text);
         DrawTextW(dc,message,-1,&rect,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
     }
@@ -1855,7 +1990,8 @@ void CMainFrame::CompressLocalPdf()
     }
     m_pdfScratch=std::move(scratch);m_pdfOutput=result.pdf.output;m_pdfCompare=true;m_pdfTrialReady=true;m_pdfTargetMet=result.met;
     const auto saving=result.pdf.before?100.0*(1.0-static_cast<double>(result.pdf.after)/result.pdf.before):0.0;
-    m_pdfResult=std::format(L"{} → {} ({:.1f}% saved)",FormatBytes(result.pdf.before),FormatBytes(result.pdf.after),saving);
+    m_pdfResult=std::format(L"{} → {} · {}",FormatBytes(result.pdf.before),FormatBytes(result.pdf.after),
+        saving<0?std::format(L"{:.1f}% larger",-saving):saving>0?std::format(L"{:.1f}% smaller",saving):std::wstring(L"Unchanged"));
     if(s.mode!=0) m_pdfResult+=std::format(L" · {} DPI",result.actual.dpi);
     if(target) m_pdfResult+=result.met?L" · Target met":L" · Target not met";
     PreviewPdf();
@@ -1941,7 +2077,7 @@ void CMainFrame::OnWorkspaceCommand(UINT id)
     const auto* model = CWinDirStatModel::Get();
     if (id >= 33500 && id <= 33504)
     {
-        constexpr std::array pages{Start,Pdf,Downloads,Others,Home};
+        constexpr std::array pages{Start,Pdf,Downloads,PdfPages,Home};
         SelectWorkspace(pages[id-33500]);
     }
     else if (id == 33505 && m_workspacePage==Pdf) { m_pdfZoom=1; m_pdfPanX=m_pdfPanY=0; m_pdfZoomButton.SetText(L"Fit page"); Invalidate(false); }
@@ -1951,7 +2087,7 @@ void CMainFrame::OnWorkspaceCommand(UINT id)
         const auto& path=m_pdfCompare?m_pdfOutput:m_pdfSource;
         if(!path.empty()) ShellExecuteW(Handle(),L"open",path.c_str(),nullptr,nullptr,SW_SHOWNORMAL);
     }
-    else if (id >= NavFirst + Analyzer && id <= NavFirst + Others)
+    else if (id >= NavFirst + Analyzer && id <= NavFirst + PdfPages)
         SelectWorkspace(id - NavFirst);
     else if (m_workspacePage == Pdf)
     {
@@ -1961,6 +2097,7 @@ void CMainFrame::OnWorkspaceCommand(UINT id)
         else if (id == QuickActions && !m_pdfOutput.empty()) { m_pdfCompare=!m_pdfCompare; PreviewPdf(); }
         else if (id == RunCopy) CompressLocalPdf();
     }
+    else if (m_workspacePage == PdfPages) EditPdfPages(id);
     else if (m_workspacePage == Downloads && id == ExtraButton) PackLocalDownloads();
     else if (m_workspacePage == Analyzer || m_workspacePage == Start)
     {
@@ -2030,7 +2167,7 @@ void CMainFrame::OnWorkspaceCommand(UINT id)
                 std::random_device entropy;
                 m_sampleSeed = (static_cast<std::uint64_t>(entropy()) << 32) | entropy();
             }
-            else m_randomPercent = 0;
+            else if (!std::exchange(m_randomPercent,0u)) return;
             RefreshCopyPreview();
         }
         if (id == FitGraph || id == LayoutButton || id == ExpandLayer || id == CollapseLayer)
@@ -2054,12 +2191,13 @@ void CMainFrame::OnWorkspaceCommand(UINT id)
                 m_adoptFilingLayout = true;
                 RefreshCopyPreview();
                 if (m_copyPreviewReady) RememberFilingList(m_transferSource,*list);
+                UpdateLayout();
             }
         }
-        if (id == ScanButton)
-            if (auto source = CDialog::PickFolder(this, m_transferSource)) m_transferSource = *source;
+        if (id == ScanButton && m_copyPreviewReady && !m_sourceFromList)
+            if (auto source = CDialog::PickFolder(this, m_transferSource)) { m_transferSource = *source; RefreshCopyPreview(); }
         if (id == ExtraButton)
-            if (auto target = CDialog::PickFolder(this, m_transferTarget)) m_transferTarget = *target;
+            if (auto target = CDialog::PickFolder(this, m_transferTarget)) { m_transferTarget = *target; m_copyStatus = m_copySelection; }
         if (id == RunCopy && m_copyPreviewReady && !m_filingList.empty()) RunTransfer();
         RefreshWorkspace();
     }
@@ -2113,12 +2251,12 @@ void CMainFrame::RefreshWorkspace()
         (m_workspacePage == Analyzer && !running && !settled);
     m_extraButton.active = m_workspacePage == Downloads;
     m_exportButton.active = (m_workspacePage == Audit && m_photoWorkspace) ||
-        (m_workspacePage == Transfer && m_filingList.empty());
+        (m_workspacePage == Transfer && !m_copyPreviewReady && !m_randomPercent);
     m_quickButton.active = false;
     m_scanButton.EnableWindow(m_workspacePage != Pdf || !running);
     m_extraButton.EnableWindow(m_workspacePage == Pdf ? !running && m_pdfPage < m_pdfPages :
         m_workspacePage != Downloads || !running);
-    m_importButton.EnableWindow(m_workspacePage == Transfer ? !m_filingList.empty() :
+    m_importButton.EnableWindow(m_workspacePage == Transfer ? (m_copyPreviewReady || m_randomPercent != 0) :
         !running && (m_workspacePage != Pdf || m_pdfPage > 1));
     m_exportButton.EnableWindow(m_workspacePage == Transfer || settled);
     m_layoutButton.EnableWindow(m_workspacePage != Audit || m_photoWorkspace || m_sample.selected > 0);
@@ -2137,6 +2275,8 @@ void CMainFrame::RefreshWorkspace()
     case Transfer:
     {
         const auto sample = m_randomPercent ? std::format(L"Random sample · {}% ▾",m_randomPercent) : std::wstring(L"All listed files ▾");
+        for (auto* button : {&m_fitGraph,&m_layoutButton,&m_expandLayer,&m_collapseLayer})
+            button->EnableWindow(m_copyPreviewReady);
         label(m_scanButton,L"Choose source…");
         label(m_importButton,sample.c_str());
         label(m_exportButton,L"Import filing list…");
@@ -2145,7 +2285,7 @@ void CMainFrame::RefreshWorkspace()
         label(m_layoutButton,L"Keep source folders");
         label(m_expandLayer,L"Flatten single-file folders");
         label(m_collapseLayer,L"Flatten folders with ≤3 files");
-        label(m_copyButton,L"Start verified copy");
+        label(m_copyButton,L"Review & copy…");
         m_copyButton.EnableWindow(m_copyPreviewReady && !m_filingList.empty() && !m_transferSource.empty() && !m_transferTarget.empty());
         break;
     }
@@ -2156,6 +2296,25 @@ void CMainFrame::RefreshWorkspace()
         label(m_folderOptions,m_photoWorkspace ? L"Photo options…" : L"Choose scope…");
         m_layoutButton.active = !m_photoWorkspace && m_sample.selected > 0;
         break;
+    case PdfPages:
+    {
+        const int count=static_cast<int>(m_pageInputs.size());
+        const int selected=static_cast<int>(::SendMessageW(m_pageList,LB_GETCURSEL,0,0));
+        m_scanButton.active=count==0;
+        label(m_scanButton,L"Add PDFs…");
+        label(m_importButton,L"Move up");
+        label(m_extraButton,L"Move down");
+        label(m_layoutButton,L"Remove from list");
+        label(m_quickButton,L"Clear list");
+        label(m_copyButton,count==1?L"Extract pages…":L"Merge PDFs…");
+        m_importButton.EnableWindow(selected>0);
+        m_extraButton.EnableWindow(selected>=0 && selected+1<count);
+        m_layoutButton.EnableWindow(selected>=0);
+        m_layoutButton.active=false;
+        m_quickButton.EnableWindow(count>0);
+        m_copyButton.EnableWindow(count>0);
+        break;
+    }
     case Downloads:
         label(m_extraButton,L"Pack Downloads…");
         break;
@@ -2195,7 +2354,7 @@ void CMainFrame::RefreshWorkspace()
 
 HBRUSH CMainFrame::OnWorkspaceColor(CDC* dc, WindowRef window, UINT type)
 {
-    if (m_workspacePage == Pdf && !DarkMode::IsHighContrastActive())
+    if ((m_workspacePage == Pdf || m_workspacePage == PdfPages) && !DarkMode::IsHighContrastActive())
     {
         if (const auto brush = DarkMode::OnCtlColor(dc,type))
         {
@@ -2227,14 +2386,25 @@ void CMainFrame::OnWorkspacePaint()
         const GdiObjectSelection titleFont(hdc, &heading);
         DrawWorkspaceText(hdc, CRect(x, top + ScaleForDpi(48), ShowsExplorer() ? right - ScaleForDpi(170) : right, top + ScaleForDpi(84)),
             m_workspacePage == Start ? L"Connected drives" : m_workspacePage == Analyzer ? L"Analysis" : m_workspacePage == Transfer ? L"Copy" :
-            m_workspacePage == Audit ? (m_photoWorkspace ? L"Photo sampling" : L"Audit") : m_workspacePage == Pdf ? L"PDF compression" : m_workspacePage == Downloads ? L"Pack Downloads" : m_workspacePage == Home ? L"DriveToolkit" : m_workspacePage == Others ? L"Other utilities" : L"Select files and folders", text);
+            m_workspacePage == Audit ? (m_photoWorkspace ? L"Photo sampling" : L"Audit") : m_workspacePage == Pdf ? L"PDF compression" : m_workspacePage == Downloads ? L"Pack Downloads" : m_workspacePage == Home ? L"DriveToolkit" : m_workspacePage == PdfPages ? L"Merge & extract PDFs" : L"Select files and folders", text);
     }
     if (m_workspacePage == Home) return;
     if (m_workspacePage == Pdf) { PaintPdf(hdc,bounds); return; }
-    if (m_workspacePage == Downloads || m_workspacePage == Others)
+    if (m_workspacePage == PdfPages)
+    {
+        DrawWorkspaceText(hdc,CRect(x,top+ScaleForDpi(87),right,top+ScaleForDpi(116)),
+            m_pageInputs.empty()?L"Add one PDF to extract pages or several to merge in order.":
+            m_pageInputs.size()==1?L"Enter the page numbers below or add another PDF to merge.":
+            L"Files merge from top to bottom. Select a file to change its position.",text);
+        const int foot=int(bounds.bottom)-pad;
+        DrawWorkspaceText(hdc,CRect(x,foot-ScaleForDpi(32),right-ScaleForDpi(205),foot),
+            m_pageInputs.size()==1?L"Pages":L"Save as a new PDF. Original files stay unchanged.",text);
+        return;
+    }
+    if (m_workspacePage == Downloads)
     {
         DrawWorkspaceText(hdc,CRect(x,top+ScaleForDpi(91),right,top+ScaleForDpi(125)),
-            m_workspacePage==Downloads ? L"Preview and move Downloads into a new timestamped folder." : L"No additional utilities configured.",text);
+            L"Preview and move Downloads into a new timestamped folder.",text);
         return;
     }
     if (ShowsExplorer() && !m_explorerDetails)
@@ -2275,7 +2445,8 @@ void CMainFrame::OnWorkspacePaint()
             });
         }
         m_driveRefreshAt = reading.valid() ? 0 : nextRead;
-        m_driveStatus = std::format(L"{} connected drives", FormatCount(volumes.size()));
+        m_driveStatus = volumes.empty() && reading.valid() ? L"Checking drives…" :
+            std::format(L"{} connected {}",FormatCount(volumes.size()),volumes.size()==1?L"drive":L"drives");
         const int columns = right-x >= ScaleForDpi(560) ? 2 : 1;
         const int width = std::min(ScaleForDpi(410),(right-x-gap*(columns-1))/columns);
         const int height = ScaleForDpi(86);
@@ -2291,10 +2462,19 @@ void CMainFrame::OnWorkspacePaint()
             const CBrush outline(DarkMode::Color(DarkMode::ColorRole::Shadow));
             FrameRect(hdc,&card,outline);
             const int inner = left+2*gap, end = left+width-2*gap;
-            DrawWorkspaceText(hdc,CRect(inner,y+gap,end,y+ScaleForDpi(31)),drive.label,text);
+            const int labelEnd = drive.size ? end-ScaleForDpi(98) : end;
+            DrawWorkspaceText(hdc,CRect(inner,y+gap,labelEnd,y+ScaleForDpi(31)),drive.label,text);
+            if (drive.size)
+            {
+                const auto usage = std::format(L"{:.0f}% used",100.0*(1.0-double(drive.free)/drive.size));
+                CRect percent(labelEnd,y+gap,end,y+ScaleForDpi(31));
+                DrawTextW(hdc,usage.c_str(),-1,&percent,DT_RIGHT|DT_SINGLELINE|DT_VCENTER);
+            }
             const int bar = y+ScaleForDpi(39);
             dc.FillSolidRect(CRect(inner,bar,end,bar+ScaleForDpi(6)),DarkMode::Color(DarkMode::ColorRole::Control));
-            if (drive.size) dc.FillSolidRect(CRect(inner,bar,inner+static_cast<int>((end-inner)*(1.0-double(drive.free)/drive.size)),bar+ScaleForDpi(6)),Accent());
+            if (drive.size) dc.FillSolidRect(CRect(inner,bar,inner+static_cast<int>((end-inner)*(1.0-double(drive.free)/drive.size)),bar+ScaleForDpi(6)),
+                !DarkMode::IsHighContrastActive() && drive.free<drive.size/10 ?
+                    (DarkMode::IsDarkModeActive()?RGB(248,173,83):RGB(184,92,15)) : Accent());
             DrawWorkspaceText(hdc,CRect(inner,bar+gap,end,y+height-gap),
                 drive.size ? FormatBytes(drive.free)+L" free of "+FormatBytes(drive.size) : L"Capacity unavailable",text);
         }
@@ -2305,14 +2485,23 @@ void CMainFrame::OnWorkspacePaint()
     if (m_workspacePage == Transfer)
     {
         const int col = (right - x - 2*gap) / 3;
+        const auto file = std::filesystem::path(m_filingList).filename().wstring();
+        DrawWorkspaceText(hdc,CRect(x+ScaleForDpi(75),top+ScaleForDpi(50),
+            right-(m_copyPreviewReady && !m_sourceFromList ? col+gap : 0),top+ScaleForDpi(84)),
+            file.empty() ? L"Import a filing list to begin" : file,text);
         auto field = [&](int index,const wchar_t* caption,const std::wstring& value) {
             const int left = x + index*(col+gap);
-            DrawWorkspaceText(hdc, CRect(left,top+ScaleForDpi(87),left+col,top+ScaleForDpi(112)),caption,text);
-            DrawWorkspaceText(hdc, CRect(left,top+ScaleForDpi(112),left+col,top+ScaleForDpi(142)),value,text);
+            const CFont heading(-ScaleForDpi(14),FW_SEMIBOLD,wds::strFontSegoeUI);
+            {
+                const GdiObjectSelection title(hdc,&heading);
+                DrawWorkspaceText(hdc, CRect(left,top+ScaleForDpi(91),left+col,top+ScaleForDpi(114)),caption,text);
+            }
+            CRect line(left,top+ScaleForDpi(114),left+col,top+ScaleForDpi(142));
+            DrawTextW(hdc,value.c_str(),-1,&line,DT_PATH_ELLIPSIS|DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX);
         };
-        field(0,L"1   From",m_transferSource);
-        field(1,L"2   To",m_transferTarget);
-        field(2,L"3   Sampling",std::filesystem::path(m_filingList).filename().native());
+        field(0,L"1   Source",m_transferSource.empty()?L"Choose a filing list":m_transferSource);
+        field(1,L"2   Destination",m_transferTarget.empty()?L"Choose a folder":m_transferTarget);
+        field(2,L"3   Sampling",m_copySelection);
         DrawWorkspaceText(hdc, CRect(x,top+ScaleForDpi(190),x+2*col,top+ScaleForDpi(218)),L"Destination preview",text);
         DrawWorkspaceText(hdc, CRect(right-std::min(col,ScaleForDpi(300)),top+ScaleForDpi(190),right,top+ScaleForDpi(218)),L"Folder structure",text);
         return;
@@ -2411,7 +2600,10 @@ void CMainFrame::UpdatePaneText()
         if (m_pdfPages) summary = std::format(L"Page {} of {}",m_pdfPage,m_pdfPages);
         break;
     case Downloads: status=L"Preview before moving downloads"; break;
-    case Others: status=L"Additional utilities"; break;
+    case PdfPages:
+        status=L"Page copies may lose bookmarks, forms and digital signatures";
+        summary=std::format(L"{} {}",m_pageInputs.size(),m_pageInputs.size()==1?L"PDF":L"PDFs");
+        break;
     case Start:
         status = L"Choose a drive or open a saved scan";
         summary = m_driveStatus;

@@ -231,7 +231,7 @@ public:
     CItem* m_workingItem = nullptr;
 
     CWdsSplitterWnd m_subSplitter{ COptions::SubSplitterPos.Ptr() }; // Nested splitter holding two of the panes
-    std::array<CWorkspaceButton, 6> m_navigation;
+    std::array<CWorkspaceButton, 7> m_navigation;
     std::array<CWorkspaceButton, 4> m_moduleTiles;
     CWorkspaceButton m_homeButton;
     std::array<HWND, 8> m_pdfSettings{};
@@ -250,6 +250,11 @@ public:
     void SavePdfPreview();
     void CreatePdfSettings();
     void LayoutPdfSettings(int x, int y, int width, bool show);
+    std::vector<std::filesystem::path> m_pageInputs;
+    HWND m_pageList{}, m_pageRange{};
+    void EditPdfPages(UINT id);
+    void OnPageSelected(UINT) { RefreshWorkspace(); }
+    void RefreshPageList(int selected);
     void ChoosePdf();
     void PreviewPdf();
     void OnPdfSettingsChanged(UINT);
@@ -293,7 +298,8 @@ public:
     std::wstring m_copyStatus, m_driveStatus, m_savedListStatus;
     ULONGLONG m_savedListUntil = 0;
     MessageResult OnNotify(WPARAM wParam, LPARAM lParam) override;
-    bool m_copyPreviewReady = false;
+    bool m_copyPreviewReady = false, m_sourceFromList = false;
+    std::wstring m_copySelection;
     std::uint64_t m_sampleSeed = 0;
     unsigned m_randomPercent = 0;
     std::wstring m_photoPattern;
@@ -468,6 +474,7 @@ inline std::span<const RouteEntry> CMainFrame::Routes()
         Route::Control<&OnWorkspaceCommand>(BN_CLICKED, 33000, 33024),
         Route::Command<&OnWorkspaceCommand>(33001, 33009),
         Route::Control<&OnWorkspaceCommand>(BN_CLICKED, 33500, 33507),
+        Route::Control<&OnPageSelected>(LBN_SELCHANGE, 33520, 33520),
         Route::Control<&OnPdfSettingsChanged>(EN_CHANGE, 33518, 33518),
         Route::Window<&OnPdfWheel>(WM_MOUSEWHEEL),
         Route::Control<&OnPdfSettingsChanged>(CBN_SELCHANGE, 33510, 33515),
