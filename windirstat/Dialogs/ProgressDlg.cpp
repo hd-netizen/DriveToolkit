@@ -118,14 +118,52 @@ void CProgressDlg::LayoutStatusProgress()
     if (bar.right <= bar.left || bar.bottom <= bar.top) return;
     m_docked = true;
     m_statusStarted = GetTickCount64();
-    // A translucent owner-bound shade avoids screenshot capture and leaves the
-    // underlying content visible. The status strip remains sharp and interactive.
+    // An owner-bound blur (or translucent fallback) leaves the status strip sharp and interactive.
     m_dimWindow = CreateWindowExW(WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
-        L"STATIC",nullptr,WS_POPUP,body.left,body.top,body.right-body.left,
+        L"STATIC",nullptr,WS_POPUP | SS_BLACKRECT,body.left,body.top,body.right-body.left,
         std::max(0L,bar.top-body.top),owner,nullptr,GetAppInstance(),nullptr);
     if (m_dimWindow)
     {
-        SetLayeredWindowAttributes(m_dimWindow,0,DarkMode::IsDarkModeActive()?105:85,LWA_ALPHA);
+        bool blurred = false;
+        const int width = body.right-body.left, height = bar.top-body.top;
+        // Blur only the visible application client area, in memory. Never capture
+        // the desktop or write a screenshot; use a shade if the app is obscured.
+        const auto foreground = GetForegroundWindow();
+        if ((foreground == owner || foreground == Handle()) && width > 0 && height > 0 &&
+            static_cast<ULONGLONG>(width)*height <= 16000000)
+        {
+            if (const HDC source = ::GetDC(owner))
+            {
+                const HDC small = ::CreateCompatibleDC(source), large = ::CreateCompatibleDC(source);
+                const int sw = std::max(1,width/18), sh = std::max(1,height/18);
+                const HBITMAP tiny = ::CreateCompatibleBitmap(source,sw,sh);
+                const HBITMAP full = ::CreateCompatibleBitmap(source,width,height);
+                if (small && large && tiny && full)
+                {
+                    const auto oldSmall = ::SelectObject(small,tiny), oldLarge = ::SelectObject(large,full);
+                    ::SetStretchBltMode(small,HALFTONE);
+                    ::SetBrushOrgEx(small,0,0,nullptr);
+                    ::SetStretchBltMode(large,HALFTONE);
+                    ::SetBrushOrgEx(large,0,0,nullptr);
+                    if (::StretchBlt(small,0,0,sw,sh,source,0,0,width,height,SRCCOPY) &&
+                        ::StretchBlt(large,0,0,width,height,small,0,0,sw,sh,SRCCOPY))
+                    {
+                        POINT origin{0,0}, position{body.left,body.top};
+                        SIZE size{width,height};
+                        BLENDFUNCTION blend{AC_SRC_OVER,0,235,0};
+                        blurred = ::UpdateLayeredWindow(m_dimWindow,nullptr,&position,&size,large,&origin,0,&blend,ULW_ALPHA) != FALSE;
+                    }
+                    ::SelectObject(small,oldSmall);
+                    ::SelectObject(large,oldLarge);
+                }
+                if (tiny) ::DeleteObject(tiny);
+                if (full) ::DeleteObject(full);
+                if (small) ::DeleteDC(small);
+                if (large) ::DeleteDC(large);
+                ::ReleaseDC(owner,source);
+            }
+        }
+        if (!blurred) SetLayeredWindowAttributes(m_dimWindow,0,DarkMode::IsDarkModeActive()?105:85,LWA_ALPHA);
         ::ShowWindow(m_dimWindow,SW_SHOWNOACTIVATE);
     }
     ModifyStyle(WS_BORDER | WS_CAPTION | WS_SYSMENU,0,SWP_FRAMECHANGED);
@@ -433,6 +471,7 @@ void CProgressDlg::OnTimer(const UINT_PTR nIDEvent)
 void CProgressDlg::OnCancel()
 {
     if (m_finished) return CDialog::OnCancel();
+    if (HasFlag(Flags::NoCancel)) return;
     // Request cancellation
     CWaitCursor wc;
     {

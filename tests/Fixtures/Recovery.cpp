@@ -553,6 +553,39 @@ void CheckTransfer(const std::wstring& fixture)
         Require(original.copied==1&&original.finalized&&fs::exists(fs::path(original.outputFolder)/L"sub"/chosen.filename()),"ignore list layout in execution");
         Require(ReadBytes(chosen.wstring())==bytes,"source remains unchanged");
     });
+    Test("merge filing lists and export the verified net selection", [&]
+    {
+        const auto a=base/L"merge-a.tsv", b=base/L"merge-b.tsv", net=base/L"merge-net.tsv";
+        const auto conflict=base/L"merge-conflict.tsv", otherRoot=base/L"merge-other-root.tsv";
+        const auto destination=target/L"merge-output";
+        fs::create_directory(destination);
+        DriveToolkit::WriteRelativeFilingList(source.wstring(),a.wstring(),
+            {{chosen.wstring(),L"Archive\\chosen.txt"}},[]{return false;},true);
+        DriveToolkit::WriteRelativeFilingList(source.wstring(),b.wstring(),
+            {{chosen.wstring(),L"Archive\\chosen.txt"},{omitted.wstring(),L"Archive\\other.txt"}},[]{return false;},true);
+        Require(DriveToolkit::MergeFilingLists({a.wstring(),b.wstring()},net.wstring(),[]{return false;})==1,
+            "one overlapping source is removed");
+        auto preview=DriveToolkit::PreviewFilingList(net.wstring(),0);
+        Require(preview.totals.plannedFiles==2 && preview.paths.size()==2,"net preview contains two distinct files");
+        const auto result=DriveToolkit::CopySelection(net.wstring(),destination.wstring(),true,[]{return false;},{},
+            {.sourceScope=source.wstring(),.adoptLayout=true,.cleanCompletedJob=true});
+        Require(result.copied==2 && result.finalized && result.cleanupComplete,"merged copy verifies both unique files");
+        DriveToolkit::ExportNetCopiedList(result.outputFolder,source.wstring());
+        auto saved=DriveToolkit::PreviewFilingList((fs::path(result.outputFolder)/L"Net-filing-list.tsv").wstring(),0);
+        std::ranges::sort(saved.paths);
+        std::ranges::sort(preview.paths);
+        Require(saved.totals.plannedFiles==2 && saved.paths==preview.paths,"net list retains the actual verified layout");
+        DriveToolkit::WriteRelativeFilingList(source.wstring(),conflict.wstring(),
+            {{chosen.wstring(),L"Different\\chosen.txt"}},[]{return false;},true);
+        DriveToolkit::WriteRelativeFilingList(target.wstring(),otherRoot.wstring(),{},[]{return false;},true);
+        for (const auto& invalid : {conflict,otherRoot})
+        {
+            bool rejected=false;
+            try { DriveToolkit::MergeFilingLists({a.wstring(),invalid.wstring()},(base/L"merge-invalid.tsv").wstring(),[]{return false;}); }
+            catch (const std::exception&) { rejected=true; }
+            Require(rejected && !fs::exists(base/L"merge-invalid.tsv"),"conflicting mappings and roots are rejected before output");
+        }
+    });
     Test("interrupted clean job retains state and successful resume finalizes", [&]
     {
         const auto destination=target/L"clean-resume";fs::create_directory(destination);

@@ -1693,6 +1693,9 @@ void CMainFrame::RefreshCopyPreview()
     m_copySelection = m_copyPreviewReady ? FormatCount(files) + (files == 1 ? L" file" : L" files") :
         m_randomPercent && error.empty() ? L"No matching files" : L"—";
     m_copyStatus = m_copyPreviewReady ? m_copySelection : std::wstring{};
+    if (m_copyPreviewReady && GetTickCount64()<m_savedListUntil &&
+        std::filesystem::path(m_filingList).filename().wstring().starts_with(L"Net_Filing_List_"))
+        m_copyStatus += L" · "+m_savedListStatus;
     if (folders) m_copyStatus += L" · " + FormatCount(folders) + (folders==1 ? L" listed folder" : L" listed folders");
     m_fitGraph.active = m_adoptFilingLayout;
     m_layoutButton.active = !m_adoptFilingLayout && m_flattenThreshold == 0;
@@ -1723,7 +1726,8 @@ void CMainFrame::RunTransfer(bool verifyOnly, const std::wstring& resumeJob)
         reconciliation = TimestampedPath(*output, L"Backup_Reconciliation_", L".csv");
     }
     DriveToolkit::TransferResult report;
-    std::wstring error;
+    std::wstring error, netError;
+    bool netSaved = false;
     CProgressDlg copy(0, CProgressDlg::Flags::Pausable, this, [&](auto* progress)
     {
         try {
@@ -1754,8 +1758,12 @@ void CMainFrame::RunTransfer(bool verifyOnly, const std::wstring& resumeJob)
                     { progress->SetTransferOverall(totals.scannedFiles, totals.plannedFiles, totals.bytes, totals.verifiedBytes); }, m_flattenThreshold, m_sampleSeed, m_adoptFilingLayout, true});
             if (!verifyOnly && report.finalized && std::filesystem::path(m_filingList).filename().wstring().starts_with(L"Net_Filing_List_"))
             {
-                try { DriveToolkit::ExportNetCopiedList(report.outputFolder,folder); }
-                catch (const std::exception& failure) { report.details += L"\nNet filing list could not be saved: " + Localization::ConvertToWideString(failure.what()); }
+                try { DriveToolkit::ExportNetCopiedList(report.outputFolder,folder); netSaved = true; }
+                catch (const std::exception& failure)
+                {
+                    netError = Localization::ConvertToWideString(failure.what());
+                    report.details += L"\nNet filing list could not be saved: " + netError;
+                }
             }
             if (!verifyOnly)
                 progress->FinishCopy(std::format(L"{} copied and verified   ·   {} failed   ·   {} unverified",
@@ -1836,6 +1844,15 @@ void CMainFrame::RunTransfer(bool verifyOnly, const std::wstring& resumeJob)
         if (!report.receiptComplete || !report.historyComplete) m_copyStatus += L" · Incomplete records";
         if(report.finalized&&report.cleanupComplete) m_copyStatus+=L" · Copied-filing-list.tsv saved";
         else if(!report.details.empty()||!report.finalized) {UpdatePaneText();ShowMessageBox(Handle(),text,L"Copy complete — records retained",MB_OK|MB_ICONWARNING);return;}
+        if(netSaved) m_copyStatus+=L" · Net filing list saved";
+        if(!netError.empty())
+        {
+            m_copyStatus+=L" · Net list export failed";
+            UpdatePaneText();
+            ShowMessageBox(Handle(),L"Files were copied and verified, but the net filing list could not be exported:\n"+netError,
+                L"Net filing list",MB_OK|MB_ICONWARNING);
+            return;
+        }
         UpdatePaneText();
         return;
     }
