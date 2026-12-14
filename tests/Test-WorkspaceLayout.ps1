@@ -301,6 +301,28 @@ public static class WorkspaceUi {
     if (![WorkspaceUi]::IsWindowEnabled($sharedAction) -or (Get-ControlText $sharedAction) -ne 'Sampling…') {
         throw 'Audit inherited a disabled PDF comparison control.'
     }
+    $populationPane = [WorkspaceUi]::GetDlgItem($window,33191)
+    if ([int][WorkspaceUi]::Message($populationPane,0x1105,[IntPtr]::Zero,[IntPtr]::Zero) -gt 1200) {
+        throw 'Audit must bound the native population preview independently of the full plan.'
+    }
+    [void][WorkspaceUi]::PostMessage($window,0x0111,[IntPtr]33023,$sharedAction)
+    Wait-For {
+        $dialog = [WorkspaceUi]::GetLastActivePopup($window)
+        $dialog -ne $window -and [WorkspaceUi]::IsWindowVisible([WorkspaceUi]::GetDlgItem($dialog,3909))
+    }
+    $auditDialog = [WorkspaceUi]::GetLastActivePopup($window)
+    $amount = [WorkspaceUi]::GetDlgItem($auditDialog,1206)
+    $method = [WorkspaceUi]::GetDlgItem($auditDialog,1237)
+    if ((Get-ControlText $amount) -ne '20' -or [int][WorkspaceUi]::Message($amount,0x0146,[IntPtr]::Zero,[IntPtr]::Zero) -lt 5) {
+        throw 'Percentage sampling default or presets are missing.'
+    }
+    [void][WorkspaceUi]::Message($method,0x014e,[IntPtr]1,[IntPtr]::Zero)
+    [void][WorkspaceUi]::Message($auditDialog,0x0111,[IntPtr](1237 + 65536),$method)
+    if ((Get-ControlText $amount) -ne '1000' -or (Get-ControlText ([WorkspaceUi]::GetDlgItem($auditDialog,3909))) -notmatch '100') {
+        throw 'Fixed-count sampling did not update its default and range.'
+    }
+    [void][WorkspaceUi]::PostMessage($auditDialog,0x0111,[IntPtr]2,[IntPtr]::Zero)
+    Wait-For { ![WorkspaceUi]::IsWindowVisible($auditDialog) }
     Save-WorkspacePreview 'audit.png'
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33011, [WorkspaceUi]::GetDlgItem($window,33011))
     Wait-For { [WorkspaceUi]::IsWindowVisible($folderMap) }
@@ -311,6 +333,9 @@ public static class WorkspaceUi {
     Save-WorkspacePreview 'photo-comparison.png'
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33001, [IntPtr]::Zero)
     Wait-For { [WorkspaceUi]::IsWindowVisible($folderMap) }
+    $fitAll = [WorkspaceUi]::GetDlgItem($window,33022)
+    Wait-For { [WorkspaceUi]::IsWindowVisible($fitAll) -and [WorkspaceUi]::IsWindowEnabled($fitAll) -and (Get-ControlText $fitAll) -eq 'Fit all' }
+    [void][WorkspaceUi]::PostMessage($window,0x0111,[IntPtr]33022,$fitAll)
     Save-WorkspacePreview 'analysis.png'
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33002, $selectStep)
     Wait-For { [WorkspaceUi]::IsWindowVisible($details) }

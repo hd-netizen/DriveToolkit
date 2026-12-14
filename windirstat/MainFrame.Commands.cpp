@@ -129,6 +129,7 @@ public:
     explicit GeneralAuditDialog(WindowRef parent) : CDialog(IDD_TOOLKIT_GENERAL_AUDIT, parent) {}
     std::vector<std::wstring> extensions;
     bool editing = false;
+    std::uint64_t population = 0;
     DriveToolkit::GeneralAuditOptions options;
 
 protected:
@@ -145,33 +146,101 @@ protected:
         add(IDC_TOOLKIT_AUDIT_GROUP, {L"No grouping", L"Parent folder", L"Modification year", L"File extension", L"Custom folders"});
         GetDlgItem(IDOK).SetText(L"Preview sample");
         ::SendMessageW(GetDlgItem(IDC_TOOLKIT_SEED).Handle(), EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Optional: generated if blank"));
-        GetDlgItem(IDC_TOOLKIT_PARAMETER).SetText(editing ? std::to_wstring(options.amount) : L"20");
+        const auto types = GetDlgItem(IDC_TOOLKIT_AUDIT_EXTENSIONS);
+        for (const auto* label : {L"All files",L"pdf",L"doc docx",L"xls xlsx xlsm",L"dwg dxf",L"jpg jpeg png",L"pdf docx xlsx"})
+            ::SendMessageW(types.Handle(),CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label));
+        types.SetText(L"All files");
         if (editing)
         {
             ::SendMessageW(GetDlgItem(IDC_TOOLKIT_AUDIT_METHOD).Handle(), CB_SETCURSEL, static_cast<WPARAM>(options.method), 0);
             ::SendMessageW(GetDlgItem(IDC_TOOLKIT_AUDIT_GROUP).Handle(), CB_SETCURSEL, static_cast<WPARAM>(options.grouping), 0);
-            GetDlgItem(IDC_TOOLKIT_SEED).SetText(std::to_wstring(options.seed));
+            GetDlgItem(IDC_TOOLKIT_SEED).SetText(options.seed ? std::to_wstring(options.seed) : L"");
             std::wstring filter;
             for (const auto& ext : extensions) filter += ext + L" ";
-            GetDlgItem(IDC_TOOLKIT_AUDIT_EXTENSIONS).SetText(filter);
+            if (!filter.empty()) GetDlgItem(IDC_TOOLKIT_AUDIT_EXTENSIONS).SetText(filter);
             std::wstring folders;
             for (const auto& folder : options.folders) { if (!folders.empty()) folders += L"|"; folders += folder; }
             GetDlgItem(IDC_TOOLKIT_AUDIT_FOLDERS).SetText(folders);
         }
+        UpdateChoices(true);
         return CDialog::OnInitDialog();
     }
+
+    void UpdateChoices(bool initial)
+    {
+        const auto method = ::SendMessageW(GetDlgItem(IDC_TOOLKIT_AUDIT_METHOD).Handle(),CB_GETCURSEL,0,0);
+        const bool percentage = method == 0 || method == 2;
+        const auto control = GetDlgItem(IDC_TOOLKIT_PARAMETER);
+        const auto previous = control.GetText();
+        ::SendMessageW(control.Handle(),CB_RESETCONTENT,0,0);
+        if (percentage)
+        {
+            for (const auto* label : {L"1",L"2",L"5",L"10",L"20",L"25",L"50",L"100"})
+                ::SendMessageW(control.Handle(),CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label));
+        }
+        else
+        {
+            for (const auto* label : {L"10",L"50",L"100",L"250",L"500",L"1000",L"5000",L"10000"})
+                ::SendMessageW(control.Handle(),CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label));
+        }
+        const auto fallback = percentage ? 20ull : std::max(1ull,std::min(1000ull,population));
+        control.SetText(initial ? std::to_wstring(editing ? options.amount : fallback) :
+            percentage == m_percentage && !previous.empty() ? previous : std::to_wstring(fallback));
+        m_percentage = percentage;
+        GetDlgItem(IDC_TOOLKIT_AUDIT_SIZE_HINT).SetText(percentage ?
+            L"Suggested 1–20%; valid 1–100% per group." :
+            L"Suggested 100–1,000 per group; capped by eligible files.");
+        const auto grouping = ::SendMessageW(GetDlgItem(IDC_TOOLKIT_AUDIT_GROUP).Handle(),CB_GETCURSEL,0,0);
+        GetDlgItem(IDC_TOOLKIT_AUDIT_FOLDERS).EnableWindow(grouping == 4);
+    }
+
+    bool OnCommand(WPARAM wParam, LPARAM lParam) override
+    {
+        const auto id = LOWORD(wParam);
+        if (id == IDC_TOOLKIT_AUDIT_METHOD && HIWORD(wParam) == CBN_SELCHANGE)
+        {
+            UpdateChoices(false);
+            return true;
+        }
+        if (id == IDC_TOOLKIT_AUDIT_GROUP && HIWORD(wParam) == CBN_SELCHANGE)
+        {
+            GetDlgItem(IDC_TOOLKIT_AUDIT_FOLDERS).EnableWindow(
+                ::SendMessageW(GetDlgItem(IDC_TOOLKIT_AUDIT_GROUP).Handle(),CB_GETCURSEL,0,0) == 4);
+            return true;
+        }
+        if (id == IDC_TOOLKIT_AUDIT_NEW_SEED && HIWORD(wParam) == BN_CLICKED)
+        {
+            std::random_device random;
+            GetDlgItem(IDC_TOOLKIT_SEED).SetText(std::to_wstring((static_cast<std::uint64_t>(random()) << 32) | random()));
+            return true;
+        }
+        return CDialog::OnCommand(wParam,lParam);
+    }
+
+    bool m_percentage = true;
 
     void OnOK() override
     {
         extensions.clear();
         auto filter = GetDlgItem(IDC_TOOLKIT_AUDIT_EXTENSIONS).GetText();
+        if (filter == L"All files") filter.clear();
         for (auto& c : filter) c = c == L',' || c == L';' ? L' ' : static_cast<wchar_t>(towlower(c));
         std::wistringstream tokens(filter);
         for (std::wstring ext; tokens >> ext;) extensions.push_back(ext.starts_with(L".") ? ext : L"." + ext);
         const auto method = ::SendMessageW(GetDlgItem(IDC_TOOLKIT_AUDIT_METHOD).Handle(), CB_GETCURSEL, 0, 0);
         const auto grouping = ::SendMessageW(GetDlgItem(IDC_TOOLKIT_AUDIT_GROUP).Handle(), CB_GETCURSEL, 0, 0);
-        BOOL valid = FALSE;
-        const unsigned amount = GetDlgItemInt(Handle(), IDC_TOOLKIT_PARAMETER, &valid, FALSE);
+        const auto amountText = GetDlgItem(IDC_TOOLKIT_PARAMETER).GetText();
+        unsigned amount = 0;
+        bool valid = !amountText.empty();
+        for (const auto digit : amountText)
+        {
+            if (digit < L'0' || digit > L'9' || amount > (UINT_MAX - (digit - L'0')) / 10)
+            {
+                valid = false;
+                break;
+            }
+            amount = amount * 10 + (digit - L'0');
+        }
         const bool percentage = method == 0 || method == 2;
         const auto seed = GetDlgItem(IDC_TOOLKIT_SEED).GetText();
         std::uint64_t value = 0;
@@ -211,6 +280,11 @@ protected:
                 if (from == folder.npos) continue;
                 folder = folder.substr(from, folder.find_last_not_of(L" ") - from + 1);
                 options.folders.emplace_back(folder);
+            }
+            if (options.folders.empty())
+            {
+                ShowMessageBox(Handle(),L"Enter at least one relative folder for custom groups.",L"General Audit",MB_OK | MB_ICONWARNING);
+                return;
             }
         }
         CDialog::OnOK();
@@ -452,11 +526,12 @@ void CMainFrame::LayoutClient(const CRect& client)
         button->ShowWindow(SW_HIDE);
     if (scan)
     {
-        const int width = std::min(ScaleForDpi(175),(available-2*gap)/3);
+        const int width = std::min(ScaleForDpi(175),(available-3*gap)/4);
         const int buttons = top+ScaleForDpi(139);
         put(m_scanButton,x,buttons,width,true);
         put(m_importButton,x+width+gap,buttons,width,true);
         put(m_exportButton,x+2*(width+gap),buttons,width,ready);
+        put(m_fitGraph,x+3*(width+gap),buttons,width,ready);
     }
     if (m_workspacePage == Start)
     {
@@ -574,7 +649,7 @@ void CMainFrame::SelectWorkspace(UINT page)
     }
     if (ShowsExplorer()) m_fileTabbedView->SetActiveTab(FileTab::Tree);
     ApplyPaneVisibility();
-    if (page == Audit) RefreshSample();
+    if (page == Audit) RefreshSample(true);
     RefreshWorkspace();
     UpdateLayout();
 }
@@ -880,7 +955,7 @@ void CMainFrame::SendExplorerSelectionToAudit()
     SelectWorkspace(Audit);
     m_folderGraph.SetScope(source);
     m_folderGraph.SetAuditSelectionOnly(true);
-    RefreshWorkspace();
+    RefreshSample(true);
 }
 
 void CMainFrame::ExportFilingList(bool transfer)
@@ -1207,19 +1282,37 @@ void CMainFrame::RunGeneralAudit()
     }
     GeneralAuditDialog dialog(this);
     dialog.options = m_settings;
+    dialog.population = root->GetFilesCount();
     dialog.extensions = m_extensions;
     dialog.editing = true;
     if (dialog.ShowModal() != IDOK) return;
     m_settings = dialog.options;
     m_extensions = dialog.extensions;
+    m_auditConfigured = true;
     RefreshSample();
 }
 
-void CMainFrame::CompareSample(std::vector<std::filesystem::path>& before, std::vector<std::filesystem::path>& after,
-    uint64_t sourceBytes, uint64_t sampledBytes)
+namespace
 {
-    m_beforeLabel = std::format(L"Before    {} {}   ·   {}", FormatCount(before.size()), before.size() == 1 ? L"file" : L"files", FormatBytes(sourceBytes));
-    m_afterLabel = std::format(L"After    {} {}   ·   {}", FormatCount(after.size()), after.size() == 1 ? L"file" : L"files", FormatBytes(sampledBytes));
+constexpr size_t AuditPreviewLimit = 1000;
+constexpr std::uint64_t AuditAutomaticLimit = 20000;
+}
+
+void CMainFrame::CompareSample(std::vector<std::filesystem::path>& before, std::vector<std::filesystem::path>& after,
+    uint64_t sourceBytes, uint64_t sampledBytes, std::optional<std::uint64_t> population, std::optional<std::uint64_t> selected)
+{
+    const auto beforeCount = population.value_or(before.size()), afterCount = selected.value_or(after.size());
+    if (before.size() > AuditPreviewLimit) before.resize(AuditPreviewLimit);
+    if (after.size() > AuditPreviewLimit) after.resize(AuditPreviewLimit);
+    const auto label = [](const wchar_t* title, std::uint64_t count, std::uint64_t bytes, size_t shown) {
+        auto result = std::format(L"{}    {} {}   ·   {}",title,FormatCount(count),count == 1 ? L"file" : L"files",FormatBytes(bytes));
+        if (count > shown) result += std::format(L"   ·   preview {}",FormatCount(shown));
+        return result;
+    };
+    m_beforeLabel = label(L"Before",beforeCount,sourceBytes,before.size());
+    m_afterLabel = label(L"After",afterCount,sampledBytes,after.size());
+    // Only a bounded preview goes into the native tree controls. The full plan
+    // and exact counts remain available for export, independent of this display.
     std::ranges::sort(before);
     std::ranges::sort(after);
     m_explorer.PopulatePreview(m_beforeTree.Handle(),before,L"No matching files");
@@ -1228,7 +1321,7 @@ void CMainFrame::CompareSample(std::vector<std::filesystem::path>& before, std::
     UpdateLayout();
 }
 
-void CMainFrame::RefreshSample()
+void CMainFrame::RefreshSample(bool automatic)
 {
     const auto* root = IsAuditReady() ? m_folderGraph.Scope() : nullptr;
     m_sample = {};
@@ -1237,35 +1330,61 @@ void CMainFrame::RefreshSample()
     std::wstring error;
     if (root && root->IsTypeOrFlag(IT_DIRECTORY,IT_DRIVE) && DriveToolkit::IsFilingListPath(root->GetPath()))
     {
-        CProgressDlg preview(0, CProgressDlg::Flags::None, this, [&](auto* progress)
+        if (!m_auditConfigured)
+        {
+            const bool large = root->GetFilesCount() > AuditAutomaticLimit;
+            m_settings.method = large ? DriveToolkit::AuditMethod::RandomCount : DriveToolkit::AuditMethod::RandomPercentage;
+            m_settings.amount = large ? 1000 : 20;
+        }
+        if (automatic && root->GetFilesCount() > AuditAutomaticLimit)
+        {
+            m_beforeLabel = std::format(L"Inventory    {} files · {}",FormatCount(root->GetFilesCount()),FormatBytes(root->GetSizeLogical()));
+            m_afterLabel = L"Choose Sampling… to preview a sample";
+            m_explorer.PopulatePreview(m_beforeTree.Handle(),before,L"Large inventory — preview on request");
+            m_explorer.PopulatePreview(m_afterTree.Handle(),after,L"No sample yet");
+            RefreshWorkspace();
+            UpdateLayout();
+            return;
+        }
+        CProgressDlg preview(root->GetFilesCount(), CProgressDlg::Flags::None, this, [&](auto* progress)
         {
             try
             {
                 m_sample = DriveToolkit::PlanGeneralAudit(*root, m_settings,
-                    [this](const CItem& item) {
-                        auto ext = std::filesystem::path(item.GetName()).extension().wstring();
-                        for (auto& c : ext) c = static_cast<wchar_t>(towlower(c));
-                        return m_extensions.empty() || std::ranges::contains(m_extensions, ext);
+                    [this,progress](const CItem& item) {
+                        progress->Increment();
+                        return m_folderGraph.IncludesInAudit(item) &&
+                            (m_extensions.empty() || std::ranges::contains(m_extensions,item.GetExtension()));
                     }, progress);
+                // Gather only preview paths on the worker while computing complete totals.
+                for (const auto& group : m_sample.groups)
+                {
+                    for (const auto& file : group.second)
+                    {
+                        if (progress->IsCancelled()) return;
+                        if (before.size() < AuditPreviewLimit) before.emplace_back(file.relative);
+                        sourceBytes += file.bytes;
+                        if (file.selected)
+                        {
+                            if (after.size() < AuditPreviewLimit) after.emplace_back(file.relative);
+                            sampledBytes += file.bytes;
+                        }
+                    }
+                }
             }
             catch (const std::exception& failure) { error = Localization::ConvertToWideString(failure.what()); }
         });
         preview.ShowModal();
-        if (preview.WasCancelled() || !error.empty()) m_sample = {};
+        if (preview.WasCancelled() || !error.empty())
+        {
+            m_sample = {};
+            before.clear();
+            after.clear();
+            sourceBytes = sampledBytes = 0;
+        }
         if (!error.empty()) ShowMessageBox(Handle(),error,L"Sampling failed",MB_OK | MB_ICONERROR);
-        for (const auto& group : m_sample.groups)
-            for (const auto& file : group.second)
-            {
-                before.emplace_back(file.relative);
-                sourceBytes += file.bytes;
-                if (file.selected)
-                {
-                    after.emplace_back(file.relative);
-                    sampledBytes += file.bytes;
-                }
-            }
     }
-    CompareSample(before,after,sourceBytes,sampledBytes);
+    CompareSample(before,after,sourceBytes,sampledBytes,m_sample.population,m_sample.selected);
 }
 
 void CMainFrame::SaveSample()
@@ -2101,6 +2220,7 @@ void CMainFrame::OnWorkspaceCommand(UINT id)
     else if (m_workspacePage == Downloads && id == ExtraButton) PackLocalDownloads();
     else if (m_workspacePage == Analyzer || m_workspacePage == Start)
     {
+        if (id == FitGraph && m_workspacePage == Analyzer) { m_folderGraph.ResetViewport(); return; }
         SelectWorkspace(Analyzer);
         if (id == ScanButton) SendMessage(WM_COMMAND, model->IsScanRunning() ? ID_SCAN_STOP : ID_FILE_SELECT, 0);
         if (id == ImportInventory && !model->IsScanRunning()) SendMessage(WM_COMMAND, ID_LOAD_RESULTS, 0);
@@ -2113,7 +2233,7 @@ void CMainFrame::OnWorkspaceCommand(UINT id)
         {
             if (!m_photoWorkspace) SaveSample();
             else if (m_comparePhotos) { m_comparePhotos = false; RefreshWorkspace(); UpdateLayout(); }
-            else { m_photoWorkspace = false; RefreshSample(); }
+            else { m_photoWorkspace = false; RefreshSample(true); }
             return;
         }
         if (id == FolderOptions && m_photoWorkspace) ShowFolderOptions();
@@ -2135,7 +2255,7 @@ void CMainFrame::OnWorkspaceCommand(UINT id)
                     menu.Append(MF_STRING,children.size()+2,child->GetName());
                 }
                 const auto choice = menu.ShowPopup(TPM_RETURNCMD | TPM_LEFTALIGN, POINT{anchor.left,anchor.bottom},this);
-                if (choice == 1) { m_folderGraph.SetScope(scope); RefreshSample(); break; }
+                if (choice == 1) { m_folderGraph.SetScope(scope); RefreshSample(true); break; }
                 if (choice == 2) scope = scope->GetParent();
                 else if (choice > 2 && choice - 3 < children.size()) scope = children[choice-3];
                 else break;
@@ -2268,6 +2388,9 @@ void CMainFrame::RefreshWorkspace()
         label(m_scanButton,running ? L"Stop scan" : L"Scan drive or folder…");
         label(m_importButton,L"Open saved scan…");
         label(m_exportButton,L"Save scan as…");
+        label(m_fitGraph,L"Fit all");
+        m_fitGraph.EnableWindow(settled);
+        m_fitGraph.active = false;
         break;
     case Explorer:
         label(m_importButton,L"Verify / update…");
@@ -2609,7 +2732,7 @@ void CMainFrame::UpdatePaneText()
         summary = m_driveStatus;
         break;
     case Analyzer:
-        status = model->IsScanRunning() ? L"Scanning…" : root ? L"Drag to pan   ·   Scroll to zoom   ·   Click a folder to collapse or expand" : L"Ready to scan";
+        status = model->IsScanRunning() ? L"Scanning…" : root ? L"Drag to pan · Scroll to zoom · Ctrl+scroll faster · Hover for details · Fit all" : L"Ready to scan";
         if (root) summary = std::format(L"{} folders · {} files · {}",FormatCount(root->GetFoldersCount()),
             FormatCount(root->GetFilesCount()),FormatBytes(root->GetSizeLogical()));
         break;

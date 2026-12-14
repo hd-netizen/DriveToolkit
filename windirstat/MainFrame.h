@@ -286,10 +286,11 @@ public:
     std::wstring m_beforeLabel, m_afterLabel;
     bool m_comparePhotos = false;
     std::vector<std::wstring> m_beforePhotos, m_afterPhotos;
-    void RefreshSample();
+    bool m_auditConfigured = false;
+    void RefreshSample(bool automatic = false);
     void SaveSample();
     void CompareSample(std::vector<std::filesystem::path>& before, std::vector<std::filesystem::path>& after,
-        uint64_t sourceBytes, uint64_t sampledBytes);
+        uint64_t sourceBytes, uint64_t sampledBytes, std::optional<std::uint64_t> population = {}, std::optional<std::uint64_t> selected = {});
     bool m_photoWorkspace = false;
     unsigned m_flattenThreshold = 0;
     bool m_adoptFilingLayout = true;

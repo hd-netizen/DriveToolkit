@@ -4,6 +4,7 @@
 #include "pch.h"
 #include "FolderGraph.h"
 #include "TransferFiles.h"
+#include <limits>
 
 namespace
 {
@@ -40,6 +41,7 @@ std::span<const RouteEntry> CFolderGraph::Routes()
         Route::Window<&OnLButtonDblClk>(WM_LBUTTONDBLCLK),
         Route::Window<&OnLButtonUp>(WM_LBUTTONUP),
         Route::Window<&OnMouseMove>(WM_MOUSEMOVE),
+        Route::Window<&OnMouseLeave>(WM_MOUSELEAVE),
         Route::Window<&OnCaptureChanged>(WM_CAPTURECHANGED),
         Route::Window<&OnRButtonUp>(WM_RBUTTONUP),
         Route::Control<&SaveNote>(EN_KILLFOCUS, 33101),
@@ -50,6 +52,7 @@ std::span<const RouteEntry> CFolderGraph::Routes()
 
 void CFolderGraph::Reset()
 {
+    HideOutlineTip();
     m_outline.clear();
     m_collapsed.clear();
 
@@ -84,8 +87,17 @@ void CFolderGraph::Reset()
     if (Handle()) Invalidate(false);
 }
 
+void CFolderGraph::SetAnalysis(bool enabled)
+{
+    if (m_analysis == enabled) return;
+    HideOutlineTip();
+    m_analysis = enabled;
+    ResetViewport();
+}
+
 void CFolderGraph::ResetViewport()
 {
+    HideOutlineTip();
     m_fit = true;
     m_panX = m_panY = 0;
     if (Handle()) Invalidate(false);
@@ -442,33 +454,50 @@ int CFolderGraph::AddBranch(const CItem& item, int parent, int column, int& row,
 // Build a flat index once. Drawing costs depend on the viewport, even for a deep scan.
 void CFolderGraph::BuildOutline(const CItem* root)
 {
+    HideOutlineTip();
+    m_outlineDepth = 0;
     std::vector<FolderRow> pending{{root, 0}};
     while (!pending.empty())
     {
         auto row = pending.back();
         pending.pop_back();
         const auto start = pending.size();
-        for (auto* child : row.item->GetChildren())
+        const auto count = std::ranges::count_if(row.item->GetChildren(),
+            [](const CItem* child) { return IsFolder(*child); });
+        row.expandable = count > 0;
+        m_outlineDepth = std::max(m_outlineDepth, row.depth);
+        if (!m_collapsed.contains(row.item))
         {
-            if (!IsFolder(*child)) continue;
-            row.expandable = true;
-            if (m_collapsed.contains(row.item)) break;
-            if (pending.size() - start < 100) pending.push_back({child, row.depth + 1, static_cast<int>(m_outline.size())});
-            else ++row.omitted;
+            for (const auto* child : row.item->GetChildren())
+            {
+                if (!IsFolder(*child)) continue;
+                FolderRow next{child, row.depth + 1, static_cast<int>(m_outline.size())};
+                next.compact = count > 100;
+                pending.push_back(next);
+            }
+            std::sort(pending.begin() + start, pending.end(), [](const FolderRow& a, const FolderRow& b) {
+                return a.item->GetNameView() > b.item->GetNameView();
+            });
         }
-        std::sort(pending.begin() + start, pending.end(), [](const FolderRow& a, const FolderRow& b) {
-            return a.item->GetNameView() > b.item->GetNameView();
-        });
         m_outline.push_back(row);
     }
-    // Use one slot per leaf, centring every parent between its outer children.
+    // All folders remain in the outline. Dense sibling groups use smaller leaf slots.
     double leaf = 0;
+    m_outlineMinLevel = std::numeric_limits<double>::max();
+    m_outlineMaxLevel = 0;
     for (auto& row : m_outline | std::views::reverse)
     {
-        row.level = row.last < 0 ? leaf++ : (row.level + row.last) / 2;
+        if (row.last < 0)
+        {
+            const double slot = row.compact ? 0.23 : 1.0;
+            row.level = leaf + slot / 2;
+            leaf += slot;
+        }
+        else row.level = (row.level + row.last) / 2;
+        m_outlineMinLevel = std::min(m_outlineMinLevel, row.level);
+        m_outlineMaxLevel = std::max(m_outlineMaxLevel, row.level);
         if (row.parent < 0) continue;
         auto& parent = m_outline[row.parent];
-
         if (parent.last == -1) parent.last = row.level;
         parent.level = row.level;
     }
@@ -477,43 +506,82 @@ void CFolderGraph::BuildOutline(const CItem* root)
 void CFolderGraph::DrawOutline(HDC dc, const CRect& area, const CItem* root)
 {
     if (m_outline.empty()) BuildOutline(root);
-    if (area.IsEmpty()) return;
-    const int pitch = ScaleForDpi(88), step = ScaleForDpi(291);
+    if (area.IsEmpty() || m_outline.empty()) return;
+    const double pitch = ScaleForDpi(88), step = ScaleForDpi(291);
+    const double left = 0, right = m_outlineDepth * step + ScaleForDpi(233);
+    const double top = -m_outlineMaxLevel * pitch - ScaleForDpi(34);
+    const double bottom = -m_outlineMinLevel * pitch + ScaleForDpi(34);
+    const int margin = ScaleForDpi(18);
+    m_outlineFitXScale = std::min(1.0, std::max(1, area.Width() - 2 * margin) / (right - left));
+    m_outlineFitYScale = std::min(1.0, std::max(1, area.Height() - 2 * margin) / (bottom - top));
+    m_fitZoom = std::min(m_outlineFitXScale, m_outlineFitYScale);
     if (m_fit)
     {
-        m_zoom = 1.0;
-        m_panX = -ScaleForDpi(20);
-        m_panY = static_cast<int>(-m_outline.front().level*pitch) - area.Height()/2;
-        m_fitZoom = 0.25;
+        m_zoom = m_fitZoom;
+        m_panX = static_cast<int>(std::lround((left + right) * m_outlineFitXScale / 2 - area.Width() / 2.0));
+        m_panY = static_cast<int>(std::lround((top + bottom) * m_outlineFitYScale / 2 - area.Height() / 2.0));
     }
-    const auto px = [&](int value) { return std::max(1,static_cast<int>(ScaleForDpi(value)*m_zoom)); };
-    const int w = px(233), h = px(68), pad = px(12);
+    // A very tall tree needs independent overview scales so its depth columns do not
+    // collapse into a single vertical line. At reading zoom both axes are uniform.
+    const double sx = std::max(m_zoom, m_outlineFitXScale), sy = std::max(m_zoom, m_outlineFitYScale);
+    const auto px = [&](int value) { return std::max(1, static_cast<int>(ScaleForDpi(value) * m_zoom)); };
     const bool dark = DarkMode::IsDarkModeActive(), high = DarkMode::IsHighContrastActive();
     const auto text = DarkMode::Color(DarkMode::ColorRole::WindowText);
     const auto muted = high ? text : dark ? RGB(192,210,229) : RGB(62,86,108);
     const auto blue = high ? text : dark ? RGB(115,189,248) : RGB(29,107,171);
     const CPen edge(PS_SOLID,px(2),high ? text : dark ? RGB(84,126,162) : RGB(146,182,214));
     const GdiObjectSelection pen(dc,&edge);
+    const bool overview = m_zoom < 0.55;
+    std::vector<std::pair<int,int>> lastEdge(static_cast<size_t>(m_outlineDepth)+1, {INT_MIN,INT_MIN});
     for (auto& node : m_outline)
     {
-        const int x = static_cast<int>(node.depth * double(step) * m_zoom)-m_panX;
-        const int y = static_cast<int>(-node.level*pitch*m_zoom)-m_panY;
-        node.box = CRect(x,y-h/2,x+w,y+h/2);
-        if (node.parent < 0 || x < 0 || x-w > area.right) continue;
+        const int x = static_cast<int>(std::lround(node.depth * step * sx)) - m_panX;
+        const int y = static_cast<int>(std::lround(-node.level * pitch * sy)) - m_panY;
+        const bool tiny = overview || node.compact;
+        const int w = tiny ? std::max(2, px(node.compact ? 42 : 28)) : px(233);
+        const int h = tiny ? px(node.compact ? 12 : 20) : px(68);
+        node.box = CRect(x, y-h/2, x+w, y-h/2+h);
+        if (node.parent < 0) continue;
         const auto& from = m_outline[node.parent].box;
-        const int bend = (from.right+x)/2, start = (from.top+from.bottom)/2;
-        const POINT curve[] = {{from.right,start},{bend,start},{bend,y},{x,y}};
-        PolyBezier(dc,curve,4);
+        const int start = (from.top+from.bottom)/2;
+        if (std::max(from.right,x) < area.left || std::min(from.right,x) > area.right ||
+            std::max(start,y) < area.top || std::min(start,y) > area.bottom) continue;
+        if (overview)
+        {
+            // Consecutive branches landing on the same pixels need drawing only once.
+            auto& previous = lastEdge[node.depth];
+            if (previous == std::pair{start,y}) continue;
+            previous = {start,y};
+            MoveToEx(dc,from.right,start,nullptr);
+            LineTo(dc,x,y);
+        }
+        else
+        {
+            const int bend = (from.right+x)/2;
+            const POINT curve[] = {{from.right,start},{bend,start},{bend,y},{x,y}};
+            PolyBezier(dc,curve,4);
+        }
     }
     const CFont title(-px(15),FW_SEMIBOLD,wds::strFontSegoeUI);
     const CFont detail(-px(13),FW_NORMAL,wds::strFontSegoeUI);
     const CBrush face(high ? GetSysColor(COLOR_WINDOW) : dark ? RGB(37,48,61) : RGB(243,248,253));
     const CBrush marker(blue);
     const GdiObjectSelection brush(dc,&face);
+    std::vector<int> lastDot(static_cast<size_t>(m_outlineDepth)+1,INT_MIN);
     for (const auto& node : m_outline)
     {
         const auto& box = node.box;
-        if (box.right < 0 || box.left > area.right || box.bottom < 0 || box.top > area.bottom) continue;
+        if (box.right <= area.left || box.left >= area.right || box.bottom <= area.top || box.top >= area.bottom) continue;
+        if (overview || node.compact)
+        {
+            if (overview && lastDot[node.depth] == box.top) continue;
+            lastDot[node.depth] = box.top;
+            const GdiObjectSelection dot(dc,&marker);
+            if (box.Height() <= 1) { MoveToEx(dc,box.left,box.top,nullptr); LineTo(dc,box.right,box.top); }
+            else Rectangle(dc,box.left,box.top,box.right,box.bottom);
+            continue;
+        }
+        const int pad = px(12);
         RoundRect(dc,box.left,box.top,box.right,box.bottom,pad,pad);
         const auto* item = node.item;
         auto name = item->IsTypeOrFlag(IT_MYCOMPUTER) ? std::wstring(L"Scanned locations") : item->GetName();
@@ -539,8 +607,7 @@ void CFolderGraph::DrawOutline(HDC dc, const CRect& area, const CItem* root)
             FormatCount(files),files == 1 ? L"file" : L"files");
         DrawTextW(dc,summary.c_str(),-1,&stats,flags);
         SetTextColor(dc,blue);
-        auto bytes = FormatBytes(item->GetSizeLogical());
-        if (node.omitted) bytes += std::format(L"   ·   {} hidden",FormatCount(node.omitted));
+        const auto bytes = FormatBytes(item->GetSizeLogical());
         DrawTextW(dc,bytes.c_str(),-1,&volume,flags);
         if (node.expandable)
         {
@@ -552,6 +619,82 @@ void CFolderGraph::DrawOutline(HDC dc, const CRect& area, const CItem* root)
             DrawTextW(dc,m_collapsed.contains(item) ? L"+" : L"−",-1,&sign,flags|DT_CENTER);
         }
     }
+}
+
+const CFolderGraph::FolderRow* CFolderGraph::HitOutline(CPoint point) const
+{
+    const double sx = std::max(m_zoom,m_outlineFitXScale), sy = std::max(m_zoom,m_outlineFitYScale);
+    const double pitch = ScaleForDpi(88), step = ScaleForDpi(291);
+    const FolderRow* best = nullptr;
+    double distance = std::numeric_limits<double>::max();
+    for (const auto& node : m_outline)
+    {
+        const auto& box = node.box;
+        if (point.x < box.left-4 || point.x > box.right+4 ||
+            point.y < box.top-4 || point.y > box.bottom+4) continue;
+        const double dx = point.x - (node.depth * step * sx - m_panX + box.Width()/2.0);
+        const double dy = point.y - (-node.level * pitch * sy - m_panY);
+        const double score = dx*dx+dy*dy;
+        if (score < distance) { distance = score; best = &node; }
+    }
+    return best;
+}
+
+void CFolderGraph::HideOutlineTip()
+{
+    m_hoveredFolder = nullptr;
+    if (!m_outlineTip) return;
+    TTTOOLINFOW tool{sizeof(tool)};
+    tool.hwnd = Handle();
+    tool.uId = 1;
+    ::SendMessageW(m_outlineTip,TTM_TRACKACTIVATE,FALSE,reinterpret_cast<LPARAM>(&tool));
+}
+
+void CFolderGraph::OnMouseLeave()
+{
+    m_trackingOutlineMouse = false;
+    HideOutlineTip();
+}
+
+void CFolderGraph::ShowOutlineTip(CPoint point)
+{
+    if (!m_trackingOutlineMouse)
+    {
+        TRACKMOUSEEVENT tracking{sizeof(tracking),TME_LEAVE,Handle(),0};
+        m_trackingOutlineMouse = TrackMouseEvent(&tracking) != FALSE;
+    }
+    const auto* row = HitOutline(point);
+    if (!row) { HideOutlineTip(); return; }
+    const auto* item = row->item;
+    if (!m_outlineTip)
+    {
+        m_outlineTip = CreateWindowExW(WS_EX_TOPMOST,TOOLTIPS_CLASSW,nullptr,
+            WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,
+            Handle(),nullptr,GetAppInstance(),nullptr);
+        if (!m_outlineTip) return;
+        TTTOOLINFOW tool{sizeof(tool)};
+        tool.hwnd = Handle();
+        tool.uId = 1;
+        tool.uFlags = TTF_TRACK | TTF_ABSOLUTE;
+        tool.lpszText = const_cast<wchar_t*>(L"");
+        ::SendMessageW(m_outlineTip,TTM_ADDTOOLW,0,reinterpret_cast<LPARAM>(&tool));
+        ::SendMessageW(m_outlineTip,TTM_SETMAXTIPWIDTH,0,ScaleForDpi(440));
+    }
+    const auto screen = ToScreen(point);
+    ::SendMessageW(m_outlineTip,TTM_TRACKPOSITION,0,MAKELPARAM(screen.x+ScaleForDpi(14),screen.y+ScaleForDpi(18)));
+    if (m_hoveredFolder == item) return;
+    HideOutlineTip();
+    m_hoveredFolder = item;
+    m_outlineTipText = std::format(L"{}\n{} folders · {} files · {}\n{}",
+        item->IsTypeOrFlag(IT_MYCOMPUTER) ? std::wstring(L"Scanned locations") : item->GetName(),
+        FormatCount(item->GetFoldersCount()),FormatCount(item->GetFilesCount()),
+        FormatBytes(item->GetSizeLogical()),item->GetPath());
+    TTTOOLINFOW tool{sizeof(tool)};
+    tool.hwnd = Handle();
+    tool.uId = 1;
+    tool.lpszText = m_outlineTipText.data();
+    ::SendMessageW(m_outlineTip,TTM_UPDATETIPTEXTW,0,reinterpret_cast<LPARAM>(&tool));
+    ::SendMessageW(m_outlineTip,TTM_TRACKACTIVATE,TRUE,reinterpret_cast<LPARAM>(&tool));
 }
 
 void CFolderGraph::OnPaint()
@@ -798,12 +941,10 @@ void CFolderGraph::OnLButtonDown(UINT keys, CPoint pt)
 {
     if (m_analysis)
     {
-        for (const auto& node : m_outline)
+        HideOutlineTip();
+        if (const auto* node = HitOutline(pt); node && node->expandable)
         {
-            auto box = node.box;
-            box.right += static_cast<int>(ScaleForDpi(10)*m_zoom);
-            if (!node.expandable || !box.Contains(pt)) continue;
-            if (!m_collapsed.erase(node.item)) m_collapsed.insert(node.item);
+            if (!m_collapsed.erase(node->item)) m_collapsed.insert(node->item);
             m_outline.clear();
             Invalidate(false);
             return;
@@ -908,7 +1049,12 @@ void CFolderGraph::OnCaptureChanged(WindowRef)
 
 void CFolderGraph::OnMouseMove(UINT keys, CPoint pt)
 {
-    if (!(keys & MK_LBUTTON) || ::GetCapture() != Handle()) return;
+    if (!(keys & MK_LBUTTON) || ::GetCapture() != Handle())
+    {
+        if (m_analysis && !(keys & MK_LBUTTON)) ShowOutlineTip(pt);
+        return;
+    }
+    if (m_analysis) HideOutlineTip();
     if (!m_moved && std::abs(pt.x - m_dragStart.x) < GetSystemMetrics(SM_CXDRAG) &&
         std::abs(pt.y - m_dragStart.y) < GetSystemMetrics(SM_CYDRAG)) return;
     m_moved = true;
@@ -984,7 +1130,21 @@ bool CFolderGraph::OnMouseWheel(UINT keys, short delta, CPoint screen)
             return true;
         }
     }
-    const auto next = std::clamp(m_zoom * std::pow(1.2, delta / 120.0), m_analysis ? 0.35 : std::min(0.01, m_fitZoom), 5.0);
+    if (m_analysis)
+    {
+        HideOutlineTip();
+        const auto next = std::clamp(m_zoom * std::pow((keys & MK_CONTROL) ? 2.0 : 1.5, delta / 120.0), m_fitZoom, 5.0);
+        if (next <= m_fitZoom) { ResetViewport(); return true; }
+        m_fit = false;
+        const auto oldX = std::max(m_zoom,m_outlineFitXScale), oldY = std::max(m_zoom,m_outlineFitYScale);
+        const auto nextX = std::max(next,m_outlineFitXScale), nextY = std::max(next,m_outlineFitYScale);
+        m_panX = static_cast<int>(std::lround((m_panX+point.x)*nextX/oldX-point.x));
+        m_panY = static_cast<int>(std::lround((m_panY+point.y)*nextY/oldY-point.y));
+        m_zoom = next;
+        Invalidate(false);
+        return true;
+    }
+    const auto next = std::clamp(m_zoom * std::pow(1.2, delta / 120.0), std::min(0.01, m_fitZoom), 5.0);
     m_fit = false;
     const auto area = GetClientRect();
     const CPoint anchor = delta < 0 ? CPoint(area.Width() / 2, area.Height() / 2) : point;

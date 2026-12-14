@@ -13,7 +13,7 @@ public:
     void ResetViewport();
     void ExpandAll();
     void InvalidateInventory() { m_contents.clear(); m_outline.clear(); }
-    void SetAnalysis(bool enabled) { m_analysis = enabled; }
+    void SetAnalysis(bool enabled);
     void SetPhotoMode(bool photos);
     void TogglePreview();
     bool IsPreviewEnabled() const { return m_preview; }
@@ -60,7 +60,7 @@ private:
         double level = 0, last = -1;
         CRect box;
         bool expandable = false;
-        size_t omitted = 0;
+        bool compact = false;
     };
     bool m_analysis = false;
     std::vector<FolderRow> m_outline;
@@ -68,6 +68,17 @@ private:
 
     void BuildOutline(const CItem* root);
     void DrawOutline(HDC dc, const CRect& area, const CItem* root);
+    const FolderRow* HitOutline(CPoint point) const;
+    void ShowOutlineTip(CPoint point);
+    void HideOutlineTip();
+    void OnMouseLeave();
+    HWND m_outlineTip = nullptr;
+    const CItem* m_hoveredFolder = nullptr;
+    std::wstring m_outlineTipText;
+    bool m_trackingOutlineMouse = false;
+    double m_outlineFitXScale = 1.0, m_outlineFitYScale = 1.0;
+    int m_outlineDepth = 0;
+    double m_outlineMinLevel = 0, m_outlineMaxLevel = 0;
 
     struct Node
     {
