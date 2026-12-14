@@ -1167,10 +1167,7 @@ void CMainFrame::ChooseTransferMethod()
     }
     if (method == 2)
     {
-        const auto list = CDialog::PickFile(CDialog::FilePickerMode::Open, L"DriveToolkit filing lists (*.tsv;*.txt)|*.tsv;*.txt||", this);
-        if (!list) return;
-        m_filingList = *list;
-        m_randomPercent = 0;
+        if (!ImportFilingLists()) return;
     }
     else
     {
@@ -1357,11 +1354,13 @@ void CMainFrame::RefreshSample(bool automatic)
                             (m_extensions.empty() || std::ranges::contains(m_extensions,item.GetExtension()));
                     }, progress);
                 // Gather only preview paths on the worker while computing complete totals.
+                progress->SetWorkProgress(L"Preparing preview",0,m_sample.population);
                 for (const auto& group : m_sample.groups)
                 {
                     for (const auto& file : group.second)
                     {
                         if (progress->IsCancelled()) return;
+                        progress->Increment();
                         if (before.size() < AuditPreviewLimit) before.emplace_back(file.relative);
                         sourceBytes += file.bytes;
                         if (file.selected)
@@ -1562,6 +1561,11 @@ void CMainFrame::RunMultiDestinationTransfer()
                 { progress->SetFileProgress(verifying, done, size); },
                 [progress](const DriveToolkit::TransferTotals& totals)
                 { progress->SetTransferOverall(totals.scannedFiles, totals.plannedFiles, totals.bytes, totals.verifiedBytes); },m_adoptFilingLayout,true,m_flattenThreshold,m_randomPercent,m_sampleSeed);
+            if (std::filesystem::path(m_filingList).filename().wstring().starts_with(L"Net_Filing_List_"))
+                for (auto& item : results) if (item.transfer.finalized)
+                    try { DriveToolkit::ExportNetCopiedList(item.transfer.outputFolder,m_transferSource); }
+                    catch (const std::exception& failure) { item.transfer.details += L"
+Net filing list could not be saved: " + Localization::ConvertToWideString(failure.what()); }
         }
         catch (const std::exception& failure) { error = Localization::ConvertToWideString(failure.what()); }
     });
@@ -1616,6 +1620,57 @@ MessageResult CMainFrame::OnNotify(WPARAM wp, LPARAM lp)
     DrawTextW(dc,it->second.c_str(),-1,&box,DT_RIGHT|DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);
     RestoreDC(dc,saved);
     return CDRF_DODEFAULT;
+}
+
+bool CMainFrame::ImportFilingLists()
+{
+    std::wstring buffer(1024*1024,L'\0');
+    OPENFILENAMEW picker{.lStructSize=sizeof(OPENFILENAMEW)};
+    picker.hwndOwner=Handle();
+    picker.lpstrFilter=L"Filing lists (*.tsv;*.txt)\0*.tsv;*.txt\0\0";
+    picker.lpstrFile=buffer.data();
+    picker.nMaxFile=static_cast<DWORD>(buffer.size());
+    picker.lpstrTitle=L"Select one or more filing lists";
+    picker.Flags=OFN_EXPLORER|OFN_ALLOWMULTISELECT|OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_DONTADDTORECENT;
+    if (!GetOpenFileNameW(&picker)) return false;
+    const std::wstring first(buffer.c_str());
+    std::vector<std::wstring> lists;
+    const auto* next=buffer.c_str()+first.size()+1;
+    if (!*next) lists.push_back(first);
+    else for (;*next;next+=wcslen(next)+1) lists.push_back((std::filesystem::path(first)/next).wstring());
+    std::wstring list=lists.front(), error;
+    if (lists.size()>1)
+    {
+        PWSTR downloads=nullptr;
+        if (FAILED(SHGetKnownFolderPath(FOLDERID_Downloads,KF_FLAG_CREATE,nullptr,&downloads)))
+        {
+            ShowMessageBox(Handle(),L"Downloads is unavailable for the combined list.",L"Import filing lists",MB_OK|MB_ICONWARNING);
+            return false;
+        }
+        list=TimestampedPath(downloads,L"Net_Filing_List_",L".tsv");
+        CoTaskMemFree(downloads);
+        std::uint64_t duplicates=0;
+        CProgressDlg progress(0,CProgressDlg::Flags::None,this,[&](auto* p) {
+            p->SetWorkProgress(L"Combining filing lists",0,0);
+            try { duplicates=DriveToolkit::MergeFilingLists(lists,list,[p]{return p->IsCancelled();}); }
+            catch(const std::exception& failure) { error=Localization::ConvertToWideString(failure.what()); }
+        });
+        progress.ShowModal();
+        if (progress.WasCancelled()) return false;
+        if (!error.empty())
+        {
+            ShowMessageBox(Handle(),error,L"Cannot combine filing lists",MB_OK|MB_ICONWARNING);
+            return false;
+        }
+        m_savedListStatus=std::format(L"{} lists combined · {} duplicate rows removed",FormatCount(lists.size()),FormatCount(duplicates));
+        m_savedListUntil=GetTickCount64()+15000;
+    }
+    m_filingList=list;
+    m_transferSource=list==COptions::LastFilingList.Obj()?COptions::LastFilingRoot.Obj():std::wstring{};
+    m_randomPercent=0;
+    m_flattenThreshold=0;
+    m_adoptFilingLayout=true;
+    return true;
 }
 
 void CMainFrame::RefreshCopyPreview()
@@ -1698,6 +1753,12 @@ void CMainFrame::RunTransfer(bool verifyOnly, const std::wstring& resumeJob)
                 {fromFilingList ? folder : std::wstring{}, resuming ? 0u : m_randomPercent, nullptr, verifyOnly, reconciliation, resumeJob,
                     [progress](const DriveToolkit::TransferTotals& totals)
                     { progress->SetTransferOverall(totals.scannedFiles, totals.plannedFiles, totals.bytes, totals.verifiedBytes); }, m_flattenThreshold, m_sampleSeed, m_adoptFilingLayout, true});
+            if (!verifyOnly && report.finalized && std::filesystem::path(m_filingList).filename().wstring().starts_with(L"Net_Filing_List_"))
+            {
+                try { DriveToolkit::ExportNetCopiedList(report.outputFolder,folder); }
+                catch (const std::exception& failure) { report.details += L"
+Net filing list could not be saved: " + Localization::ConvertToWideString(failure.what()); }
+            }
             if (!verifyOnly)
                 progress->FinishCopy(std::format(L"{} copied and verified   ·   {} failed   ·   {} unverified",
                     FormatCount(report.copied),FormatCount(report.failed),FormatCount(report.unverified)),
@@ -2301,16 +2362,10 @@ void CMainFrame::OnWorkspaceCommand(UINT id)
         }
         if (id == ExportButton)
         {
-            const auto list = CDialog::PickFile(CDialog::FilePickerMode::Open, L"Filing lists (*.tsv;*.txt)|*.tsv;*.txt||", this);
-            if (list)
+            if (ImportFilingLists())
             {
-                m_filingList = *list;
-                m_transferSource = *list == COptions::LastFilingList.Obj() ? COptions::LastFilingRoot.Obj() : std::wstring{};
-                m_randomPercent = 0;
-                m_flattenThreshold = 0;
-                m_adoptFilingLayout = true;
                 RefreshCopyPreview();
-                if (m_copyPreviewReady) RememberFilingList(m_transferSource,*list);
+                if (m_copyPreviewReady) RememberFilingList(m_transferSource,m_filingList);
                 UpdateLayout();
             }
         }
@@ -2402,7 +2457,7 @@ void CMainFrame::RefreshWorkspace()
             button->EnableWindow(m_copyPreviewReady);
         label(m_scanButton,L"Choose source…");
         label(m_importButton,sample.c_str());
-        label(m_exportButton,L"Import filing list…");
+        label(m_exportButton,L"Import filing lists…");
         label(m_extraButton,L"Set destination…");
         label(m_fitGraph,L"Use filing list layout");
         label(m_layoutButton,L"Keep source folders");

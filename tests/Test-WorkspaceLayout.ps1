@@ -186,7 +186,7 @@ public static class WorkspaceUi {
     $selectStep = [WorkspaceUi]::GetDlgItem($window, 33002)
     if ([WorkspaceUi]::IsWindowEnabled($selectStep)) { throw 'Select needs a completed scan.' }
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33003, [IntPtr]::Zero)
-    Wait-For { (Get-ControlText $export) -eq 'Import filing list…' -and [WorkspaceUi]::IsWindowVisible($export) }
+    Wait-For { (Get-ControlText $export) -eq 'Import filing lists…' -and [WorkspaceUi]::IsWindowVisible($export) }
     Save-WorkspacePreview 'copy-empty.png'
     [void][WorkspaceUi]::PostMessage($window, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
     if (!$process.WaitForExit(10000)) { throw 'The empty workspace could not close.' }

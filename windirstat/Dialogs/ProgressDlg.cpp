@@ -107,6 +107,61 @@ void CProgressDlg::UpdateCopyClock(ULONGLONG paused, double fraction)
     if (field.GetText() != caption) field.SetText(caption);
 }
 
+void CProgressDlg::LayoutStatusProgress()
+{
+    const auto owner = GetDialogOwner(m_parent);
+    if (!owner || !::IsWindow(owner)) return;
+    const auto status = FindWindowExW(owner,nullptr,L"WdsStatusBar32",nullptr);
+    RECT body{}, bar{};
+    if (!status || !::IsWindowVisible(status) || !::GetWindowRect(status,&bar) || !::GetClientRect(owner,&body)) return;
+    ::MapWindowPoints(owner,nullptr,reinterpret_cast<POINT*>(&body),2);
+    if (bar.right <= bar.left || bar.bottom <= bar.top) return;
+    m_docked = true;
+    m_statusStarted = GetTickCount64();
+    // A translucent owner-bound shade avoids screenshot capture and leaves the
+    // underlying content visible. The status strip remains sharp and interactive.
+    m_dimWindow = CreateWindowExW(WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+        L"STATIC",nullptr,WS_POPUP,body.left,body.top,body.right-body.left,
+        std::max(0L,bar.top-body.top),owner,nullptr,GetAppInstance(),nullptr);
+    if (m_dimWindow)
+    {
+        SetLayeredWindowAttributes(m_dimWindow,0,DarkMode::IsDarkModeActive()?105:85,LWA_ALPHA);
+        ::ShowWindow(m_dimWindow,SW_SHOWNOACTIVATE);
+    }
+    ModifyStyle(WS_BORDER | WS_CAPTION | WS_SYSMENU,0,SWP_FRAMECHANGED);
+    SetWindowPos(nullptr,bar.left,bar.top,bar.right-bar.left,bar.bottom-bar.top,SWP_NOZORDER);
+    const int width = bar.right-bar.left, height = bar.bottom-bar.top;
+    const int gap = ScaleForDpi(5);
+    const bool cancel = !HasFlag(Flags::NoCancel);
+    const int cancelWidth = cancel ? ScaleForDpi(74) : 0;
+    const int pauseWidth = HasFlag(Flags::Pausable) ? ScaleForDpi(76) : 0;
+    const int controls = cancelWidth + pauseWidth + 4*gap;
+    const int track = std::max(ScaleForDpi(48),std::min(ScaleForDpi(180),(width-controls)/4));
+    const int textWidth = std::max(1,width-controls-track);
+    const auto place = [&](int id,int x,int w) {
+        ::SetWindowPos(::GetDlgItem(Handle(),id),nullptr,x,1,std::max(1,w),std::max(1,height-2),SWP_NOZORDER|SWP_NOACTIVATE);
+    };
+    place(IDC_PROGRESS_MESSAGE,gap,textWidth);
+    place(IDC_PROGRESS_BAR,gap+textWidth+gap,track);
+    place(IDC_TOOLKIT_TRANSFER_PAUSE,width-cancelWidth-pauseWidth-2*gap,pauseWidth);
+    place(IDCANCEL,width-cancelWidth-gap,cancelWidth);
+    GetDlgItem(IDC_TOOLKIT_TRANSFER_OVERALL).ShowWindow(SW_HIDE);
+}
+
+void CProgressDlg::CloseStatusProgress()
+{
+    if (m_dimWindow) { ::DestroyWindow(m_dimWindow); m_dimWindow = nullptr; }
+}
+
+void CProgressDlg::SetWorkProgress(std::wstring phase, ULONGLONG done, ULONGLONG total)
+{
+    const std::scoped_lock lock(m_progressMutex);
+    m_message = std::move(phase);
+    m_current = done;
+    m_total = total;
+    m_done = m_queued = 0;
+}
+
 bool CProgressDlg::OnInitDialog()
 {
     CDialog::OnInitDialog();
@@ -133,7 +188,9 @@ bool CProgressDlg::OnInitDialog()
 
     // A modeless dialog sits in the owner's corner, clear of the items the user can still select
     RECT owner{}, own{};
-    if (!m_closed || !::GetWindowRect(GetDialogOwner(m_parent), &owner) || !::GetWindowRect(m_hWnd, &own))
+    if (!m_closed && m_source.empty()) LayoutStatusProgress();
+    if (m_docked) {}
+    else if (!m_closed || !::GetWindowRect(GetDialogOwner(m_parent), &owner) || !::GetWindowRect(m_hWnd, &own))
         CenterWindow();
     else
     {
@@ -242,10 +299,12 @@ void CProgressDlg::UpdateDisplay()
 {
     ULONGLONG current, total, started, paused, attempted, files, bytes, verified;
     std::optional<bool> verifying;
+    std::wstring message;
     {
         // Count earlier and queued batches around the current one, whose estimate can run short
         const std::scoped_lock lock(m_progressMutex);
         verifying = m_verifying;
+        message = m_message;
         started = m_fileStarted;
         paused = m_pauseStarted;
         attempted = m_attemptedFiles;
@@ -253,7 +312,7 @@ void CProgressDlg::UpdateDisplay()
         bytes = m_plannedBytes;
         verified = m_verifiedBytes;
         total = m_total == 0 ? 0 : m_done + m_total + m_queued;
-        current = m_done + std::min(m_current.load(), m_total);
+        current = m_done + (m_total ? std::min(m_current.load(), m_total) : m_current.load());
     }
 
     // Include a per-file cost for opens, timestamps and verification of tiny files.
@@ -300,7 +359,7 @@ void CProgressDlg::UpdateDisplay()
     {
         if (m_progressCtrl.ModifyStyle(0, PBS_MARQUEE)) m_progressCtrl.SetMarquee(true, 30);
         m_progressCtrl.Invalidate(false);
-        progressText = m_message;
+        progressText = current ? std::format(L"{} · {} processed",message,FormatCount(current)) : message;
     }
     else
     {
@@ -314,8 +373,8 @@ void CProgressDlg::UpdateDisplay()
         const double percent = (static_cast<double>(current) * 100) / total;
         m_progressCtrl.SetPos(static_cast<int>(std::clamp(percent, 0.0, 100.0)));
         progressText = HasFlag(Flags::PercentageOnly) ?
-            std::format(L"{}: {}%", m_message, FormatDouble(percent)) :
-            std::format(L"{}: {}% ({} / {})", m_message, FormatDouble(percent), FormatCount(current),
+            std::format(L"{}: {}%", message, FormatDouble(percent)) :
+            std::format(L"{}: {}% ({} / {})", message, FormatDouble(percent), FormatCount(current),
                 FormatCount(total));
     }
 
@@ -342,6 +401,22 @@ void CProgressDlg::UpdateDisplay()
         const auto caption = GetDlgItem(IDC_TOOLKIT_TRANSFER_OVERALL);
         if (caption.GetText() != overall) caption.SetText(overall);
     }
+    if (m_docked && HasFlag(Flags::Pausable) && files)
+    {
+        progressText = std::format(L"{} · {} / {} files · {} / {} verified",
+            paused ? L"Paused" : L"Copy / verify",FormatCount(attempted),FormatCount(files),FormatBytes(verified),FormatBytes(bytes));
+        if (m_progressCtrl.GetStyle() & PBS_MARQUEE)
+        {
+            m_progressCtrl.SetMarquee(false,0);
+            m_progressCtrl.ModifyStyle(PBS_MARQUEE,0);
+        }
+        m_progressCtrl.SetPos(static_cast<int>(std::clamp(fraction*100,0.0,99.0)));
+    }
+    if (m_docked && m_statusStarted)
+    {
+        const auto seconds = (GetTickCount64()-m_statusStarted)/1000;
+        progressText += std::format(L" · {:02}:{:02}",seconds/60,seconds%60);
+    }
     if (m_messageCtrl.GetText() == progressText) return;
     m_messageCtrl.SetRedraw(false);
     m_messageCtrl.SetText(progressText);
@@ -351,7 +426,7 @@ void CProgressDlg::UpdateDisplay()
 
 void CProgressDlg::OnTimer(const UINT_PTR nIDEvent)
 {
-    if (nIDEvent == TIMER_ID) UpdateDisplay();
+    if (nIDEvent == TIMER_ID && !m_cancelRequested) UpdateDisplay();
     CallDefaultHandler();
 }
 
@@ -428,6 +503,7 @@ bool CProgressDlg::ShowModeless(std::function<bool()> again, std::function<void(
 INT_PTR CProgressDlg::ShowModal()
 {
     const INT_PTR result = CDialog::ShowModal();
+    CloseStatusProgress();
 
     // Clean up worker thread if still running
     if (m_workerThread.joinable())

@@ -6,6 +6,7 @@
 
 #include "pch.h"
 #include "CsvLoader.h"
+#include "Dialogs/ProgressDlg.h"
 #include "FinderMtp.h"
 #include "FinderWsl.h"
 #include "StorageSource.h"
@@ -541,7 +542,7 @@ static constexpr ScanLabel scanFlags[] = {
     { ITRP_CLOUD, L"cloud" }, { ITF_RESERVED, L"reserved" }
 };
 
-static CItem* LoadScanTsv(std::ifstream& reader)
+static CItem* LoadScanTsv(std::ifstream& reader, CProgressDlg* progress, ULONGLONG bytes)
 {
     CItem* root = nullptr;
     std::unordered_map<std::wstring, CItem*, string_hash, std::equal_to<>> parents;
@@ -549,10 +550,20 @@ static CItem* LoadScanTsv(std::ifstream& reader)
     if (!std::getline(reader, line)) return nullptr;
     const size_t width = line == ScanHeader ? 12 : line == CompactScanHeader ? 7 : line == PreviewScanHeader ? 13 : 0;
     if (!width) return nullptr;
+    ULONGLONG readBytes = line.size()+1;
+    size_t records = 0;
     while (std::getline(reader, line))
     {
+        // tellg includes actual newline bytes and encoding; update in batches.
+        if (progress && (++records % 256 == 0))
+        {
+            const auto position = reader.tellg();
+            if (position >= 0) readBytes = static_cast<ULONGLONG>(position);
+            progress->SetWorkProgress(L"Reading scan (bytes)",readBytes,bytes);
+        }
         if (line == ScanEnd && root && reader.peek() == EOF && !reader.bad())
         {
+            if (progress) progress->SetWorkProgress(L"Rebuilding inventory",0,0);
             FinalizeImportedResults(root, true);
             return root;
         }
@@ -599,7 +610,7 @@ static CItem* LoadScanTsv(std::ifstream& reader)
     return nullptr;
 }
 
-CItem* LoadResults(const std::wstring& path)
+CItem* LoadResults(const std::wstring& path, CProgressDlg* progress)
 {
     std::ifstream reader(path);
     std::vector<char> buffer(1ul * wds::Mi);
@@ -613,7 +624,14 @@ CItem* LoadResults(const std::wstring& path)
         reader.seekg(0);
     }
 
-    if (IsScanTsv(path)) return LoadScanTsv(reader);
+    if (IsScanTsv(path))
+    {
+        std::error_code error;
+        const auto bytes = std::filesystem::file_size(path,error);
+        if (progress) progress->SetWorkProgress(L"Reading scan (bytes)",0,error ? 0 : bytes);
+        return LoadScanTsv(reader,progress,error ? 0 : bytes);
+    }
+    if (progress) progress->SetWorkProgress(L"Reading legacy inventory",0,0);
     return IsJsonPath(path) ? LoadResultsJson(reader) : LoadResultsCsv(reader, IsTextSnapshot(path));
 }
 
@@ -814,9 +832,10 @@ static bool SaveResultsJson(std::ofstream& outf,
 }
 
 static bool SaveScanTsv(std::ofstream& out, const std::vector<const CItem*>& items,
-    const std::unordered_map<const CItem*, LONGLONG>& adjusted)
+    const std::unordered_map<const CItem*, LONGLONG>& adjusted, CProgressDlg* progress)
 {
     std::string buffer(ScanHeader);
+    if (progress) progress->SetWorkProgress(L"Writing scan records",0,items.size());
     for (const auto* item : items)
     {
         const auto type = std::ranges::find(scanTypes, item->GetRawType() & IT_MASK, &ScanLabel::value);
@@ -851,15 +870,18 @@ static bool SaveScanTsv(std::ofstream& out, const std::vector<const CItem*>& ite
         }
         buffer += WideToUtf8(scanOutcomes[static_cast<size_t>(item->GetScanResult().outcome)]);
         if (!FlushReportBuffer(out, buffer)) return false;
+        if (progress) progress->Increment();
     }
     buffer += "\r\n";
+    if (progress) progress->SetWorkProgress(L"Finalizing scan",0,0);
     buffer += ScanEnd;
     buffer += "\r\n";
     return FlushReportBuffer(out, buffer, true);
 }
 
-bool SaveResults(const std::wstring& path, CItem* rootItem)
+bool SaveResults(const std::wstring& path, CItem* rootItem, CProgressDlg* progress)
 {
+    if (progress) progress->SetWorkProgress(L"Preparing inventory",0,0);
     const std::vector<const CItem*> items       = CollectItems(rootItem);
     const auto                      adjustedSizes = ComputeAdjustedSizes(items);
     const bool includeOwner = !IsTextSnapshot(path) && COptions::IsColumnVisible(COptions::FileTreeColumnVisibility.Obj(), COL_OWNER);
@@ -870,7 +892,7 @@ bool SaveResults(const std::wstring& path, CItem* rootItem)
     std::ofstream outf = OpenReport(path);
     if (!outf.is_open()) return false;
 
-    const bool saved = IsScanTsv(path) ? SaveScanTsv(outf, items, adjustedSizes) : IsJsonPath(path)
+    const bool saved = IsScanTsv(path) ? SaveScanTsv(outf, items, adjustedSizes,progress) : IsJsonPath(path)
         ? SaveResultsJson(outf, items, cols, adjustedSizes, includeOwner)
         : SaveResultsCsv(outf, items, cols, adjustedSizes, includeOwner);
     if (saved && IsTextSnapshot(path)) outf << "\r\n" << SnapshotEnd << "\r\n";

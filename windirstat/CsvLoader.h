@@ -9,7 +9,8 @@
 #include "pch.h"
 #include "ItemPerm.h"
 
-bool SaveResults(const std::wstring& path, CItem* rootItem);
-CItem* LoadResults(const std::wstring& path);
+class CProgressDlg;
+bool SaveResults(const std::wstring& path, CItem* rootItem, CProgressDlg* progress = nullptr);
+CItem* LoadResults(const std::wstring& path, CProgressDlg* progress = nullptr);
 bool SaveDuplicates(const std::wstring& path, const CItemDupe* rootDupe);
 bool SavePermissions(const std::wstring& path, const std::vector<const CItemPerm*>& items);

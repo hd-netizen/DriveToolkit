@@ -1190,6 +1190,111 @@ void ReadJobLine(std::istream& file, std::string& line, std::string_view name)
 }
 }
 
+std::uint64_t MergeFilingLists(const std::vector<std::wstring>& lists, const std::wstring& output,
+    const std::function<bool()>& cancelled)
+{
+    struct OrdinalLess
+    {
+        bool operator()(const std::wstring& a, const std::wstring& b) const
+        { return CompareStringOrdinal(a.c_str(),-1,b.c_str(),-1,TRUE)==CSTR_LESS_THAN; }
+    };
+    std::map<std::wstring,RelativePlanEntry,OrdinalLess> unique;
+    std::map<std::wstring,bool,OrdinalLess> destinations;
+    std::string expectedHeader, expectedRoot;
+    std::uint64_t duplicates=0;
+    for (const auto& file : lists)
+    {
+        if (cancelled()) return 0;
+        std::ifstream input(fs::path(file),std::ios::binary);
+        std::string header,root,line;
+        if (!input || !ReadListLine(input,header)) Error(ERROR_INVALID_DATA,"Cannot read filing list");
+        if (header.starts_with("\xef\xbb\xbf")) header.erase(0,3);
+        if (header!=SnapshotFilingListHeader && header!=IdentityFilingListHeader && header!=RelativeFilingListHeader)
+            Error(ERROR_INVALID_DATA,"Multiple lists require relative filing lists with matching root metadata");
+        if (!ReadListLine(input,root)||!root.starts_with("root\t")) Error(ERROR_INVALID_DATA,"Missing filing-list root");
+        if (header==SnapshotFilingListHeader && !IsFilingListPath(DecodeLine(std::string_view(root).substr(5))))
+            Error(ERROR_INVALID_NAME,"Invalid filing-list source root");
+        if (expectedHeader.empty()) { expectedHeader=header; expectedRoot=root; }
+        else if (expectedHeader!=header || (header==SnapshotFilingListHeader ?
+            CompareStringOrdinal(DecodeLine(std::string_view(expectedRoot).substr(5)).c_str(),-1,
+                DecodeLine(std::string_view(root).substr(5)).c_str(),-1,TRUE)!=CSTR_EQUAL : expectedRoot!=root))
+            Error(ERROR_BAD_PATHNAME,"Lists must use the same source root and identity format");
+        bool complete=false;
+        while (ReadListLine(input,line))
+        {
+            if (cancelled()) return 0;
+            if (line==FilingListFooter) { complete=true; break; }
+            if (line.empty() || SampleMetadata(line)) continue;
+            auto entry=ParsePlanEntry(line);
+            const auto found=unique.find(entry.source);
+            if (found!=unique.end())
+            {
+                if (found->second.directory!=entry.directory ||
+                    CompareStringOrdinal(found->second.layout.c_str(),-1,entry.layout.c_str(),-1,TRUE)!=CSTR_EQUAL)
+                    Error(ERROR_INVALID_DATA,"The same source has conflicting destination paths");
+                ++duplicates;
+                continue;
+            }
+            if (!destinations.emplace(entry.layout,entry.directory).second)
+                Error(ERROR_INVALID_DATA,"Different sources have the same destination path");
+            auto key=entry.source;
+            unique.emplace(std::move(key),std::move(entry));
+        }
+        if (!complete || ReadListLine(input,line)) Error(ERROR_INVALID_DATA,"Incomplete filing list");
+    }
+    for (const auto& [layout,directory] : destinations)
+        for (auto parent=fs::path(layout).parent_path(); !parent.empty(); parent=parent.parent_path())
+            if (const auto it=destinations.find(parent.native()); it!=destinations.end() && !it->second)
+                Error(ERROR_INVALID_DATA,"A destination file conflicts with a folder");
+    if (cancelled()) return 0;
+    const auto path=LongPath(output);
+    const auto pins=OpenTransferFolder(path.parent_path().native(),"merged filing list output");
+    std::ofstream out(path,std::ios::binary|std::ios::noreplace);
+    if (!out) Error(ERROR_OPEN_FAILED,"Creating merged filing list");
+    out<<expectedHeader<<'\n'<<expectedRoot<<'\n';
+    for (const auto& [key,entry] : unique)
+    {
+        if (cancelled()) return 0;
+        WritePlanRow(out,entry.source,entry.layout,entry.directory);
+    }
+    out<<FilingListFooter<<'\n';
+    out.close();
+    if (!out) Error(ERROR_WRITE_FAULT,"Writing merged filing list");
+    return duplicates;
+}
+
+void ExportNetCopiedList(const std::wstring& job, const std::wstring& sourceRoot)
+{
+    const auto folder=LongPath(job);
+    const auto source=fs::path(PlainPath(LongPath(sourceRoot).native()));
+    const auto pins=OpenTransferFolder(folder.native(),"net filing list output");
+    std::ifstream in(folder/CopiedManifest,std::ios::binary);
+    std::string line;
+    if (!in || !ReadListLine(in,line) || line!=CopiedManifestHeader)
+        Error(ERROR_INVALID_DATA,"Verified copied list unavailable");
+    std::vector<PlannedCopy> entries;
+    bool complete=false;
+    while (ReadListLine(in,line))
+    {
+        if (line==FilingListFooter) { complete=true; break; }
+        if (!line.starts_with("F\t")) continue;
+        const auto first=line.find('\t',2), second=first==line.npos?line.npos:line.find('\t',first+1);
+        if (second==line.npos) Error(ERROR_INVALID_DATA);
+        const auto original=DecodeLine(std::string_view(line).substr(2,first-2));
+        const auto layout=DecodeLine(std::string_view(line).substr(first+1,second-first-1));
+        if (!IsFilingListPath(original) || !IsRelativeEntry(layout)) Error(ERROR_INVALID_DATA);
+        const auto relative=fs::path(original).lexically_relative(source).native();
+        if (!IsRelativeEntry(relative)) Error(ERROR_BAD_PATHNAME);
+        entries.push_back({original,layout,false});
+    }
+    if (!complete || ReadListLine(in,line)) Error(ERROR_INVALID_DATA);
+    // Never overwrite a user's file. A collision receives a unique suffix.
+    auto output=folder/L"Net-filing-list.tsv";
+    for (unsigned i=2; GetFileAttributesW(output.c_str())!=INVALID_FILE_ATTRIBUTES; ++i)
+        output=folder/std::format(L"Net-filing-list-{}.tsv",i);
+    WriteRelativeFilingList(source.native(),output.native(),entries,[]{return false;},true);
+}
+
 FilingPreview PreviewFilingList(const std::wstring& file, unsigned threshold, unsigned percent, std::uint64_t seed,
     const std::wstring& measureRoot, const std::function<bool()>& cancelled, bool adoptLayout)
 {

@@ -173,13 +173,13 @@ void CWinDirStatModel::OnSaveReport(const UINT commandId) const
     if (!path) return;
     bool saved = false;
     CItem* recoveredSnapshot = nullptr;
-    CProgressDlg(0, CProgressDlg::Flags::NoCancel, GetMainWindow(), [&](CProgressDlg*)
+    CProgressDlg(0, CProgressDlg::Flags::NoCancel, GetMainWindow(), [&](CProgressDlg* progress)
     {
         switch (commandId)
         {
             case ID_SAVE_RESULTS:
-                saved = SaveResults(*path, GetRootItem());
-                if (saved && !IsLoadedInventory()) recoveredSnapshot = LoadResults(*path);
+                saved = SaveResults(*path, GetRootItem(),progress);
+                if (saved && !IsLoadedInventory()) recoveredSnapshot = LoadResults(*path,progress);
                 break;
             case ID_SAVE_DUPLICATES: saved = SaveDuplicates(*path, CFileDupeControl::Get()->GetRootItem()); break;
             case ID_SAVE_PERMISSIONS: saved = SavePermissions(*path, CFilePermsControl::Get()->GetPermItems()); break;
@@ -385,8 +385,8 @@ void CWinDirStatModel::OnLoadResults()
     if (!path) return;
 
     CItem* newroot = nullptr;
-    CProgressDlg(0, CProgressDlg::Flags::NoCancel, GetMainWindow(), [&](CProgressDlg*)
-    { newroot = LoadResults(*path); }).ShowModal();
+    CProgressDlg(0, CProgressDlg::Flags::NoCancel, GetMainWindow(), [&](CProgressDlg* progress)
+    { newroot = LoadResults(*path,progress); }).ShowModal();
     if (!newroot)
     {
         ShowMessageBox(GetMainWindowHandle(), L"DriveToolkit could not open this inventory. Choose a saved CSV, JSON or scan TSV file.",
@@ -412,10 +412,10 @@ void CWinDirStatModel::AutoSaveInventory()
         const auto path = folder / std::format(L"DriveToolkit_Scan_{:04}{:02}{:02}_{:02}{:02}{:02}_{:03}.tsv",
             now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond, now.wMilliseconds);
         CItem* loaded = nullptr;
-        CProgressDlg(0, CProgressDlg::Flags::NoCancel, GetMainWindow(), [&](CProgressDlg*)
+        CProgressDlg(0, CProgressDlg::Flags::NoCancel, GetMainWindow(), [&](CProgressDlg* progress)
         {
-            saved = SaveResults(path.native(), GetRootItem());
-            if (saved) loaded = LoadResults(path.native());
+            saved = SaveResults(path.native(), GetRootItem(),progress);
+            if (saved) loaded = LoadResults(path.native(),progress);
         }).ShowModal();
         if (loaded) { OpenLoadedScan(loaded, path.native()); return; }
     }

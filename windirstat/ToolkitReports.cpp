@@ -677,6 +677,7 @@ GeneralAuditPlan PlanGeneralAudit(const CItem& root, const GeneralAuditOptions& 
             throw std::invalid_argument("Custom strata must be valid relative folder paths.");
 
     GeneralAuditPlan plan;
+    if (progress) progress->SetWorkProgress(L"Reading eligible files",0,root.GetFilesCount());
     const std::filesystem::path source(root.GetPath());
     Walk(root, progress, [&](const CItem& item, size_t)
     {
@@ -730,6 +731,7 @@ GeneralAuditPlan PlanGeneralAudit(const CItem& root, const GeneralAuditOptions& 
         return true;
     });
     if (Cancelled(progress)) return {};
+    if (progress) progress->SetWorkProgress(L"Selecting sample",0,plan.groups.size());
     for (auto& [group, rows] : plan.groups)
     {
         if (Cancelled(progress)) return {};
@@ -744,6 +746,7 @@ GeneralAuditPlan PlanGeneralAudit(const CItem& root, const GeneralAuditOptions& 
             rows[index].selected = true;
             ++plan.selected;
         }
+        if (progress) progress->Increment();
     }
     return plan;
 }
@@ -757,6 +760,7 @@ bool ExportGeneralAudit(const CItem& root, const std::wstring& destination, cons
     ReportParts strata(dir, "Strata.csv", 250000, "stratum,population,selected");
     std::vector<PlannedCopy> plan;
     plan.reserve(audit.selected);
+    if (progress) progress->SetWorkProgress(L"Exporting audit records",0,audit.population);
     const std::filesystem::path source(root.GetPath());
     for (const auto& [group, rows] : audit.groups)
     {
@@ -767,6 +771,7 @@ bool ExportGeneralAudit(const CItem& root, const std::wstring& destination, cons
             if (Cancelled(progress)) return false;
             const auto record = std::format("{},{},{},{}", stratum, CsvField(Utf8(item.relative)), item.bytes, item.selected);
             population.Write(record);
+            if (progress) progress->Increment();
             if (!item.selected) continue;
             sample.Write(record);
             plan.push_back({(source / item.relative).native(), {}});
@@ -777,6 +782,7 @@ bool ExportGeneralAudit(const CItem& root, const std::wstring& destination, cons
     population.Finish();
     sample.Finish();
     strata.Finish();
+    if (progress) progress->SetWorkProgress(L"Writing sample filing list",0,0);
     WriteRelativeFilingList(source.native(), (dir / L"Sample_Filing_List.tsv").native(), plan,
         [progress] { return Cancelled(progress); }, snapshot);
     if (Cancelled(progress)) return false;

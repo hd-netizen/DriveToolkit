@@ -544,7 +544,7 @@ void CFolderGraph::DrawOutline(HDC dc, const CRect& area, const CItem* root)
         if (node.parent < 0) continue;
         const auto& from = m_outline[node.parent].box;
         const int start = (from.top+from.bottom)/2;
-        if (std::max(from.right,x) < area.left || std::min(from.right,x) > area.right ||
+        if (std::max(static_cast<int>(from.right),x) < area.left || std::min(static_cast<int>(from.right),x) > area.right ||
             std::max(start,y) < area.top || std::min(start,y) > area.bottom) continue;
         if (overview)
         {

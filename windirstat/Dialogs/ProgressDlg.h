@@ -46,6 +46,7 @@ public:
     // Methods for task lambda to interact with the dialog
     bool IsCancelled() const noexcept { return m_cancelRequested.load(); }
     void Increment() noexcept { ++m_current; }
+    void SetWorkProgress(std::wstring phase, ULONGLONG done, ULONGLONG total);
     // Queued work joins the total at once; starting the next batch keeps the count of the one before it
     void SetFileProgress(bool verifying, ULONGLONG done, ULONGLONG size);
     bool TransferCheckpoint();
@@ -81,6 +82,11 @@ private:
     void CloseModeless();
 
     void LayoutCopy();
+    void LayoutStatusProgress();
+    void CloseStatusProgress();
+    HWND m_dimWindow = nullptr;
+    bool m_docked = false;
+    ULONGLONG m_statusStarted = 0;
     void UpdateCopyClock(ULONGLONG paused, double fraction);
     std::wstring m_source, m_destination, m_method, m_plan, m_space, m_result;
     bool m_waiting = false, m_readyShown = false, m_finished = false, m_success = false;
