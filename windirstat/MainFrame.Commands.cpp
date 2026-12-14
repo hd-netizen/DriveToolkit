@@ -1564,8 +1564,7 @@ void CMainFrame::RunMultiDestinationTransfer()
             if (std::filesystem::path(m_filingList).filename().wstring().starts_with(L"Net_Filing_List_"))
                 for (auto& item : results) if (item.transfer.finalized)
                     try { DriveToolkit::ExportNetCopiedList(item.transfer.outputFolder,m_transferSource); }
-                    catch (const std::exception& failure) { item.transfer.details += L"
-Net filing list could not be saved: " + Localization::ConvertToWideString(failure.what()); }
+                    catch (const std::exception& failure) { item.transfer.details += L"\nNet filing list could not be saved: " + Localization::ConvertToWideString(failure.what()); }
         }
         catch (const std::exception& failure) { error = Localization::ConvertToWideString(failure.what()); }
     });
@@ -1756,8 +1755,7 @@ void CMainFrame::RunTransfer(bool verifyOnly, const std::wstring& resumeJob)
             if (!verifyOnly && report.finalized && std::filesystem::path(m_filingList).filename().wstring().starts_with(L"Net_Filing_List_"))
             {
                 try { DriveToolkit::ExportNetCopiedList(report.outputFolder,folder); }
-                catch (const std::exception& failure) { report.details += L"
-Net filing list could not be saved: " + Localization::ConvertToWideString(failure.what()); }
+                catch (const std::exception& failure) { report.details += L"\nNet filing list could not be saved: " + Localization::ConvertToWideString(failure.what()); }
             }
             if (!verifyOnly)
                 progress->FinishCopy(std::format(L"{} copied and verified   ·   {} failed   ·   {} unverified",
