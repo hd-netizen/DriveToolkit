@@ -42,7 +42,7 @@ Both files use **UTF-8 tab-separated text (.tsv)**. Keep the header and end mark
 2. Enter the source path relative to the root.
 3. Optionally enter a destination path relative to the new copy folder, including the filename for files. Choose **Use filing list layout** to apply it. Omit this field to retain the source path.
 
-**Compatibility** — These TSV layouts are the compatibility baseline from 2.11.8 onward. Future changes must use separate formats and keep these readers. Older localized scans may require their original display language. CSV and JSON imports remain available. Copy also reads older v1/v2 lists and identity-bound v3 lists from live sources. Preserve their original root metadata. The verified output receipt `Copied-filing-list.tsv` is separate from the input list.
+**Compatibility** — These TSV layouts are the compatibility baseline from 2.11.8 onward. Future changes must use separate formats and keep these readers. Older localized scans may require their original display language. CSV and JSON imports remain available. Copy also reads older v1/v2 lists and identity-bound v3 lists from live sources. Preserve their original root metadata. Completed jobs retain only `Net-filing-list.tsv` and copied data. Prior `Copied-filing-list.tsv` receipts remain readable. Before copying a filing list, DriveToolkit checks the chosen destination and earlier jobs for identical files, asks for confirmation, and skips verified matches. Changed or unverified files are copied into a new job without overwriting existing files.
 
 **Privacy** — Scans and lists can contain full paths and filenames. Review them before sharing.
 

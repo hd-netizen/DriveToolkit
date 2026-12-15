@@ -126,7 +126,13 @@ void WriteRelativeFilingList(const std::wstring& root, const std::wstring& outpu
 // Merge relative lists without weakening their existing root identity.
 std::uint64_t MergeFilingLists(const std::vector<std::wstring>& lists, const std::wstring& output,
     const std::function<bool()>& cancelled);
-void ExportNetCopiedList(const std::wstring& job, const std::wstring& sourceRoot);
+struct DestinationPrecheck
+{
+    std::uint64_t identical = 0, different = 0, unavailable = 0, checked = 0;
+};
+DestinationPrecheck CheckFilingListDestination(const std::wstring& list, const std::wstring& sourceRoot,
+    const std::wstring& destination, unsigned threshold, unsigned percent, std::uint64_t seed, bool adoptLayout,
+    const std::function<bool()>& cancelled, const std::function<void(std::uint64_t)>& progress = {});
 bool IsFilingListPath(std::wstring_view path);
 std::string EncodeFilingPath(std::wstring_view path);
 TransferResult CopySelection(const std::wstring& source, const std::wstring& destination,

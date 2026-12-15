@@ -63,10 +63,11 @@ void CProgressDlg::LayoutCopy()
     DarkMode::AdjustControls(Handle());
 }
 
-bool CProgressDlg::ConfirmCopy(std::wstring plan, std::wstring space)
+bool CProgressDlg::ConfirmCopy(std::wstring plan, std::wstring space, bool skipExisting)
 {
     std::unique_lock lock(m_progressMutex);
     m_plan = std::move(plan);
+    m_skipExisting = skipExisting;
     m_space = std::move(space);
     m_waiting = true;
     m_transferReady.wait(lock,[this] { return !m_waiting || m_cancelRequested.load(); });
@@ -134,32 +135,32 @@ void CProgressDlg::LayoutStatusProgress()
         {
             if (const HDC source = ::GetDC(owner))
             {
-                const HDC small = ::CreateCompatibleDC(source), large = ::CreateCompatibleDC(source);
+                const HDC smallDc = ::CreateCompatibleDC(source), largeDc = ::CreateCompatibleDC(source);
                 const int sw = std::max(1,width/18), sh = std::max(1,height/18);
                 const HBITMAP tiny = ::CreateCompatibleBitmap(source,sw,sh);
                 const HBITMAP full = ::CreateCompatibleBitmap(source,width,height);
-                if (small && large && tiny && full)
+                if (smallDc && largeDc && tiny && full)
                 {
-                    const auto oldSmall = ::SelectObject(small,tiny), oldLarge = ::SelectObject(large,full);
-                    ::SetStretchBltMode(small,HALFTONE);
-                    ::SetBrushOrgEx(small,0,0,nullptr);
-                    ::SetStretchBltMode(large,HALFTONE);
-                    ::SetBrushOrgEx(large,0,0,nullptr);
-                    if (::StretchBlt(small,0,0,sw,sh,source,0,0,width,height,SRCCOPY) &&
-                        ::StretchBlt(large,0,0,width,height,small,0,0,sw,sh,SRCCOPY))
+                    const auto oldSmall = ::SelectObject(smallDc,tiny), oldLarge = ::SelectObject(largeDc,full);
+                    ::SetStretchBltMode(smallDc,HALFTONE);
+                    ::SetBrushOrgEx(smallDc,0,0,nullptr);
+                    ::SetStretchBltMode(largeDc,HALFTONE);
+                    ::SetBrushOrgEx(largeDc,0,0,nullptr);
+                    if (::StretchBlt(smallDc,0,0,sw,sh,source,0,0,width,height,SRCCOPY) &&
+                        ::StretchBlt(largeDc,0,0,width,height,smallDc,0,0,sw,sh,SRCCOPY))
                     {
                         POINT origin{0,0}, position{body.left,body.top};
                         SIZE size{width,height};
                         BLENDFUNCTION blend{AC_SRC_OVER,0,235,0};
-                        blurred = ::UpdateLayeredWindow(m_dimWindow,nullptr,&position,&size,large,&origin,0,&blend,ULW_ALPHA) != FALSE;
+                        blurred = ::UpdateLayeredWindow(m_dimWindow,nullptr,&position,&size,largeDc,&origin,0,&blend,ULW_ALPHA) != FALSE;
                     }
-                    ::SelectObject(small,oldSmall);
-                    ::SelectObject(large,oldLarge);
+                    ::SelectObject(smallDc,oldSmall);
+                    ::SelectObject(largeDc,oldLarge);
                 }
                 if (tiny) ::DeleteObject(tiny);
                 if (full) ::DeleteObject(full);
-                if (small) ::DeleteDC(small);
-                if (large) ::DeleteDC(large);
+                if (smallDc) ::DeleteDC(smallDc);
+                if (largeDc) ::DeleteDC(largeDc);
                 ::ReleaseDC(owner,source);
             }
         }
@@ -369,12 +370,25 @@ void CProgressDlg::UpdateDisplay()
             m_readyShown = true;
             GetDlgItem(33400).SetText(m_plan);
             GetDlgItem(33407).SetText(m_space);
+            GetDlgItem(IDC_TOOLKIT_TRANSFER_PAUSE).SetText(m_skipExisting ? L"Skip existing & copy" : L"Start copy");
             GetDlgItem(IDC_TOOLKIT_TRANSFER_PAUSE).EnableWindow(true);
+            GetDlgItem(33409).SetText(L"Identical files are skipped. Different files are never overwritten.");
         }
         UpdateCopyClock(paused,fraction);
         if (!m_startedAt)
         {
-            const auto label = ready ? L"Ready to copy and verify" : L"Reading file sizes…";
+            const auto label = ready ? std::wstring(m_skipExisting ? L"Confirm skipping existing identical files" : L"Ready to copy and verify") :
+                total ? std::format(L"{} · {} / {} ({}%)",message,FormatCount(current),FormatCount(total),
+                    FormatDouble(static_cast<double>(current)*100/total)) : message;
+            if (!ready && total)
+            {
+                if (m_progressCtrl.GetStyle() & PBS_MARQUEE)
+                {
+                    m_progressCtrl.SetMarquee(false,0);
+                    m_progressCtrl.ModifyStyle(PBS_MARQUEE,0);
+                }
+                m_progressCtrl.SetPos(static_cast<int>(std::min(100.0,static_cast<double>(current)*100/total)));
+            }
             if (m_messageCtrl.GetText() != label) m_messageCtrl.SetText(label);
             return;
         }

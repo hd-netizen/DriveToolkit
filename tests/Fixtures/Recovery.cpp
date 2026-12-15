@@ -540,7 +540,7 @@ void CheckTransfer(const std::wstring& fixture)
         const auto copied=DriveToolkit::CopySelection(list.wstring(),destination.wstring(),true,[]{return false;},{},
             {.sourceScope=source.wstring(),.adoptLayout=true,.cleanCompletedJob=true});
         const auto job=fs::path(copied.outputFolder);
-        Require(copied.copied==1&&copied.finalized&&copied.cleanupComplete&&fs::exists(job/L"Copied-filing-list.tsv"),"completed copy consolidates records");
+        Require(copied.copied==1&&copied.finalized&&copied.cleanupComplete&&fs::exists(job/L"Net-filing-list.tsv")&&!fs::exists(job/L"Copied-filing-list.tsv"),"completed copy publishes only the net list");
         Require(!fs::exists(job/L".DriveToolkit-state")&&fs::is_directory(job/L"Archive"/L"empty")&&
             ReadBytes((job/L"Archive"/L"renamed.txt").wstring())==bytes,"clean output preserves custom layout and bytes");
         size_t top=0;for(const auto& entry:fs::directory_iterator(job)) { (void)entry;++top; }
@@ -552,6 +552,29 @@ void CheckTransfer(const std::wstring& fixture)
             {.sourceScope=source.wstring(),.adoptLayout=false,.cleanCompletedJob=true});
         Require(original.copied==1&&original.finalized&&fs::exists(fs::path(original.outputFolder)/L"sub"/chosen.filename()),"ignore list layout in execution");
         Require(ReadBytes(chosen.wstring())==bytes,"source remains unchanged");
+    });
+    Test("precheck existing destination files before copy", [&]
+    {
+        const auto destination=target/L"precheck-output", list=base/L"precheck.tsv";
+        fs::create_directories(destination/L"Archive");
+        WriteBytes((destination/L"Archive"/L"chosen.txt").wstring(),bytes);
+        WriteBytes((destination/L"Archive"/L"other.txt").wstring(),Pattern(2048,3));
+        DriveToolkit::WriteRelativeFilingList(source.wstring(),list.wstring(),
+            {{chosen.wstring(),L"Archive\\chosen.txt"},{omitted.wstring(),L"Archive\\other.txt"}},[]{return false;},true);
+        const auto check=DriveToolkit::CheckFilingListDestination(list.wstring(),source.wstring(),destination.wstring(),
+            0,0,0,true,[]{return false;});
+        Require(check.identical==1&&check.different==1&&check.checked==2,"precheck distinguishes identical and changed files");
+        const auto result=DriveToolkit::CopySelection(list.wstring(),destination.wstring(),true,[]{return false;},{},
+            {.sourceScope=source.wstring(),.adoptLayout=true,.cleanCompletedJob=true});
+        const auto job=fs::path(result.outputFolder);
+        Require(result.copied==1&&result.alreadyCopied==1&&result.finalized,"skip verified duplicate and copy changed file separately");
+        Require(ReadBytes((destination/L"Archive"/L"other.txt").wstring())==Pattern(2048,3),"existing different file preserved");
+        Require(!fs::exists(job/L"Archive"/L"chosen.txt")&&fs::exists(job/L"Archive"/L"other.txt"),"only net files copied");
+        const auto net=DriveToolkit::PreviewFilingList((job/L"Net-filing-list.tsv").wstring(),0);
+        Require(net.totals.plannedFiles==1&&!fs::exists(job/L"Copied-filing-list.tsv"),"net list contains just the newly verified copy");
+        const auto again=DriveToolkit::CheckFilingListDestination(list.wstring(),source.wstring(),destination.wstring(),
+            0,0,0,true,[]{return false;});
+        Require(again.identical==2,"net list from earlier job is rechecked against live contents");
     });
     Test("merge filing lists and export the verified net selection", [&]
     {
@@ -570,7 +593,7 @@ void CheckTransfer(const std::wstring& fixture)
         const auto result=DriveToolkit::CopySelection(net.wstring(),destination.wstring(),true,[]{return false;},{},
             {.sourceScope=source.wstring(),.adoptLayout=true,.cleanCompletedJob=true});
         Require(result.copied==2 && result.finalized && result.cleanupComplete,"merged copy verifies both unique files");
-        DriveToolkit::ExportNetCopiedList(result.outputFolder,source.wstring());
+        Require(!fs::exists(fs::path(result.outputFolder)/L"Copied-filing-list.tsv"),"no redundant copied receipt");
         auto saved=DriveToolkit::PreviewFilingList((fs::path(result.outputFolder)/L"Net-filing-list.tsv").wstring(),0);
         std::ranges::sort(saved.paths);
         std::ranges::sort(preview.paths);

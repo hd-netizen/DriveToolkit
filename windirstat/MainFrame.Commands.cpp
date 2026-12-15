@@ -1547,8 +1547,32 @@ void CMainFrame::RunMultiDestinationTransfer()
     const auto prompt = std::format(L"Source: {}\nFiling list: {}\n\nCopy this list to {} selected destinations? "
         L"Each destination receives its own job and verification receipt.",
         m_transferSource, m_filingList, choices.size());
-    if (ShowMessageBox(Handle(), prompt, L"Confirm multi-destination copy", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
+    std::wstring precheckSummary, precheckError;
+    CProgressDlg precheck(choices.size(),CProgressDlg::Flags::None,this,[&](auto* p) {
+        try
+        {
+            for (const auto& target : choices)
+            {
+                if (p->IsCancelled()) return;
+                const auto found=DriveToolkit::CheckFilingListDestination(m_filingList,m_transferSource,target,
+                    m_flattenThreshold,m_randomPercent,m_sampleSeed,m_adoptFilingLayout,[p]{return p->IsCancelled();});
+                precheckSummary += std::format(L"\n{}: {} identical (skip), {} different, {} not checked",target,
+                    FormatCount(found.identical),FormatCount(found.different),FormatCount(found.unavailable));
+                p->Increment();
+            }
+        }
+        catch(const std::exception& failure) { precheckError=Localization::ConvertToWideString(failure.what()); }
+    });
+    precheck.ShowModal();
+    if(precheck.WasCancelled()) return;
+    if(!precheckError.empty())
+    {
+        ShowMessageBox(Handle(),precheckError,L"Destination pre-check failed",MB_OK|MB_ICONWARNING);
         return;
+    }
+    if (ShowMessageBox(Handle(),prompt+L"\n\n"+precheckSummary+
+        L"\n\nSkip verified identical files and continue? Different or unverified files will be copied into a separate job, never overwritten.",
+        L"Confirm multi-destination copy",MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)!=IDYES) return;
     std::vector<DriveToolkit::TransferDestinationResult> results;
     std::wstring error;
     CProgressDlg dialog(0, CProgressDlg::Flags::Pausable, this, [&](auto* progress)
@@ -1561,10 +1585,7 @@ void CMainFrame::RunMultiDestinationTransfer()
                 { progress->SetFileProgress(verifying, done, size); },
                 [progress](const DriveToolkit::TransferTotals& totals)
                 { progress->SetTransferOverall(totals.scannedFiles, totals.plannedFiles, totals.bytes, totals.verifiedBytes); },m_adoptFilingLayout,true,m_flattenThreshold,m_randomPercent,m_sampleSeed);
-            if (std::filesystem::path(m_filingList).filename().wstring().starts_with(L"Net_Filing_List_"))
-                for (auto& item : results) if (item.transfer.finalized)
-                    try { DriveToolkit::ExportNetCopiedList(item.transfer.outputFolder,m_transferSource); }
-                    catch (const std::exception& failure) { item.transfer.details += L"\nNet filing list could not be saved: " + Localization::ConvertToWideString(failure.what()); }
+
         }
         catch (const std::exception& failure) { error = Localization::ConvertToWideString(failure.what()); }
     });
@@ -1581,7 +1602,7 @@ void CMainFrame::RunMultiDestinationTransfer()
             summary += std::format(L"{} copied · {} already verified · {} failed{}",
                 run.copied, run.alreadyCopied, run.failed, run.cancelled ? L" · cancelled" : L"");
             if (!run.outputFolder.empty()) summary += L"\r\nJob: " + run.outputFolder;
-            if (run.finalized) summary += L"\r\nCopied filing list: " + run.copiedFilingListPath;
+            if (run.finalized) summary += L"\r\nNet filing list: " + run.copiedFilingListPath;
             else if (run.receiptComplete) summary += L"\r\nReceipt: " + run.receiptPath;
             if(!run.details.empty()) summary+=run.details;
         }
@@ -1726,28 +1747,37 @@ void CMainFrame::RunTransfer(bool verifyOnly, const std::wstring& resumeJob)
         reconciliation = TimestampedPath(*output, L"Backup_Reconciliation_", L".csv");
     }
     DriveToolkit::TransferResult report;
-    std::wstring error, netError;
-    bool netSaved = false;
+    std::wstring error;
     CProgressDlg copy(0, CProgressDlg::Flags::Pausable, this, [&](auto* progress)
     {
         try {
             if (!verifyOnly)
             {
                 std::wstring plan = resuming ? L"Resume and reverify the saved job" : L"Copy and verify the selected folder";
+                DriveToolkit::DestinationPrecheck existing;
                 if (fromFilingList)
                 {
+                    progress->SetWorkProgress(L"Reading filing list",0,0);
                     const auto preview = DriveToolkit::PreviewFilingList(source,m_flattenThreshold,m_randomPercent,
                         m_sampleSeed,folder,[progress] { return progress->IsCancelled(); },m_adoptFilingLayout);
                     if (progress->IsCancelled()) return;
                     const auto& totals = preview.totals;
                     plan = std::format(L"{} files    ·    {}",FormatCount(totals.plannedFiles),FormatBytes(totals.bytes));
                     if (totals.unknownSizes) plan += std::format(L" known    ·    {} sizes unavailable",FormatCount(totals.unknownSizes));
+                    progress->SetWorkProgress(L"Checking destination",0,totals.plannedFiles);
+                    existing=DriveToolkit::CheckFilingListDestination(source,folder,destination,m_flattenThreshold,m_randomPercent,
+                        m_sampleSeed,m_adoptFilingLayout,[progress]{return progress->IsCancelled();},
+                        [progress](auto){progress->Increment();});
+                    if(progress->IsCancelled()) return;
+                    plan += std::format(L"  |  {} identical (skip)",FormatCount(existing.identical));
                 }
                 ULARGE_INTEGER available{}, capacity{};
-                const auto space = GetDiskFreeSpaceExW(destination.c_str(), &available, &capacity, nullptr) ?
+                auto space = GetDiskFreeSpaceExW(destination.c_str(), &available, &capacity, nullptr) ?
                     std::format(L"Destination    {} free of {}",FormatBytes(available.QuadPart),FormatBytes(capacity.QuadPart)) :
                     std::wstring(L"Free space unavailable. Capacity will be checked during planning.");
-                if (!progress->ConfirmCopy(plan,space)) return;
+                if (fromFilingList)
+                    space += std::format(L"  |  {} different, {} not checked",FormatCount(existing.different),FormatCount(existing.unavailable));
+                if (!progress->ConfirmCopy(plan,space,existing.identical!=0)) return;
             }
             report = DriveToolkit::CopySelection(source, destination, fromFilingList,
                 [progress] { return progress->TransferCheckpoint(); },
@@ -1756,15 +1786,6 @@ void CMainFrame::RunTransfer(bool verifyOnly, const std::wstring& resumeJob)
                 {fromFilingList ? folder : std::wstring{}, resuming ? 0u : m_randomPercent, nullptr, verifyOnly, reconciliation, resumeJob,
                     [progress](const DriveToolkit::TransferTotals& totals)
                     { progress->SetTransferOverall(totals.scannedFiles, totals.plannedFiles, totals.bytes, totals.verifiedBytes); }, m_flattenThreshold, m_sampleSeed, m_adoptFilingLayout, true});
-            if (!verifyOnly && report.finalized && std::filesystem::path(m_filingList).filename().wstring().starts_with(L"Net_Filing_List_"))
-            {
-                try { DriveToolkit::ExportNetCopiedList(report.outputFolder,folder); netSaved = true; }
-                catch (const std::exception& failure)
-                {
-                    netError = Localization::ConvertToWideString(failure.what());
-                    report.details += L"\nNet filing list could not be saved: " + netError;
-                }
-            }
             if (!verifyOnly)
                 progress->FinishCopy(std::format(L"{} copied and verified   ·   {} failed   ·   {} unverified",
                     FormatCount(report.copied),FormatCount(report.failed),FormatCount(report.unverified)),
@@ -1815,7 +1836,7 @@ void CMainFrame::RunTransfer(bool verifyOnly, const std::wstring& resumeJob)
     }
     auto text = std::format(L"{} files copied and SHA-256 verified. {} failed.{}\n\n{}{}",
         report.copied, report.failed, report.cancelled ? L" Copy cancelled." : L"",
-        report.finalized ? L"Copied filing list: " + report.copiedFilingListPath : report.receiptComplete ? L"Transfer receipt: " + report.receiptPath :
+        report.finalized ? L"Net filing list: " + report.copiedFilingListPath : report.receiptComplete ? L"Transfer receipt: " + report.receiptPath :
             report.outputFolder.empty() ? L"No job folder created." : L"Incomplete receipt in " + report.outputFolder,
         report.details);
     if (report.totals.plannedFiles)
@@ -1824,7 +1845,7 @@ void CMainFrame::RunTransfer(bool verifyOnly, const std::wstring& resumeJob)
     if (report.capacityBlocked)
         text += L"\nThe destination lacked space for the plan, so file copying did not start. Free space and resume the job.";
     if (report.alreadyCopied)
-        text += std::format(L"\n\nSkipped {} verified copies with the same destination layout.", report.alreadyCopied);
+        text += std::format(L"\n\nSkipped {} identical files already present in the destination or earlier copy jobs.", report.alreadyCopied);
     if (!report.samplePlanPath.empty()) text += L"\n\nSaved sample plan: " + report.samplePlanPath;
     if ((report.cancelled || report.capacityBlocked) && !report.transferPlanPath.empty())
         text += L"\n\nResume using Copy → Copy history.\n" + report.outputFolder;
@@ -1842,17 +1863,8 @@ void CMainFrame::RunTransfer(bool verifyOnly, const std::wstring& resumeJob)
         m_copyStatus = FormatCount(report.copied) + L" verified · " + FormatBytes(report.totals.verifiedBytes);
         if (!logged) m_copyStatus += L" · Log unavailable";
         if (!report.receiptComplete || !report.historyComplete) m_copyStatus += L" · Incomplete records";
-        if(report.finalized&&report.cleanupComplete) m_copyStatus+=L" · Copied-filing-list.tsv saved";
+        if(report.finalized&&report.cleanupComplete) m_copyStatus+=L" · Net-filing-list.tsv saved";
         else if(!report.details.empty()||!report.finalized) {UpdatePaneText();ShowMessageBox(Handle(),text,L"Copy complete — records retained",MB_OK|MB_ICONWARNING);return;}
-        if(netSaved) m_copyStatus+=L" · Net filing list saved";
-        if(!netError.empty())
-        {
-            m_copyStatus+=L" · Net list export failed";
-            UpdatePaneText();
-            ShowMessageBox(Handle(),L"Files were copied and verified, but the net filing list could not be exported:\n"+netError,
-                L"Net filing list",MB_OK|MB_ICONWARNING);
-            return;
-        }
         UpdatePaneText();
         return;
     }

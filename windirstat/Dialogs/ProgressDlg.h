@@ -51,7 +51,7 @@ public:
     void SetFileProgress(bool verifying, ULONGLONG done, ULONGLONG size);
     bool TransferCheckpoint();
     void ConfigureCopy(std::wstring source, std::wstring destination, std::wstring method);
-    bool ConfirmCopy(std::wstring plan, std::wstring space);
+    bool ConfirmCopy(std::wstring plan, std::wstring space, bool skipExisting = false);
     void FinishCopy(std::wstring result, bool success);
     bool CopyStarted() const { return m_startedAt != 0; }
     void SetTransferOverall(ULONGLONG attempted, ULONGLONG files, ULONGLONG bytes, ULONGLONG verified);
@@ -90,6 +90,7 @@ private:
     void UpdateCopyClock(ULONGLONG paused, double fraction);
     std::wstring m_source, m_destination, m_method, m_plan, m_space, m_result;
     bool m_waiting = false, m_readyShown = false, m_finished = false, m_success = false;
+    bool m_skipExisting = false;
     std::atomic<bool> m_workerEnded = false;
     ULONGLONG m_startedAt = 0, m_pausedMs = 0;
     std::wstring m_message;

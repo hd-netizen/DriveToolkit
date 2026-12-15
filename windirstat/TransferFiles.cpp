@@ -21,7 +21,8 @@ namespace
 namespace fs = std::filesystem;
 using Handle = SmartPointer<HANDLE, decltype(&CloseHandle)>;
 constexpr std::wstring_view StateFolder = L".DriveToolkit-state";
-constexpr std::wstring_view CopiedManifest = L"Copied-filing-list.tsv";
+constexpr std::wstring_view CopiedManifest = L"Copied-filing-list.tsv"; // legacy reader only
+constexpr std::wstring_view NetManifest = L"Net-filing-list.tsv";
 constexpr std::string_view CopiedManifestHeader = "DriveToolkit Copied Filing List v1";
 constexpr std::wstring_view LongPrefix = L"\\\\?\\";
 
@@ -355,6 +356,12 @@ public:
             try
             {
                 const auto pin = OpenDirectory(path);
+                const auto net = path / NetManifest;
+                if (GetFileAttributesW(net.c_str()) != INVALID_FILE_ATTRIBUTES)
+                {
+                    ReadNetHistory(net,path);
+                    continue;
+                }
                 const auto manifest = path / CopiedManifest;
                 if (GetFileAttributesW(manifest.c_str()) != INVALID_FILE_ATTRIBUTES)
                 {
@@ -380,6 +387,38 @@ public:
                 }
             }
             catch (const std::system_error&) { continue; }
+        }
+    }
+
+    void ReadNetHistory(const fs::path& filename, const fs::path& path)
+    {
+        const Handle pin(CloseHandle,CreateFileW(filename.c_str(),GENERIC_READ,FILE_SHARE_READ,
+            nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+        BY_HANDLE_FILE_INFORMATION info{};
+        if (!pin.IsValid() || !GetFileInformationByHandle(pin,&info) ||
+            (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) return;
+        std::ifstream list(filename,std::ios::binary);
+        std::string line;
+        if (!ReadListLine(list,line) || line!=SnapshotFilingListHeader ||
+            !ReadListLine(list,line) || !line.starts_with("root\t")) return;
+        const auto root=DecodeLine(std::string_view(line).substr(5));
+        if (!IsFilingListPath(root)) return;
+        std::vector<std::pair<std::wstring,PriorCopy>> rows;
+        while (!cancelled() && ReadListLine(list,line))
+        {
+            if (line==FilingListFooter)
+            {
+                if (!ReadListLine(list,line)) for (auto& [original,copy] : rows)
+                    previous[original].push_back(std::move(copy));
+                return;
+            }
+            if (!line.starts_with("F\t")) continue;
+            const auto tab=line.find('\t',2);
+            if (tab==line.npos) return;
+            const auto relative=DecodeLine(std::string_view(line).substr(2,tab-2));
+            const auto layout=DecodeLine(std::string_view(line).substr(tab+1));
+            if (!IsRelativeEntry(relative)||!IsRelativeEntry(layout)) return;
+            rows.emplace_back((LongPath(root)/relative).native(),PriorCopy{path/layout,layout,{}});
         }
     }
 
@@ -429,16 +468,23 @@ public:
     bool CheckPrevious(const fs::path& source, HANDLE current, const BY_HANDLE_FILE_INFORMATION& sourceInfo,
         const std::wstring& layout)
     {
+        if (!directDestination.empty())
+        {
+            const auto candidate=directDestination/layout;
+            if (GetFileAttributesW(candidate.c_str())!=INVALID_FILE_ATTRIBUTES)
+                previous[source.native()].push_back({candidate,layout,{}});
+        }
         const auto entry = previous.find(source.native());
         if (entry == previous.end() || std::ranges::none_of(entry->second, [&](const auto& copy)
-            { return copy.layout == layout; })) return false;
+            { return CompareStringOrdinal(copy.layout.c_str(),-1,layout.c_str(),-1,TRUE)==CSTR_EQUAL; })) return false;
         const auto digest = HashFile(current);
         if (digest.empty()) return false;
         if (!SetFilePointerEx(current, {}, nullptr, FILE_BEGIN)) Error();
         for (const auto& [path, priorLayout, expected] : entry->second)
         {
             if (cancelled()) return false;
-            if (layout != priorLayout || digest != expected) continue;
+            if (CompareStringOrdinal(layout.c_str(),-1,priorLayout.c_str(),-1,TRUE)!=CSTR_EQUAL) continue;
+            (void)expected; // Recheck both live files; historical digests are not authoritative.
             try
             {
                 const auto pins = PinDirectories(path.parent_path());
@@ -447,7 +493,7 @@ public:
                 BY_HANDLE_FILE_INFORMATION info{};
                 if (!oldCopy.IsValid() || !GetFileInformationByHandle(oldCopy, &info) ||
                     (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ||
-                    GetFileType(oldCopy) != FILE_TYPE_DISK || !IndependentFile(sourceInfo, info) || HashFile(oldCopy) != digest) continue;
+                    GetFileType(oldCopy) != FILE_TYPE_DISK || !IndependentFile(sourceInfo, info) || LogicalSize(info)!=LogicalSize(sourceInfo) || HashFile(oldCopy) != digest) continue;
                 ++result.alreadyCopied;
                 result.totals.verifiedBytes += LogicalSize(sourceInfo);
                 receipt << "already_verified," << ReceiptField(source.native()) << ',' << ReceiptField(path.native()) <<
@@ -509,7 +555,7 @@ public:
         if (!compare(target))
             if (const auto found = previous.find(source.native()); found != previous.end())
                 for (const auto& copy : found->second)
-                    if (copy.layout == layout.native() && compare(copy.path)) break;
+                    if (CompareStringOrdinal(copy.layout.c_str(),-1,layout.native().c_str(),-1,TRUE)==CSTR_EQUAL && compare(copy.path)) break;
         if (cancelled()) return;
 
         const auto record = [&](const char* status, const std::string& hash)
@@ -669,7 +715,8 @@ public:
         if(stateRoot.empty()||relative.empty()) return;
         const auto first=relative.begin()->native();
         if(CompareStringOrdinal(first.c_str(),-1,StateFolder.data(),-1,TRUE)==CSTR_EQUAL||
-            CompareStringOrdinal(first.c_str(),-1,CopiedManifest.data(),-1,TRUE)==CSTR_EQUAL)
+            CompareStringOrdinal(first.c_str(),-1,CopiedManifest.data(),-1,TRUE)==CSTR_EQUAL ||
+            CompareStringOrdinal(first.c_str(),-1,NetManifest.data(),-1,TRUE)==CSTR_EQUAL)
             Error(ERROR_INVALID_NAME,"Destination path is reserved for DriveToolkit records");
     }
 
@@ -797,7 +844,7 @@ public:
         ++result.failed;
         const auto reason = FailureReason(static_cast<DWORD>(error));
         const std::wstring description(reason.begin(), reason.end());
-        receipt << "failed," << ReceiptField(path) << ',' << ReceiptField(output) << ",,," << error << ',' << ReceiptField(description) << '\n';
+        if (receipt.is_open()) receipt << "failed," << ReceiptField(path) << ',' << ReceiptField(output) << ",,," << error << ',' << ReceiptField(description) << '\n';
         if (result.failed <= 6) result.details += std::format(L"\n{} — {} (Windows error {})", path, description, error);
     }
 
@@ -807,7 +854,8 @@ public:
     std::ofstream receipt;
     std::ofstream history;
     struct PriorCopy { fs::path path; std::wstring layout; std::string digest; };
-    std::unordered_map<std::wstring, std::vector<PriorCopy>> previous;
+    std::map<std::wstring, std::vector<PriorCopy>, OrdinalIgnoreCase> previous;
+    fs::path directDestination;
     std::map<std::wstring, std::pair<std::wstring, bool>, OrdinalIgnoreCase> outputs;
     std::ofstream retryList;
     fs::path retryRoot;
@@ -1077,7 +1125,7 @@ bool StateArtifact(std::wstring_view name)
 {
     if(name==L"Job.lock"||name==L"Job.tsv"||name==L"Job.pending"||name==L"Transfer-plan.tsv"||
        name==L"Transfer-plan.pending"||name==L"Sample-plan.tsv"||name==L"Sample-plan.pending"||
-       name==L"Verified-history.tsv"||name==L"Copied-filing-list.pending") return true;
+       name==L"Verified-history.tsv"||name==L"Copied-filing-list.pending"||name==L"Net-filing-list.pending") return true;
     const auto guid=[](std::wstring_view id){
         if(id.size()!=36) return false;
         for(size_t i=0;i<id.size();++i)
@@ -1138,19 +1186,24 @@ bool CleanState(const fs::path& state,const BY_HANDLE_FILE_INFORMATION& identity
     return complete&&DisposeOwnedState(state,identity,true);
 }
 
-void FinalizeCopiedList(Transfer& transfer, const fs::path& job, const std::wstring& container)
+void FinalizeNetList(Transfer& transfer, const fs::path& job, const fs::path& root)
 {
     auto& result=transfer.result;
-    const auto pending=transfer.stateRoot/L"Copied-filing-list.pending", final=job/CopiedManifest;
+    if (root.empty()) Error(ERROR_BAD_PATHNAME,"A source root is required for a reusable net list");
+    const auto pending=transfer.stateRoot/L"Net-filing-list.pending", final=job/NetManifest;
+    const auto plainRoot=fs::path(PlainPath(root.native()));
+    const auto relativeToRoot=[&](const std::wstring& original) {
+        std::wstring_view base=plainRoot.native();
+        if(base.ends_with(L'\\')) base.remove_suffix(1);
+        if(!WithinPath(original,base,true)||original.size()<=base.size()+1) return std::wstring{};
+        return original.substr(base.size()+1);
+    };
     std::ofstream out(pending,std::ios::binary|std::ios::noreplace);
-    if(!out) Error(ERROR_OPEN_FAILED,"Creating final copied filing list");
-    out<<CopiedManifestHeader<<'\n'
-       <<"# type\tsource absolute path\tcopied relative path\tSHA-256\n"
-       <<"# Files already verified in a different job are not listed as copied into this folder.\n";
+    if(!out) Error(ERROR_OPEN_FAILED,"Creating final net filing list");
+    out<<SnapshotFilingListHeader<<'\n'<<"root\t"<<EncodeFilingPath(plainRoot.native())<<'\n';
     std::ifstream history(fs::path(result.historyPath),std::ios::binary);
     if(!history) Error(ERROR_OPEN_FAILED,"Reading verified history");
     std::string row;
-    std::uint64_t count=0;
     while(ReadListLine(history,row))
     {
         const auto first=row.find('\t'), second=first==row.npos?row.npos:row.find('\t',first+1);
@@ -1158,25 +1211,26 @@ void FinalizeCopiedList(Transfer& transfer, const fs::path& job, const std::wstr
         const auto original=PlainPath(DecodeLine(std::string_view(row).substr(0,first)));
         const auto layout=DecodeLine(std::string_view(row).substr(first+1,second-first-1));
         if(!IsFilingListPath(original)||!IsRelativeEntry(layout)) Error(ERROR_INVALID_DATA);
-        out<<"F\t"<<EncodeFilingPath(original)<<'\t'<<row.substr(first+1)<<'\n';
-        ++count;
+        // Paths came from the verified copy operation. Derive relative paths without
+        // depending on the case of the original spelling of the selected root.
+        const auto relative=relativeToRoot(original);
+        if (!IsRelativeEntry(relative)) Error(ERROR_BAD_PATHNAME,"Verified source is outside the net-list root");
+        WritePlanRow(out,relative,layout,false);
     }
     for(const auto& [layout,entry]:transfer.outputs)
     {
         if(!entry.second) continue;
         const auto attributes=GetFileAttributesW((job/layout).c_str());
-        if(attributes!=INVALID_FILE_ATTRIBUTES&&(attributes&FILE_ATTRIBUTE_DIRECTORY)&&!(attributes&FILE_ATTRIBUTE_REPARSE_POINT))
-            out<<"D\t"<<EncodeFilingPath(PlainPath(entry.first))<<'\t'<<EncodeFilingPath(layout)<<'\n';
+        if(attributes==INVALID_FILE_ATTRIBUTES||!(attributes&FILE_ATTRIBUTE_DIRECTORY)||(attributes&FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+        const auto relative=relativeToRoot(PlainPath(entry.first));
+        if(IsRelativeEntry(relative)) WritePlanRow(out,relative,layout,true);
     }
-    if(!container.empty()) out<<"D\t\t"<<EncodeFilingPath(container)<<'\n';
-    out<<"# verified files in this folder\t"<<count<<'\n'<<FilingListFooter<<'\n';
+    out<<FilingListFooter<<'\n';
     out.close();
-    if(!out) Error(ERROR_WRITE_FAULT,"Writing final copied filing list");
-    // Flush the complete record before atomic no-replacement publication.
+    if(!out) Error(ERROR_WRITE_FAULT,"Writing final net filing list");
     Handle flush(CloseHandle,CreateFileW(pending.c_str(),GENERIC_WRITE,0,nullptr,OPEN_EXISTING,
         FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
-    if(!flush.IsValid()||!FlushFileBuffers(flush)) Error(ERROR_WRITE_FAULT,"Flushing copied filing list");
-    // Release before publishing.
+    if(!flush.IsValid()||!FlushFileBuffers(flush)) Error(ERROR_WRITE_FAULT,"Flushing net filing list");
     flush.Release();
     if(!MoveFileW(pending.c_str(),final.c_str())) Error();
     result.copiedFilingListPath=final.native();
@@ -1263,36 +1317,75 @@ std::uint64_t MergeFilingLists(const std::vector<std::wstring>& lists, const std
     return duplicates;
 }
 
-void ExportNetCopiedList(const std::wstring& job, const std::wstring& sourceRoot)
+DestinationPrecheck CheckFilingListDestination(const std::wstring& list, const std::wstring& sourceRoot,
+    const std::wstring& destination, unsigned threshold, unsigned percent, std::uint64_t seed, bool adoptLayout,
+    const std::function<bool()>& cancelled, const std::function<void(std::uint64_t)>& progress)
 {
-    const auto folder=LongPath(job);
-    const auto source=fs::path(PlainPath(LongPath(sourceRoot).native()));
-    const auto pins=OpenTransferFolder(folder.native(),"net filing list output");
-    std::ifstream in(folder/CopiedManifest,std::ios::binary);
-    std::string line;
-    if (!in || !ReadListLine(in,line) || line!=CopiedManifestHeader)
-        Error(ERROR_INVALID_DATA,"Verified copied list unavailable");
-    std::vector<PlannedCopy> entries;
-    bool complete=false;
-    while (ReadListLine(in,line))
+    DestinationPrecheck result;
+    TransferResult counts;
+    const TransferProgress noProgress{};
+    Transfer check(counts,cancelled,noProgress);
+    const auto root=LongPath(sourceRoot), target=LongPath(destination);
+    const auto rootPins=OpenTransferFolder(sourceRoot,"source"), targetPins=OpenTransferFolder(destination,"destination");
+    const auto scope=Canonical(rootPins.back());
+    const auto listPath=LongPath(list);
+    const auto listParents=OpenTransferFolder(listPath.parent_path().native(),"filing list parent");
+    const auto listPin=OpenJobRecord(listPath);
+    std::ifstream in(listPath,std::ios::binary);
+    std::string header,line;
+    if (!in || !ReadListLine(in,header)) Error(ERROR_INVALID_DATA);
+    if (header.starts_with("\xef\xbb\xbf")) header.erase(0,3);
+    const bool absolute=header==FilingListHeader;
+    if (!absolute)
     {
-        if (line==FilingListFooter) { complete=true; break; }
-        if (!line.starts_with("F\t")) continue;
-        const auto first=line.find('\t',2), second=first==line.npos?line.npos:line.find('\t',first+1);
-        if (second==line.npos) Error(ERROR_INVALID_DATA);
-        const auto original=DecodeLine(std::string_view(line).substr(2,first-2));
-        const auto layout=DecodeLine(std::string_view(line).substr(first+1,second-first-1));
-        if (!IsFilingListPath(original) || !IsRelativeEntry(layout)) Error(ERROR_INVALID_DATA);
-        const auto relative=fs::path(original).lexically_relative(source).native();
-        if (!IsRelativeEntry(relative)) Error(ERROR_BAD_PATHNAME);
-        entries.push_back({original,layout,false});
+        if (header!=SnapshotFilingListHeader && header!=IdentityFilingListHeader && header!=RelativeFilingListHeader) Error(ERROR_INVALID_DATA);
+        if (!ReadListLine(in,line)||!line.starts_with("root\t")) Error(ERROR_INVALID_DATA);
+        if (header==SnapshotFilingListHeader)
+        {
+            const auto recorded=DecodeLine(std::string_view(line).substr(5));
+            if (CompareStringOrdinal(recorded.c_str(),-1,PlainPath(root.native()).c_str(),-1,TRUE)!=CSTR_EQUAL) Error(ERROR_BAD_PATHNAME);
+        }
+        else if (line!=RootMetadata(root,rootPins.back(),header==IdentityFilingListHeader)) Error(ERROR_BAD_PATHNAME);
     }
-    if (!complete || ReadListLine(in,line)) Error(ERROR_INVALID_DATA);
-    // Never overwrite a user's file. A collision receives a unique suffix.
-    auto output=folder/L"Net-filing-list.tsv";
-    for (unsigned i=2; GetFileAttributesW(output.c_str())!=INVALID_FILE_ATTRIBUTES; ++i)
-        output=folder/std::format(L"Net-filing-list-{}.tsv",i);
-    WriteRelativeFilingList(source.native(),output.native(),entries,[]{return false;},true);
+    check.LoadHistory(target);
+    const auto inspect=[&](const fs::path& source,const fs::path& layout)
+    {
+        if(cancelled()) return;
+        try
+        {
+            const auto parents=PinDirectories(source.parent_path());
+            if(!WithinPath(Canonical(parents.back()),scope,false)) Error(ERROR_BAD_PATHNAME);
+            check.CopyFile(source,target/layout.parent_path(),layout.filename(),layout,true);
+        }
+        catch(const std::system_error&) { ++counts.failed; }
+        ++result.checked;
+        if(progress) progress(result.checked);
+    };
+    if(absolute)
+    {
+        if(threshold||percent) Error(ERROR_NOT_SUPPORTED);
+        bool complete=false;
+        while(!cancelled()&&ReadListLine(in,line))
+        {
+            if(line==FilingListFooter) {complete=true;break;}
+            if(line.empty()) continue;
+            const auto path=DecodeLine(line);
+            if(!IsFilingListPath(path)) Error(ERROR_INVALID_NAME);
+            const auto source=LongPath(path);
+            const auto plain=PlainPath(source.native());
+            const auto layout=plain.starts_with(L"\\\\")?fs::path(plain.substr(2)):
+                fs::path(std::wstring(1,static_cast<wchar_t>(towupper(plain.front()))))/plain.substr(3);
+            inspect(source,layout);
+        }
+        if(!cancelled()&&(!complete||ReadListLine(in,line))) Error(ERROR_INVALID_DATA);
+    }
+    else VisitLayoutEntries(in,threshold,percent,seed,cancelled,adoptLayout,[&](const RelativePlanEntry& entry) {
+        if(!entry.directory) inspect(root/entry.source,fs::path(entry.layout));
+    });
+    result.identical=counts.alreadyCopied;
+    result.different=counts.changed;
+    result.unavailable=counts.failed;
+    return result;
 }
 
 FilingPreview PreviewFilingList(const std::wstring& file, unsigned threshold, unsigned percent, std::uint64_t seed,
@@ -1501,6 +1594,7 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
     {
         const auto started = GetTickCount64();
         transfer.LoadHistory(destination);
+        if (!options.verifyOnly) transfer.directDestination=destination;
         result.historyLoadMilliseconds = GetTickCount64() - started;
     }
     if (cancelled()) { result.cancelled = true; return result; }
@@ -1546,7 +1640,7 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
 
         jobPin.emplace(OpenDirectory(job));
         const auto state=job/StateFolder;
-        if(transfer.resuming && GetFileAttributesW((job/CopiedManifest).c_str())!=INVALID_FILE_ATTRIBUTES)
+        if(transfer.resuming && (GetFileAttributesW((job/NetManifest).c_str())!=INVALID_FILE_ATTRIBUTES || GetFileAttributesW((job/CopiedManifest).c_str())!=INVALID_FILE_ATTRIBUTES))
             Error(ERROR_ALREADY_EXISTS,"This job has already completed. Open its copied filing list instead of resuming");
         if((!transfer.resuming&&options.cleanCompletedJob)||
             (transfer.resuming&&GetFileAttributesW(state.c_str())!=INVALID_FILE_ATTRIBUTES))
@@ -1569,7 +1663,7 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
             jobLock.emplace(CloseHandle, CreateFileW((records / L"Job.lock").c_str(), GENERIC_READ, 0, nullptr,
                 OPEN_ALWAYS, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
             if (!jobLock->IsValid()) Error(GetLastError(), "The transfer job is open in another process");
-            if(transfer.resuming&&GetFileAttributesW((job/CopiedManifest).c_str())!=INVALID_FILE_ATTRIBUTES) Error(ERROR_ALREADY_EXISTS,"This job is already finalized");
+            if(transfer.resuming&&(GetFileAttributesW((job/NetManifest).c_str())!=INVALID_FILE_ATTRIBUTES || GetFileAttributesW((job/CopiedManifest).c_str())!=INVALID_FILE_ATTRIBUTES)) Error(ERROR_ALREADY_EXISTS,"This job is already finalized");
         }
         if (transfer.resuming)
         {
@@ -1820,7 +1914,7 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
     {
         try
         {
-            FinalizeCopiedList(transfer,job,container);
+            FinalizeNetList(transfer,job,fromFilingList ? (options.sourceScope.empty() ? fs::path{} : LongPath(options.sourceScope)) : source);
             if(list.is_open()) list.close();
             listPin.Release();
             // The published manifest prevents another resume before the job lock is released.
@@ -1831,9 +1925,9 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
                 result.receiptPath.clear();result.historyPath.clear();result.transferPlanPath.clear();
                 result.samplePlanPath.clear();result.retryListPath.clear();
             }
-            else result.details+=L"\nCopied filing list saved; some internal job records could not be removed safely.";
+            else result.details+=L"\nNet filing list saved; some internal job records could not be removed safely.";
         }
-        catch(const std::exception&) {result.details+=L"\nCould not finalize the copied filing list. Job records were retained.";}
+        catch(const std::exception&) {result.details+=L"\nCould not finalize the net filing list. Job records were retained.";}
     }
     else if(!options.verifyOnly&&options.cleanCompletedJob&&transfer.resuming&&transfer.stateRoot.empty()&&!result.failed&&!result.cancelled)
         result.details+=L"\nLegacy job records were retained because they are mixed with copied data.";
