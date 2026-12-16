@@ -22,9 +22,15 @@ struct Settings
 };
 inline std::vector<std::wstring> Arguments(const fs::path& path, const Settings& s)
 {
-    if(s.mode==0)
+    if(s.mode==0||s.mode==3)
     {
+        // Mode 3 is the non-rendering photo fallback: do not rebuild vector
+        // drawings or flatten editable annotations merely to reduce image size.
         std::vector<std::wstring> a{L"--object-streams=generate",L"--recompress-flate",L"--compression-level=9"};
+        if(s.mode==3) {
+            a.push_back(L"--optimize-images");
+            a.push_back(L"--jpeg-quality="+std::to_wstring(s.quality));
+        }
         if(s.flattenAnnotations) a.push_back(L"--flatten-annotations=all");
         a.push_back(path.wstring()); a.push_back(L"-"); return a;
     }
@@ -71,8 +77,9 @@ inline std::vector<std::wstring> Arguments(const fs::path& path, const Settings&
 }
 inline util::PdfResult CompressWithEngines(const fs::path& q,const fs::path& gs,const fs::path& input,const Settings& s,const std::function<bool()>& cancelled,const fs::path& folder={}, bool lockedSourceValidated=false)
 {
-    if(s.mode!=0&&!Available(gs)) { util::PdfResult r; r.error=L"Ghostscript is missing. Extract the complete portable package."; return r; }
-    return util::CompressPdfAdvanced(q,input,s.mode==0?q:gs,Arguments(input,s),cancelled,folder,lockedSourceValidated);
+    const bool useQpdf=s.mode==0||s.mode==3;
+    if(!useQpdf&&!Available(gs)) { util::PdfResult r; r.error=L"Ghostscript is missing. Extract the complete portable package."; return r; }
+    return util::CompressPdfAdvanced(q,input,useQpdf?q:gs,Arguments(input,s),cancelled,folder,lockedSourceValidated);
 }
 inline util::PdfResult Compress(const fs::path& input,const Settings& s,const std::function<bool()>& cancelled)
 { return CompressWithEngines(util::QpdfPath(),GhostscriptPath(),input,s,cancelled); }
@@ -169,12 +176,35 @@ inline TargetResult Optimize(const fs::path& q,const fs::path& gs,const fs::path
     util::Handle source(CreateFileW(input.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,
         FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
     if(!source.Valid()) {best.pdf.error=L"Cannot lock the source PDF for preview.";return best;}
+    if(util::RunQpdf(q,{L"--is-encrypted",input.wstring()},INVALID_HANDLE_VALUE,cancelled)!=2)
+    {best.pdf.error=L"Encrypted or unreadable PDF. Original unchanged.";return best;}
+    const auto sourceCheck=util::RunQpdf(q,{L"--check",input.wstring()},INVALID_HANDLE_VALUE,cancelled);
+    if(sourceCheck!=0&&sourceCheck!=3)
+    {best.pdf.error=L"Source PDF failed structural validation. Original unchanged.";return best;}
     const auto pages=PageCountWithEngine(q,input,cancelled);
     if (!pages) {best.pdf.error=cancelled()?L"Preview cancelled.":L"Cannot read PDF pages. Check the PDF and the bundled QPDF tools.";return best;}
-    for(const auto& trial:Trials(settings,target))
+    auto trials=Trials(settings,target);
+    // A structural JPEG rewrite avoids Ghostscript's PDF interpreter and
+    // pdfmark destination/annotation rewriting. Do not silently change a
+    // requested colour conversion, flattening or lossless image setting.
+    if(settings.mode==1&&settings.color==0&&settings.encoding==0&&
+        !settings.flattenLayers&&!settings.flattenAnnotations)
+    {
+        auto fallback=settings; fallback.mode=3;
+        trials.push_back(fallback);
+        if(target) for(int quality:{75,60})
+        {
+            fallback.quality=std::min(settings.quality,quality);
+            if(std::ranges::none_of(trials,[&](const Settings& x){return x.mode==3&&x.quality==fallback.quality;}))
+                trials.push_back(fallback);
+        }
+    }
+    bool ghostscriptFailed=false;
+    for(const auto& trial:trials)
     {
         if(cancelled()) break;
-        auto candidate=CompressWithEngines(q,gs,input,trial,cancelled,scratch.folder,best.attempts!=0);
+        if(ghostscriptFailed&&trial.mode==1) continue;
+        auto candidate=CompressWithEngines(q,gs,input,trial,cancelled,scratch.folder,true);
         ++best.attempts;
         if(!candidate.partial.empty()) {scratch.Track(candidate.partial);scratch.Discard(candidate.partial);}
         if(!candidate.output.empty()) scratch.Track(candidate.output);
@@ -182,6 +212,15 @@ inline TargetResult Optimize(const fs::path& q,const fs::path& gs,const fs::path
         if(!candidate.error.empty()||candidate.output.empty())
         {
             if(best.pdf.output.empty()) best.pdf.error=candidate.error;
+            if(trial.mode==1) {ghostscriptFailed=true;continue;}
+            break;
+        }
+        // Reject truncated outputs even if the compressor exited successfully.
+        if(PageCountWithEngine(q,candidate.output,cancelled)!=pages)
+        {
+            scratch.Discard(candidate.output);
+            if(best.pdf.output.empty()) best.pdf.error=L"Compression returned a different page count. Original unchanged.";
+            if(trial.mode==1) {ghostscriptFailed=true;continue;}
             break;
         }
         const bool meets=!target||candidate.after<=target;
@@ -239,7 +278,7 @@ inline std::vector<unsigned char> Capture(const fs::path& engine,const std::vect
 }
 inline unsigned PageCountWithEngine(const fs::path& engine,const fs::path& path,const std::function<bool()>& cancelled)
 {
-    const auto data=Capture(engine,{L"--show-npages",path.wstring()},128,cancelled);
+    const auto data=Capture(engine,{L"--warning-exit-0",L"--show-npages",path.wstring()},128,cancelled);
     if(data.empty()) return 0;
     unsigned n=0;
     for(auto ch:data) { if(ch>='0'&&ch<='9') { if(n>1000000) return 0; n=n*10+ch-'0'; } else if(ch!='\r'&&ch!='\n'&&ch!=' ') return 0; }

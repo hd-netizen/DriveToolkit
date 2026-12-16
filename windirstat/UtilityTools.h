@@ -230,7 +230,9 @@ inline PdfResult CompressPdfAdvanced(const fs::path& engine, const fs::path& inp
     const auto code = RunQpdf(optimizer, args, output.value, cancelled);
     const bool flushed = FlushFileBuffers(output.value) != FALSE;
     output.Close();
-    if (code != 0 || !flushed || cancelled())
+    // QPDF exit 3 means warnings, not an execution failure. Still require a
+    // strict check of the newly written file; Ghostscript must exit with 0.
+    if ((code != 0 && !(optimizer==engine&&code==3)) || !flushed || cancelled())
     { result.error = std::format(L"Compression did not finish (engine exit {}). Original PDF is unchanged.",code); return result; }
     if (run({L"--check", partial.wstring()}) != 0)
     { result.error = L"Compressed output failed validation. Original PDF is unchanged."; return result; }

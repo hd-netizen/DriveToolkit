@@ -372,7 +372,7 @@ void CProgressDlg::UpdateDisplay()
             GetDlgItem(33407).SetText(m_space);
             GetDlgItem(IDC_TOOLKIT_TRANSFER_PAUSE).SetText(m_skipExisting ? L"Skip existing & copy" : L"Start copy");
             GetDlgItem(IDC_TOOLKIT_TRANSFER_PAUSE).EnableWindow(true);
-            GetDlgItem(33409).SetText(L"Identical files are skipped. Different files are never overwritten.");
+            GetDlgItem(33409).SetText(L"Identical files are skipped. Replacement requires explicit approval.");
         }
         UpdateCopyClock(paused,fraction);
         if (!m_startedAt)

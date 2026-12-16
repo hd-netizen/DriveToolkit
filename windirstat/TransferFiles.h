@@ -34,6 +34,8 @@ struct TransferTotals
     std::uint64_t scannedFiles = 0, verifiedBytes = 0, available = UINT64_MAX;
 };
 
+enum class ExistingFilePolicy { Separate, Ignore, Replace };
+
 struct TransferResult
 {
     std::wstring outputFolder;
@@ -41,6 +43,7 @@ struct TransferResult
     std::uint64_t copied = 0;
     std::uint64_t failed = 0;
     std::uint64_t alreadyCopied = 0;
+    std::uint64_t ignoredExisting = 0, replacedExisting = 0;
     bool historyComplete = true;
     std::uint64_t unverified = 0;
     std::uint64_t changed = 0, missing = 0;
@@ -78,6 +81,7 @@ struct TransferOptions
     std::uint64_t sampleSeed = 0;
     bool adoptLayout = true;
     bool cleanCompletedJob = false;
+    ExistingFilePolicy existingPolicy = ExistingFilePolicy::Separate;
 };
 
 struct FilingPreview
@@ -119,7 +123,8 @@ struct TransferDestinationResult
 std::vector<TransferDestinationResult> CopyFilingListToDestinations(const std::wstring& list, const std::wstring& sourceRoot,
     const std::vector<std::wstring>& destinations, const std::function<bool()>& cancelled,
     const TransferProgress& progress = {}, const std::function<void(const TransferTotals&)>& overall = {},
-    bool adoptLayout = true, bool cleanCompletedJob = false, unsigned flattenThreshold = 0, unsigned randomPercent = 0, std::uint64_t seed = 0);
+    bool adoptLayout = true, bool cleanCompletedJob = false, unsigned flattenThreshold = 0, unsigned randomPercent = 0, std::uint64_t seed = 0,
+    ExistingFilePolicy existingPolicy = ExistingFilePolicy::Separate);
 
 void WriteRelativeFilingList(const std::wstring& root, const std::wstring& output,
     const std::vector<PlannedCopy>& entries, const std::function<bool()>& cancelled, bool snapshot = false);

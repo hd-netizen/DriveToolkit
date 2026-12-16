@@ -576,6 +576,25 @@ void CheckTransfer(const std::wstring& fixture)
             0,0,0,true,[]{return false;});
         Require(again.identical==2,"net list from earlier job is rechecked against live contents");
     });
+    Test("explicit destination policies ignore or replace changed files", [&]
+    {
+        const auto destination=target/L"replace-output", list=base/L"replace.tsv";
+        fs::create_directories(destination/L"Archive");
+        const auto existing=destination/L"Archive"/L"chosen.txt";
+        const auto old=Pattern(2048,4);
+        WriteBytes(existing.wstring(),old);
+        DriveToolkit::WriteRelativeFilingList(source.wstring(),list.wstring(),
+            {{chosen.wstring(),L"Archive\\chosen.txt"}},[]{return false;},true);
+        const auto ignored=DriveToolkit::CopySelection(list.wstring(),destination.wstring(),true,[]{return false;},{},
+            {.sourceScope=source.wstring(),.adoptLayout=true,.cleanCompletedJob=true,
+            .existingPolicy=DriveToolkit::ExistingFilePolicy::Ignore});
+        Require(ignored.ignoredExisting==1&&ignored.copied==0&&ReadBytes(existing.wstring())==old,"ignore keeps existing destination");
+        const auto replaced=DriveToolkit::CopySelection(list.wstring(),destination.wstring(),true,[]{return false;},{},
+            {.sourceScope=source.wstring(),.adoptLayout=true,.cleanCompletedJob=true,
+            .existingPolicy=DriveToolkit::ExistingFilePolicy::Replace});
+        Require(replaced.replacedExisting==1&&replaced.failed==0&&ReadBytes(existing.wstring())==bytes,"explicit replacement verifies before publishing");
+        Require(ReadBytes(chosen.wstring())==bytes,"source remains untouched");
+    });
     Test("merge filing lists and export the verified net selection", [&]
     {
         const auto a=base/L"merge-a.tsv", b=base/L"merge-b.tsv", net=base/L"merge-net.tsv";

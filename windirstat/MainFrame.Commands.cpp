@@ -1570,9 +1570,12 @@ void CMainFrame::RunMultiDestinationTransfer()
         ShowMessageBox(Handle(),precheckError,L"Destination pre-check failed",MB_OK|MB_ICONWARNING);
         return;
     }
-    if (ShowMessageBox(Handle(),prompt+L"\n\n"+precheckSummary+
-        L"\n\nSkip verified identical files and continue? Different or unverified files will be copied into a separate job, never overwritten.",
-        L"Confirm multi-destination copy",MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)!=IDYES) return;
+    const auto decision=ShowMessageBox(Handle(),prompt+L"\n\n"+precheckSummary+
+        L"\n\nYes — Replace existing files with different contents after SHA-256 verification.\n"
+        L"No — Ignore existing files and copy only missing files.\nCancel — Do not copy.\nIdentical files are always skipped.",
+        L"Existing destination files",MB_YESNOCANCEL|MB_ICONWARNING|MB_DEFBUTTON2);
+    if(decision!=IDYES&&decision!=IDNO) return;
+    const auto existingPolicy=decision==IDYES?DriveToolkit::ExistingFilePolicy::Replace:DriveToolkit::ExistingFilePolicy::Ignore;
     std::vector<DriveToolkit::TransferDestinationResult> results;
     std::wstring error;
     CProgressDlg dialog(0, CProgressDlg::Flags::Pausable, this, [&](auto* progress)
@@ -1584,7 +1587,7 @@ void CMainFrame::RunMultiDestinationTransfer()
                 [progress](bool verifying, std::uint64_t done, std::uint64_t size)
                 { progress->SetFileProgress(verifying, done, size); },
                 [progress](const DriveToolkit::TransferTotals& totals)
-                { progress->SetTransferOverall(totals.scannedFiles, totals.plannedFiles, totals.bytes, totals.verifiedBytes); },m_adoptFilingLayout,true,m_flattenThreshold,m_randomPercent,m_sampleSeed);
+                { progress->SetTransferOverall(totals.scannedFiles, totals.plannedFiles, totals.bytes, totals.verifiedBytes); },m_adoptFilingLayout,true,m_flattenThreshold,m_randomPercent,m_sampleSeed,existingPolicy);
 
         }
         catch (const std::exception& failure) { error = Localization::ConvertToWideString(failure.what()); }
@@ -1599,8 +1602,8 @@ void CMainFrame::RunMultiDestinationTransfer()
         else
         {
             const auto& run = item.transfer;
-            summary += std::format(L"{} copied · {} already verified · {} failed{}",
-                run.copied, run.alreadyCopied, run.failed, run.cancelled ? L" · cancelled" : L"");
+            summary += std::format(L"{} copied · {} replaced · {} ignored · {} already verified · {} failed{}",
+                run.copied,run.replacedExisting,run.ignoredExisting,run.alreadyCopied,run.failed,run.cancelled ? L" · cancelled" : L"");
             if (!run.outputFolder.empty()) summary += L"\r\nJob: " + run.outputFolder;
             if (run.finalized) summary += L"\r\nNet filing list: " + run.copiedFilingListPath;
             else if (run.receiptComplete) summary += L"\r\nReceipt: " + run.receiptPath;
@@ -1746,6 +1749,37 @@ void CMainFrame::RunTransfer(bool verifyOnly, const std::wstring& resumeJob)
         if (!output) return;
         reconciliation = TimestampedPath(*output, L"Backup_Reconciliation_", L".csv");
     }
+    DriveToolkit::ExistingFilePolicy existingPolicy=DriveToolkit::ExistingFilePolicy::Ignore;
+    DriveToolkit::DestinationPrecheck existing;
+    if(fromFilingList&&!verifyOnly)
+    {
+        std::wstring checkError;
+        CProgressDlg precheck(0,CProgressDlg::Flags::None,this,[&](auto* p) {
+            try {
+                const auto preview=DriveToolkit::PreviewFilingList(source,m_flattenThreshold,m_randomPercent,m_sampleSeed,folder,
+                    [p]{return p->IsCancelled();},m_adoptFilingLayout);
+                p->SetWorkProgress(L"Checking destination",0,preview.totals.plannedFiles);
+                existing=DriveToolkit::CheckFilingListDestination(source,folder,destination,m_flattenThreshold,m_randomPercent,
+                    m_sampleSeed,m_adoptFilingLayout,[p]{return p->IsCancelled();},[p](auto){p->Increment();});
+            }
+            catch(const std::exception& failure) {checkError=Localization::ConvertToWideString(failure.what());}
+        });
+        precheck.ShowModal();
+        if(precheck.WasCancelled()) return;
+        if(!checkError.empty()) {ShowMessageBox(Handle(),checkError,L"Destination pre-check failed",MB_OK|MB_ICONWARNING);return;}
+        if(existing.identical||existing.different||existing.unavailable)
+        {
+            const auto decision=ShowMessageBox(Handle(),std::format(
+                L"{} identical · {} different · {} could not be checked.\n\n"
+                L"Yes — Replace existing files with different contents after SHA-256 verification.\n"
+                L"No — Ignore existing files and copy only missing files.\nCancel — Do not copy.\n"
+                L"Identical files are always skipped. Unsafe or ambiguous replacements fail without overwriting.",
+                FormatCount(existing.identical),FormatCount(existing.different),FormatCount(existing.unavailable)),
+                L"Existing destination files",MB_YESNOCANCEL|MB_ICONWARNING|MB_DEFBUTTON2);
+            if(decision!=IDYES&&decision!=IDNO) return;
+            if(decision==IDYES) existingPolicy=DriveToolkit::ExistingFilePolicy::Replace;
+        }
+    }
     DriveToolkit::TransferResult report;
     std::wstring error;
     CProgressDlg copy(0, CProgressDlg::Flags::Pausable, this, [&](auto* progress)
@@ -1754,7 +1788,6 @@ void CMainFrame::RunTransfer(bool verifyOnly, const std::wstring& resumeJob)
             if (!verifyOnly)
             {
                 std::wstring plan = resuming ? L"Resume and reverify the saved job" : L"Copy and verify the selected folder";
-                DriveToolkit::DestinationPrecheck existing;
                 if (fromFilingList)
                 {
                     progress->SetWorkProgress(L"Reading filing list",0,0);
@@ -1764,11 +1797,6 @@ void CMainFrame::RunTransfer(bool verifyOnly, const std::wstring& resumeJob)
                     const auto& totals = preview.totals;
                     plan = std::format(L"{} files    ·    {}",FormatCount(totals.plannedFiles),FormatBytes(totals.bytes));
                     if (totals.unknownSizes) plan += std::format(L" known    ·    {} sizes unavailable",FormatCount(totals.unknownSizes));
-                    progress->SetWorkProgress(L"Checking destination",0,totals.plannedFiles);
-                    existing=DriveToolkit::CheckFilingListDestination(source,folder,destination,m_flattenThreshold,m_randomPercent,
-                        m_sampleSeed,m_adoptFilingLayout,[progress]{return progress->IsCancelled();},
-                        [progress](auto){progress->Increment();});
-                    if(progress->IsCancelled()) return;
                     plan += std::format(L"  |  {} identical (skip)",FormatCount(existing.identical));
                 }
                 ULARGE_INTEGER available{}, capacity{};
@@ -1776,8 +1804,9 @@ void CMainFrame::RunTransfer(bool verifyOnly, const std::wstring& resumeJob)
                     std::format(L"Destination    {} free of {}",FormatBytes(available.QuadPart),FormatBytes(capacity.QuadPart)) :
                     std::wstring(L"Free space unavailable. Capacity will be checked during planning.");
                 if (fromFilingList)
-                    space += std::format(L"  |  {} different, {} not checked",FormatCount(existing.different),FormatCount(existing.unavailable));
-                if (!progress->ConfirmCopy(plan,space,existing.identical!=0)) return;
+                    space += std::format(L"  |  {} different · {}",FormatCount(existing.different),
+                        existingPolicy==DriveToolkit::ExistingFilePolicy::Replace?L"Replace existing":L"Ignore existing");
+                if (!progress->ConfirmCopy(plan,space,false)) return;
             }
             report = DriveToolkit::CopySelection(source, destination, fromFilingList,
                 [progress] { return progress->TransferCheckpoint(); },
@@ -1785,10 +1814,11 @@ void CMainFrame::RunTransfer(bool verifyOnly, const std::wstring& resumeJob)
                 { progress->SetFileProgress(verifying, done, size); },
                 {fromFilingList ? folder : std::wstring{}, resuming ? 0u : m_randomPercent, nullptr, verifyOnly, reconciliation, resumeJob,
                     [progress](const DriveToolkit::TransferTotals& totals)
-                    { progress->SetTransferOverall(totals.scannedFiles, totals.plannedFiles, totals.bytes, totals.verifiedBytes); }, m_flattenThreshold, m_sampleSeed, m_adoptFilingLayout, true});
+                    { progress->SetTransferOverall(totals.scannedFiles, totals.plannedFiles, totals.bytes, totals.verifiedBytes); }, m_flattenThreshold, m_sampleSeed, m_adoptFilingLayout, true,
+                    fromFilingList?existingPolicy:DriveToolkit::ExistingFilePolicy::Separate});
             if (!verifyOnly)
-                progress->FinishCopy(std::format(L"{} copied and verified   ·   {} failed   ·   {} unverified",
-                    FormatCount(report.copied),FormatCount(report.failed),FormatCount(report.unverified)),
+                progress->FinishCopy(std::format(L"{} copied · {} replaced · {} ignored · {} identical · {} failed",
+                    FormatCount(report.copied),FormatCount(report.replacedExisting),FormatCount(report.ignoredExisting),FormatCount(report.alreadyCopied),FormatCount(report.failed)),
                     !report.failed && !report.unverified && !report.capacityBlocked && !report.cancelled && report.finalized && report.cleanupComplete);
         }
         catch (const std::exception& failure) { error = Localization::ConvertToWideString(failure.what()); }
@@ -1798,8 +1828,8 @@ void CMainFrame::RunTransfer(bool verifyOnly, const std::wstring& resumeJob)
     if (!verifyOnly && !copy.CopyStarted() && error.empty()) return;
 
     const auto summary = error.empty() ? std::format(
-        L"Copied {}    Failed {}    Already verified {}    Unverified {}{}\r\n{}",
-        report.copied, report.failed, report.alreadyCopied, report.unverified,
+        L"Copied {}    Replaced {}    Ignored {}    Failed {}    Already verified {}    Unverified {}{}\r\n{}",
+        report.copied,report.replacedExisting,report.ignoredExisting,report.failed,report.alreadyCopied,report.unverified,
         report.cancelled ? L"    Cancelled" : L"", report.details) : error;
     const bool logged = AppendTransferLog(std::format(L"{}\r\nSource: {}\r\nDestination: {}\r\n{}\r\n{}",
         verifyOnly ? L"Destination check" : L"Transfer", folder, destination, method, summary));
@@ -1860,7 +1890,8 @@ void CMainFrame::RunTransfer(bool verifyOnly, const std::wstring& resumeJob)
     RefreshWorkspace();
     if (!report.failed && !report.cancelled && !report.capacityBlocked && !report.unverified)
     {
-        m_copyStatus = FormatCount(report.copied) + L" verified · " + FormatBytes(report.totals.verifiedBytes);
+        m_copyStatus = std::format(L"{} copied · {} replaced · {} ignored · {} identical",
+            FormatCount(report.copied),FormatCount(report.replacedExisting),FormatCount(report.ignoredExisting),FormatCount(report.alreadyCopied));
         if (!logged) m_copyStatus += L" · Log unavailable";
         if (!report.receiptComplete || !report.historyComplete) m_copyStatus += L" · Incomplete records";
         if(report.finalized&&report.cleanupComplete) m_copyStatus+=L" · Net-filing-list.tsv saved";
@@ -2183,7 +2214,8 @@ void CMainFrame::CompressLocalPdf()
     auto scratch=std::make_shared<pdf::Scratch>();
     pdf::TargetResult result;
     const auto trials=pdf::Trials(s,target);
-    CProgressDlg progress(trials.size(),CProgressDlg::Flags::None,this,[&](auto* p)
+    const auto possibleFallbacks=s.mode==1&&s.color==0&&s.encoding==0&&!s.flattenLayers&&!s.flattenAnnotations?(target?3:1):0;
+    CProgressDlg progress(trials.size()+possibleFallbacks,CProgressDlg::Flags::None,this,[&](auto* p)
     {
         try { result=pdf::Optimize(DriveToolkit::Utilities::QpdfPath(),pdf::GhostscriptPath(),m_pdfSource,s,target,*scratch,
             [p]{return p->IsCancelled();},[p]{p->Increment();}); }
@@ -2199,11 +2231,12 @@ void CMainFrame::CompressLocalPdf()
     const auto saving=result.pdf.before?100.0*(1.0-static_cast<double>(result.pdf.after)/result.pdf.before):0.0;
     m_pdfResult=std::format(L"{} → {} · {}",FormatBytes(result.pdf.before),FormatBytes(result.pdf.after),
         saving<0?std::format(L"{:.1f}% larger",-saving):saving>0?std::format(L"{:.1f}% smaller",saving):std::wstring(L"Unchanged"));
-    if(s.mode!=0) m_pdfResult+=std::format(L" · {} DPI",result.actual.dpi);
+    if(result.actual.mode==3) m_pdfResult+=std::format(L" · QPDF photo fallback · quality {}",result.actual.quality);
+    else if(result.actual.mode!=0) m_pdfResult+=std::format(L" · {} DPI",result.actual.dpi);
     if(target) m_pdfResult+=result.met?L" · Target met":L" · Target not met";
     PreviewPdf();
     if(target&&!result.met)
-        ShowMessageBox(Handle(),m_pdfResult+L"\n\nSmallest successful trial is shown. No change of compression method, colour or layer settings was made. Review before saving.",
+        ShowMessageBox(Handle(),m_pdfResult+L"\n\nSmallest successful trial is shown. Review the reported compression method and appearance before saving.",
             L"Target not reached",MB_OK|MB_ICONINFORMATION);
 }
 

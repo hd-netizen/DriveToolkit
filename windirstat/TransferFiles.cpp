@@ -283,11 +283,12 @@ std::wstring DecodeLine(std::string_view line)
     return path;
 }
 
-void CommitCopy(HANDLE output, const fs::path& finalName)
+void CommitCopy(HANDLE output, const fs::path& finalName, bool approvedReplacement = false)
 {
     const auto& name = finalName.native();
     std::vector<BYTE> data(offsetof(FILE_RENAME_INFO, FileName) + (name.size() + 1) * sizeof(wchar_t), 0);
     const auto rename = reinterpret_cast<FILE_RENAME_INFO*>(data.data());
+    rename->ReplaceIfExists = approvedReplacement ? TRUE : FALSE; // VERIFIED_DESTINATION_REPLACEMENT_ONLY
     rename->FileNameLength = static_cast<DWORD>(name.size() * sizeof(wchar_t));
     std::memcpy(rename->FileName, name.data(), rename->FileNameLength);
     if (!SetFileInformationByHandle(output, FileRenameInfo, rename, static_cast<DWORD>(data.size()))) Error();
@@ -468,11 +469,15 @@ public:
     bool CheckPrevious(const fs::path& source, HANDLE current, const BY_HANDLE_FILE_INFORMATION& sourceInfo,
         const std::wstring& layout)
     {
+        fs::path directCandidate;
         if (!directDestination.empty())
         {
             const auto candidate=directDestination/layout;
             if (GetFileAttributesW(candidate.c_str())!=INVALID_FILE_ATTRIBUTES)
+            {
+                directCandidate=candidate;
                 previous[source.native()].push_back({candidate,layout,{}});
+            }
         }
         const auto entry = previous.find(source.native());
         if (entry == previous.end() || std::ranges::none_of(entry->second, [&](const auto& copy)
@@ -485,6 +490,8 @@ public:
             if (cancelled()) return false;
             if (CompareStringOrdinal(layout.c_str(),-1,priorLayout.c_str(),-1,TRUE)!=CSTR_EQUAL) continue;
             (void)expected; // Recheck both live files; historical digests are not authoritative.
+            if(!directCandidate.empty()&&existingPolicy!=ExistingFilePolicy::Separate&&
+                CompareStringOrdinal(path.native().c_str(),-1,directCandidate.native().c_str(),-1,TRUE)!=CSTR_EQUAL) continue;
             try
             {
                 const auto pins = PinDirectories(path.parent_path());
@@ -552,7 +559,8 @@ public:
             }
             return false;
         };
-        if (!compare(target))
+        if (!compare(target) && (existingPolicy==ExistingFilePolicy::Separate||
+                GetFileAttributesW(target.c_str())==INVALID_FILE_ATTRIBUTES))
             if (const auto found = previous.find(source.native()); found != previous.end())
                 for (const auto& copy : found->second)
                     if (CompareStringOrdinal(copy.layout.c_str(),-1,layout.native().c_str(),-1,TRUE)==CSTR_EQUAL && compare(copy.path)) break;
@@ -624,9 +632,59 @@ public:
             if (info.dwFileAttributes & unavailable) Error(ERROR_FILE_OFFLINE);
         }
 
-        const auto finalName = parent / name;
+        auto finalName = parent / name;
         if (verifyOnly) { Reconcile(source, input, info, finalName, layout); return; }
         if (CheckPrevious(source, input, info, layout.native()) || cancelled()) return;
+
+        // Only explicitly selected filing-list jobs may ignore or replace a
+        // conflicting destination. Never act on unrelated same-name files.
+        fs::path replacement;
+        std::vector<Handle> replacementPins;
+        Handle existing(CloseHandle,INVALID_HANDLE_VALUE);
+        BY_HANDLE_FILE_INFORMATION existingInfo{};
+        if (existingPolicy != ExistingFilePolicy::Separate && !directDestination.empty())
+        {
+            const auto direct=directDestination/layout;
+            auto present=[](const fs::path& p) {
+                const auto a=GetFileAttributesW(p.c_str());
+                if(a!=INVALID_FILE_ATTRIBUTES) return true;
+                const auto error=GetLastError();
+                if(error!=ERROR_FILE_NOT_FOUND&&error!=ERROR_PATH_NOT_FOUND) Error(error);
+                return false;
+            };
+            if(present(direct)) replacement=direct;
+            else if(const auto prior=previous.find(source.native());prior!=previous.end())
+            {
+                std::set<std::wstring,OrdinalIgnoreCase> candidates;
+                for(const auto& row:prior->second)
+                    if(CompareStringOrdinal(row.layout.c_str(),-1,layout.native().c_str(),-1,TRUE)==CSTR_EQUAL&&
+                        WithinPath(row.path.native(),directDestination.native(),true)&&present(row.path))
+                        candidates.insert(row.path.native());
+                if(candidates.size()>1&&existingPolicy==ExistingFilePolicy::Replace)
+                    Error(ERROR_ALREADY_EXISTS,"Several earlier destination copies match; replacement is ambiguous");
+                if(!candidates.empty()) replacement=*candidates.begin();
+            }
+            if(!replacement.empty())
+            {
+                if(existingPolicy==ExistingFilePolicy::Ignore)
+                {
+                    ++result.ignoredExisting;
+                    receipt<<"ignored_existing,"<<ReceiptField(source.native())<<','<<ReceiptField(replacement.native())<<",,,,\n";
+                    return;
+                }
+                replacementPins=PinDirectories(replacement.parent_path());
+                const auto destPins=PinDirectories(directDestination);
+                if(!WithinPath(Canonical(replacementPins.back()),Canonical(destPins.back()),true))
+                    Error(ERROR_BAD_PATHNAME,"Replacement is outside the selected destination");
+                existing=Handle(CloseHandle,CreateFileW(replacement.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_DELETE,
+                    nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_OPEN_NO_RECALL,nullptr));
+                if(!existing.IsValid()||!GetFileInformationByHandle(existing,&existingInfo)||
+                    (existingInfo.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_OFFLINE))||
+                    existingInfo.nNumberOfLinks!=1||GetFileType(existing)!=FILE_TYPE_DISK||!IndependentFile(info,existingInfo))
+                    Error(ERROR_ACCESS_DENIED,"Existing destination is not a safely replaceable independent file");
+                finalName=replacement;
+            }
+        }
         if (GetFileAttributesW(finalName.c_str()) != INVALID_FILE_ATTRIBUTES)
         {
             if (!resuming) Error(ERROR_FILE_EXISTS);
@@ -679,14 +737,35 @@ public:
         const auto digest = original.Finish();
         if (done != size || digest != copy.Finish()) Error(ERROR_CRC);
         if (cancelled()) return;
-        CommitCopy(output, finalName);
-        ++result.copied;
+        if(!replacement.empty())
+        {
+            // Keep the old file readable until the new bytes have passed SHA-256.
+            // Reopen its path and compare identity immediately before publishing.
+            Handle current(CloseHandle,CreateFileW(replacement.c_str(),FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_DELETE,
+                nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+            BY_HANDLE_FILE_INFORMATION now{};
+            if(!current.IsValid()||!GetFileInformationByHandle(current,&now)||!SameDirectory(existingInfo,now)||
+                CompareFileTime(&existingInfo.ftLastWriteTime,&now.ftLastWriteTime)!=0||
+                LogicalSize(existingInfo)!=LogicalSize(now)||now.nNumberOfLinks!=1||
+                (now.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)))
+                Error(ERROR_FILE_EXISTS,"Destination changed during copying; original left untouched");
+            if(cancelled()) return;
+            current.Release(); existing.Release();
+            CommitCopy(output,finalName,true); // VERIFIED_DESTINATION_REPLACEMENT_ONLY
+            ++result.replacedExisting;
+            // The replacement is outside the new job. Its existing location
+            // remains valid; it must not appear as a new job-relative file.
+            if(result.replacedExisting<=6) result.details+=L"\nReplaced: "+PlainPath(finalName.native());
+        }
+        else
+        {
+            CommitCopy(output,finalName);
+            ++result.copied;
+            history<<EncodeFilingPath(source.native())<<'\t'<<EncodeFilingPath(layout.native())<<'\t'<<DigestText(digest)<<'\n';
+            history.flush();
+        }
         result.totals.verifiedBytes += size;
-        receipt << "verified," << ReceiptField(source.native()) << ',' << ReceiptField(finalName.native()) << ',' << size << ',';
-        const auto text = DigestText(digest);
-        receipt << text << ",,\n";
-        history << EncodeFilingPath(source.native()) << '\t' << EncodeFilingPath(layout.native()) << '\t' << text << '\n';
-        history.flush();
+        receipt<<(replacement.empty()?"verified,":"replaced,")<<ReceiptField(source.native())<<','<<ReceiptField(finalName.native())<<','<<size<<','<<DigestText(digest)<<",,\n";
     }
 
     void QueueRetry(std::wstring_view path, std::wstring_view layout = {})
@@ -856,6 +935,7 @@ public:
     struct PriorCopy { fs::path path; std::wstring layout; std::string digest; };
     std::map<std::wstring, std::vector<PriorCopy>, OrdinalIgnoreCase> previous;
     fs::path directDestination;
+    ExistingFilePolicy existingPolicy = ExistingFilePolicy::Separate;
     std::map<std::wstring, std::pair<std::wstring, bool>, OrdinalIgnoreCase> outputs;
     std::ofstream retryList;
     fs::path retryRoot;
@@ -1325,6 +1405,7 @@ DestinationPrecheck CheckFilingListDestination(const std::wstring& list, const s
     TransferResult counts;
     const TransferProgress noProgress{};
     Transfer check(counts,cancelled,noProgress);
+    check.existingPolicy=ExistingFilePolicy::Ignore;
     const auto root=LongPath(sourceRoot), target=LongPath(destination);
     const auto rootPins=OpenTransferFolder(sourceRoot,"source"), targetPins=OpenTransferFolder(destination,"destination");
     const auto scope=Canonical(rootPins.back());
@@ -1594,7 +1675,7 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
     {
         const auto started = GetTickCount64();
         transfer.LoadHistory(destination);
-        if (!options.verifyOnly) transfer.directDestination=destination;
+        if (!options.verifyOnly) { transfer.directDestination=destination; transfer.existingPolicy=options.existingPolicy; }
         result.historyLoadMilliseconds = GetTickCount64() - started;
     }
     if (cancelled()) { result.cancelled = true; return result; }
@@ -2031,7 +2112,8 @@ TextPreview ReadTextPreview(const std::wstring& filename)
 std::vector<TransferDestinationResult> CopyFilingListToDestinations(const std::wstring& list, const std::wstring& sourceRoot,
     const std::vector<std::wstring>& destinations, const std::function<bool()>& cancelled,
     const TransferProgress& progress, const std::function<void(const TransferTotals&)>& overall,
-    bool adoptLayout, bool cleanCompletedJob, unsigned flattenThreshold, unsigned randomPercent, std::uint64_t seed)
+    bool adoptLayout, bool cleanCompletedJob, unsigned flattenThreshold, unsigned randomPercent, std::uint64_t seed,
+    ExistingFilePolicy existingPolicy)
 {
     if (sourceRoot.empty()) Error(ERROR_BAD_PATHNAME, "Choose the source before starting a multi-destination transfer");
     const auto path = LongPath(list);
@@ -2051,7 +2133,7 @@ std::vector<TransferDestinationResult> CopyFilingListToDestinations(const std::w
             const auto identity = GetJobIdentity(pins.back());
             if (!identity.empty() && !identities.insert(identity).second)
                 Error(ERROR_ALREADY_EXISTS, "This folder was already selected as a destination");
-            run.transfer = CopySelection(list, destination, true, cancelled, progress, {.sourceScope = sourceRoot, .randomPercent = randomPercent, .overall = overall, .flattenThreshold = flattenThreshold, .sampleSeed = seed, .adoptLayout = adoptLayout, .cleanCompletedJob = cleanCompletedJob});
+            run.transfer = CopySelection(list, destination, true, cancelled, progress, {.sourceScope = sourceRoot, .randomPercent = randomPercent, .overall = overall, .flattenThreshold = flattenThreshold, .sampleSeed = seed, .adoptLayout = adoptLayout, .cleanCompletedJob = cleanCompletedJob, .existingPolicy = existingPolicy});
         }
         catch (const std::exception& failure) { run.error = failure.what(); }
     }
