@@ -23,6 +23,8 @@ for path in root.rglob("*"):
             continue
         if path.name == "TransferFiles.cpp" and line.strip() == "rename->ReplaceIfExists = approvedReplacement ? TRUE : FALSE; // VERIFIED_DESTINATION_REPLACEMENT_ONLY":
             continue
+        if path.name == "UtilityTools.h" and line.strip() == "rename->ReplaceIfExists = FALSE;":
+            continue
         if match := forbidden.search(line) or (path.name != "resource.h" and cleanup_command.search(line)):
             failures.append(f"{path.relative_to(root)}:{line_number}: {match.group()}")
 

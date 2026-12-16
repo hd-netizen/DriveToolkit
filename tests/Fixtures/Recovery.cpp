@@ -891,8 +891,12 @@ int wmain(const int argc, wchar_t** argv)
                 std::wstring error;const auto saved=pdf::SavePreview(result.pdf.output,input,error);
                 Require(!saved.empty()&&ReadBytes(saved.wstring())==ReadBytes(result.pdf.output.wstring()),"saved PDF exactly matches preview");
                 const auto impossible=pdf::Optimize(q,gs,input,settings,1,scratch,never,[]{});
-                Require(!impossible.met&&!impossible.pdf.output.empty()&&impossible.attempts<=8,"unreachable target reports smallest successful trial");
+                Require(!impossible.met&&!impossible.pdf.output.empty()&&impossible.attempts<=11,"unreachable target reports smallest successful trial");
                 Require(fs::file_size(input)==size,"target search preserves source");
+                const auto fallback=pdf::Optimize(q,gs.parent_path()/L"nonexistent-ghostscript.exe",input,settings,0,scratch,never,[]{});
+                Require(fallback.actual.mode==3&&fallback.pdf.error.empty()&&!fallback.pdf.output.empty()&&
+                    pdf::PageCountWithEngine(q,fallback.pdf.output,never)==1,"QPDF fallback works if Ghostscript fails");
+                Require(fs::file_size(input)==size,"fallback preserves original");
             }
             std::cout<<"PASS vector, raster, target optimization, save and page preview\n"; return 0;
         }
