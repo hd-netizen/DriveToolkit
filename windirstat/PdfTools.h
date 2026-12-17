@@ -23,10 +23,12 @@ struct Settings
 {
     int mode=1, dpi=250, quality=90, mono=600, color=0, encoding=0;
     bool flattenLayers=false, flattenAnnotations=false;
+    ULONGLONG targetBytes=0;
 };
 inline std::vector<std::wstring> Arguments(const fs::path& path, const Settings& s)
 {
-    if(s.mode==4) return {L"--quality",std::to_wstring(s.quality),path.wstring()};
+    if(s.mode==4) return {L"--quality",std::to_wstring(s.quality),L"--image-dpi",std::to_wstring(s.dpi),
+        L"--target-bytes",std::to_wstring(s.targetBytes),path.wstring()};
     if(s.mode==6) return {L"--raster-pages",std::to_wstring(s.dpi),L"--raster-quality",std::to_wstring(s.quality),
         L"--raster-colour",s.color==2?L"gray":L"rgb",L"--raster-encoding",s.encoding==1?L"flate":L"jpeg",path.wstring()};
     if(s.mode==0||s.mode==3)
@@ -174,7 +176,7 @@ inline std::vector<Settings> Trials(Settings s,ULONGLONG target)
         auto addRaster=[&](int dpi,int quality) {
             auto next=s;next.mode=6;next.dpi=std::min(s.dpi,dpi);
             next.quality=s.encoding==1?s.quality:std::min(s.quality,quality);
-            if(std::ranges::none_of(list,[&](const Settings& x){return x.dpi==next.dpi&&x.quality==next.quality;}))
+            if(std::ranges::none_of(list,[&](const Settings& x){return x.mode==next.mode&&x.dpi==next.dpi&&x.quality==next.quality;}))
                 list.push_back(next);
         };
         addRaster(s.dpi,s.quality);
@@ -190,20 +192,19 @@ inline std::vector<Settings> Trials(Settings s,ULONGLONG target)
     // Complex annotations, drawings and text do not need a page interpreter.
     if(s.mode==1&&s.color==0&&s.encoding==0&&!s.flattenLayers&&!s.flattenAnnotations)
     {
-        auto image=s; image.mode=4;
+        auto image=s; image.mode=4; image.targetBytes=target;
         list.push_back(image);
-        if(target) for(int quality:{75,60,45})
-        {
-            image.quality=std::min(s.quality,quality);
-            if(list.back().quality!=image.quality) list.push_back(image);
-        }
+        // The worker already packs object streams and searches internally.
+        // Prefer lossless QPDF if the preserving worker fails altogether.
+        auto structural=s;structural.mode=0;
+        list.push_back(structural);
     }
     list.push_back(s);
     if(!target||s.mode==0) return list;
     const auto add=[&](int dpi,int quality) {
         auto next=s; next.dpi=std::min(s.dpi,dpi); next.quality=std::min(s.quality,quality);
         if(s.encoding==1) next.quality=s.quality;
-        if(!std::ranges::any_of(list,[&](const Settings& x){return x.dpi==next.dpi&&x.quality==next.quality;}))
+        if(!std::ranges::any_of(list,[&](const Settings& x){return x.mode==next.mode&&x.dpi==next.dpi&&x.quality==next.quality;}))
             list.push_back(next);
     };
     // Prefer preserving the selected resolution first, then moderate quality at lower DPI.
@@ -291,6 +292,7 @@ inline TargetResult Optimize(const fs::path& q,const fs::path& gs,const fs::path
             if(trial.mode==4) {imageWorkerFailed=true;continue;}
             if(trial.mode==6) {rasterWorkerFailed=!Available(ImageWorkerPath(q));continue;}
             if(ghostscript) {ghostscriptFailed=true;continue;}
+            if(trial.mode==0&&settings.mode==1) continue;
             break;
         }
         // Reject truncated outputs even if the compressor exited successfully.
@@ -301,11 +303,12 @@ inline TargetResult Optimize(const fs::path& q,const fs::path& gs,const fs::path
             if(trial.mode==4) {imageWorkerFailed=true;continue;}
             if(trial.mode==6) {rasterWorkerFailed=!Available(ImageWorkerPath(q));continue;}
             if(ghostscript) {ghostscriptFailed=true;continue;}
+            if(trial.mode==0&&settings.mode==1) continue;
             break;
         }
         const bool meets=(!target||candidate.after<=target);
         // A valid but larger image-only candidate is not useful; try the next engine.
-        if(trial.mode==4&&candidate.after>=candidate.before)
+        if((trial.mode==4||(trial.mode==0&&settings.mode==1))&&candidate.after>=candidate.before)
         {
             scratch.Discard(candidate.output);
             continue;
@@ -319,12 +322,8 @@ inline TargetResult Optimize(const fs::path& q,const fs::path& gs,const fs::path
         else scratch.Discard(candidate.output);
         if(meets) break;
     }
-    if(!cancelled() && !best.pdf.output.empty() && PageCountWithEngine(q,best.pdf.output,cancelled)!=pages)
-    {
-        scratch.Discard(best.pdf.output);
-        best.pdf.output.clear();
-        best.pdf.error=L"Page count verification failed. Original PDF unchanged.";
-    }
+    // Accepted candidates have already passed independent QPDF structure
+    // and page-count checks. Do not reread the final PDF a second time.
     if(cancelled()) {if(!best.pdf.output.empty()) scratch.Discard(best.pdf.output);best.pdf.output.clear();best.pdf.error=L"Preview cancelled.";}
     return best;
 }

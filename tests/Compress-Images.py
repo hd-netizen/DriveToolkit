@@ -1,6 +1,8 @@
 """Offline image-only PDF compression. SPDX-License-Identifier: AGPL-3.0-or-later."""
 import argparse
 import hashlib
+import math
+import os
 import re
 import struct
 import shutil
@@ -17,45 +19,223 @@ def signature(doc):
             for p in doc]
 
 
-def compress(source, quality, output):
-    with tempfile.TemporaryDirectory() as folder:
-        doc = pdf.open(source)
-        if not doc.is_pdf or doc.is_encrypted or not len(doc):
-            raise ValueError('Expected a readable, unencrypted PDF')
-        before = signature(doc)
-        for xref in range(1, doc.xref_length()):
-            if not doc.xref_is_image(xref):
+def eligible_images(doc):
+    result = {}
+    for x in range(1, doc.xref_length()):
+        if not doc.xref_is_image(x):
+            continue
+        key = lambda k: doc.xref_get_key(x, k)[1]
+        if (key('Subtype') != '/Image' or key('Filter') not in ('/FlateDecode', '/DCTDecode')
+                or key('ColorSpace') not in ('/DeviceRGB', '/DeviceGray')
+                or key('BitsPerComponent') != '8'
+                or any(key(k) != 'null' for k in ('Mask', 'SMask', 'Decode', 'ImageMask', 'Alternates', 'SMaskInData', 'OPI'))):
+            continue
+        try:
+            length, width, height = (int(key(k)) for k in ('Length', 'Width', 'Height'))
+            if length >= 65536 and 0 < width * height <= 40_000_000:
+                result[x] = (width, height, length)
+        except ValueError:
+            continue
+    return result
+
+
+def placement_limits(doc, images):
+    """Largest proved display dimensions in PDF points, including simple stamp photos."""
+    from collections import defaultdict
+    allowed = defaultdict(set)
+    dependencies = defaultdict(set)
+    limits, blocked = {}, set()
+
+    def owner(kind, val, parent):
+        if kind == 'xref':
+            n = int(val.split()[0])
+            allowed[n].add(parent)
+            return n
+        return parent if kind == 'dict' else None
+
+    def record(x, width, height):
+        if not math.isfinite(width + height) or min(width, height) <= 0:
+            blocked.add(x)
+            return
+        a, b = limits.get(x, (0, 0))
+        limits[x] = (max(a, width), max(b, height))
+
+    for page in doc:
+        resources = page.get_images(full=True)
+        entries = [e for e in resources if e[0] in images]
+        if not entries:
+            continue
+        r = owner(*doc.xref_get_key(page.xref, 'Resources'), page.xref)
+        if r is None:
+            blocked.update(e[0] for e in entries)
+            continue
+        xo = owner(*doc.xref_get_key(r, 'XObject' if r != page.xref else 'Resources/XObject'), r)
+        if xo is None:
+            blocked.update(e[0] for e in entries)
+            continue
+        try:
+            info = page.get_image_info(xrefs=True)
+            contents = b'\n'.join(doc.xref_stream(x) for x in page.get_contents())
+        except (ValueError, RuntimeError):
+            blocked.update(e[0] for e in entries)
+            continue
+        for e in entries:
+            x, name = e[0], e[7]
+            if e[-1] != 0 or e[1] != 0 or not re.fullmatch(r'[A-Za-z0-9_.-]+', name):
+                blocked.add(x)
                 continue
-            key = lambda name: doc.xref_get_key(xref, name)[1]
-            if (key('Subtype') != '/Image' or key('Filter') not in ('/FlateDecode', '/DCTDecode')
-                    or key('ColorSpace') != '/DeviceRGB' or key('BitsPerComponent') != '8'
-                    or any(key(k) != 'null' for k in ('Mask', 'SMask', 'Decode', 'ImageMask', 'Alternates'))):
+            if any(q[2:4] == e[2:4] and q[0] != x for q in resources):
+                blocked.add(x)
                 continue
+            matches = [item for item in info if item['xref'] == x]
+            count = len(re.findall(rb'/' + re.escape(name.encode()) +
+                        rb'[\x00\t\n\f\r ]+Do(?=[\x00\t\n\f\r /%]|$)', contents))
+            if not matches or count != len(matches):
+                blocked.add(x)
+                continue
+            for item in matches:
+                a,b,c,d,_,_ = item['transform']
+                record(x, math.hypot(a,b), math.hypot(c,d))
+            allowed[x].add(xo)
+            dependencies[x].update(n for n in (r,xo) if n != page.xref)
+
+    # Support one-image normal annotation appearances only. Other appearances
+    # are not guessed. The backlink audit below detects any additional uses.
+    for page in doc:
+        for annot, _, _ in page.annot_xrefs():
+            kind, val = doc.xref_get_key(annot, 'AP/N')
+            if kind != 'xref':
+                continue
+            ap = int(val.split()[0])
+            if doc.xref_get_key(ap, 'Subtype')[1] != '/Form':
+                continue
+            matrix = doc.xref_get_key(ap, 'Matrix')[1]
             try:
-                raw = doc.xref_stream_raw(xref)
-                if not raw or len(raw) < 65536:
+                if matrix != 'null' and [float(n) for n in matrix.strip('[]').split()] != [1,0,0,1,0,0]:
                     continue
-                pix = pdf.Pixmap(doc, xref)
-                if pix.alpha or pix.n != 3:
+                bbox = [float(n) for n in doc.xref_get_key(ap, 'BBox')[1].strip('[]').split()]
+                if len(bbox) != 4 or bbox[:2] != [0,0] or min(bbox[2:]) <= 0:
                     continue
-                jpeg = pix.tobytes('jpeg', jpg_quality=quality)
-                if len(jpeg) >= len(raw):
+                data = doc.xref_stream(ap)
+                match = re.fullmatch(rb'\s*q\s+([0-9.]+)\s+0\s+0\s+([0-9.]+)\s+0\s+0\s+cm\s+/([A-Za-z0-9_.-]+)\s+Do\s+Q\s*', data)
+                if not match or [float(match[1]),float(match[2])] != bbox[2:]:
                     continue
-            except (RuntimeError, ValueError):
+                name = match[3].decode('ascii')
+                k, val = doc.xref_get_key(ap, 'Resources/XObject/' + name)
+                if k != 'xref':
+                    continue
+                x = int(val.split()[0])
+                if x not in images:
+                    continue
+                rect = pdf.Rect([float(n) for n in doc.xref_get_key(annot, 'Rect')[1].strip('[]').split()]) * page.transformation_matrix
+                if rect.is_empty or rect.is_infinite:
+                    continue
+                record(x, rect.width, rect.height)
+                allowed[x].add(ap)
+                allowed[ap].add(annot)
+                dependencies[x].add(ap)
+            except (ValueError, RuntimeError, TypeError):
                 continue
-            doc.update_stream(xref, jpeg, compress=False)
-            doc.xref_set_key(xref, 'Filter', '/DCTDecode')
-            doc.xref_set_key(xref, 'DecodeParms', 'null')
-        # Do not flatten, rasterize or regenerate page content. Keep object IDs.
-        path = folder + "/compressed.pdf"
-        doc.save(path, garbage=0, deflate=True)
-        doc.close()
-        pdf.TOOLS.store_shrink(100)
-        with pdf.open(path) as checked:
-            if signature(checked) != before:
-                raise ValueError('Page content, text, geometry or annotation inventory changed')
-        with open(path, "rb") as temp:
-            shutil.copyfileobj(temp, output, length=1024 * 1024)
+
+    # Do not downsample images or resource dictionaries used in an unproved
+    # context, including nested forms, alternate appearances and thumbnails.
+    candidates = set(limits) - blocked
+    watched = candidates | set().union(*(dependencies[x] for x in candidates)) if candidates else set()
+    bad = set()
+    if watched:
+        refs = re.compile(r'\b(\d+)\s+\d+\s+R\b')
+        for x in range(1, doc.xref_length()):
+            try:
+                obj = doc.xref_object(x, compressed=True)
+            except (ValueError, RuntimeError):
+                return {}
+            for match in refs.finditer(obj):
+                n = int(match[1])
+                if n in watched and x not in allowed[n]:
+                    bad.add(n)
+    return {x: limits[x] for x in candidates if x not in bad and not dependencies[x] & bad}
+
+
+def rewrite(doc, images, limits, dpi, quality):
+    changed = downsampled = 0
+    for x, (w,h,old) in images.items():
+        try:
+            pix = pdf.Pixmap(doc, x)
+            if pix.alpha or pix.n not in (1,3) or pix.width != w or pix.height != h:
+                continue
+            reduced = False
+            if dpi and x in limits:
+                a,b = limits[x]
+                ratio = max(a*dpi/(72*w), b*dpi/(72*h))
+                if ratio < 0.85:
+                    pix = pdf.Pixmap(pix, max(1,math.ceil(w*ratio)), max(1,math.ceil(h*ratio)))
+                    reduced = True
+            jpeg = pix.tobytes('jpeg', jpg_quality=quality)
+            if len(jpeg) >= old:
+                continue
+        except (ValueError, RuntimeError):
+            continue
+        doc.update_stream(x, jpeg, compress=False)
+        doc.xref_set_key(x, 'Filter', '/DCTDecode')
+        doc.xref_set_key(x, 'DecodeParms', 'null')
+        if reduced:
+            doc.xref_set_key(x, 'Width', str(pix.width))
+            doc.xref_set_key(x, 'Height', str(pix.height))
+            downsampled += 1
+        changed += 1
+    return changed, downsampled
+
+
+def compress(source, quality, output, dpi=250, target=0):
+    """One engine process, one inventory, at most three independent source trials."""
+    with tempfile.TemporaryDirectory() as folder:
+        with pdf.open(source) as original:
+            if not original.is_pdf or original.is_encrypted or not len(original):
+                raise ValueError('Expected a readable, unencrypted PDF')
+            before = signature(original)
+            images = eligible_images(original)
+            source_size = os.path.getsize(source)
+            best_path, best_size = None, source_size
+            limits = None
+            # For small targets skip the unlikely high-resolution first pass.
+            initial_dpi = min(dpi, max(72, round(dpi * math.sqrt(target / source_size)))) if target and target < source_size * .25 else 0
+            profiles = [(initial_dpi, min(quality, 75) if initial_dpi else quality)]
+            seen = set()
+            for trial in range(3):
+                if trial >= len(profiles):
+                    break
+                resolution, jpeg_quality = profiles[trial]
+                seen.add((resolution, jpeg_quality))
+                if resolution and limits is None:
+                    limits = placement_limits(original, images)
+                path = os.path.join(folder, f'trial-{trial}.pdf')
+                # Independent original pixels, never recompress a lossy trial.
+                with pdf.open(source) as doc:
+                    changed, downsampled = rewrite(doc, images, limits or {}, resolution, jpeg_quality)
+                    doc.save(path, garbage=0, deflate=True, use_objstms=1)
+                size = os.path.getsize(path)
+                if size < best_size:
+                    with pdf.open(path) as checked:
+                        if signature(checked) == before:
+                            best_path, best_size = path, size
+                            print(f'Accepted trial: {changed} images, {downsampled} downsampled, DPI {resolution or "original"}, JPEG {jpeg_quality}, {size} bytes', file=sys.stderr)
+                if best_path and (not target or best_size <= target):
+                    break
+                if not target:
+                    break
+                factor = math.sqrt(target / max(1, best_size))
+                proposed = (min(dpi, max(72, round((resolution or dpi)*factor))), min(quality, 65))
+                if trial == 1:
+                    proposed = (min(dpi, max(48, round((resolution or dpi)*factor*.8))), min(quality,45))
+                if proposed in seen:
+                    proposed = (min(dpi,48),min(quality,45))
+                if proposed in seen:
+                    break
+                profiles.append(proposed)
+            if not best_path:
+                raise ValueError('No smaller image-only result preserving page content was found')
+            with open(best_path, 'rb') as temp:
+                shutil.copyfileobj(temp, output, length=1024*1024)
 
 
 # Only repair direct page-content references for pages with an explicit
@@ -160,6 +340,8 @@ def main():
     parser = argparse.ArgumentParser()
     modes = parser.add_mutually_exclusive_group(required=True)
     modes.add_argument('--quality', type=int, choices=range(1, 101))
+    parser.add_argument('--image-dpi', type=int, choices=range(48, 1201), default=250)
+    parser.add_argument('--target-bytes', type=int, default=0)
     modes.add_argument('--repair-layer-references', action='store_true')
     modes.add_argument('--preview-pages',type=int,choices=range(1,11))
     modes.add_argument('--raster-pages',type=int,choices=range(36,601))
@@ -175,7 +357,7 @@ def main():
     elif args.raster_pages:
         raster_pages(args.source,args.raster_pages,args.raster_quality,args.raster_colour,args.raster_encoding,sys.stdout.buffer)
     else:
-        compress(args.source, args.quality, sys.stdout.buffer)
+        compress(args.source, args.quality, sys.stdout.buffer, args.image_dpi, max(0,args.target_bytes))
 
 
 if __name__ == '__main__':

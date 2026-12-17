@@ -2400,6 +2400,7 @@ void CMainFrame::CompressLocalPdf()
     const auto possibleFallbacks=s.mode==1&&s.color==0&&s.encoding==0&&!s.flattenLayers&&!s.flattenAnnotations?(target?3:1):0;
     CProgressDlg progress(trials.size()+possibleFallbacks,CProgressDlg::Flags::None,this,[&](auto* p)
     {
+        p->SetWorkProgress(L"Optimizing PDF (image and structure trials)",0,trials.size()+possibleFallbacks);
         try { result=pdf::Optimize(DriveToolkit::Utilities::QpdfPath(),pdf::GhostscriptPath(),m_pdfSource,s,target,*scratch,
             [p]{return p->IsCancelled();},[p]{p->Increment();}); }
         catch(const std::exception& e){result.pdf.error=Localization::ConvertToWideString(e.what());}
@@ -2415,7 +2416,7 @@ void CMainFrame::CompressLocalPdf()
     m_pdfResult=std::format(L"{} → {} · {}",FormatBytes(result.pdf.before),FormatBytes(result.pdf.after),
         saving<0?std::format(L"{:.1f}% larger",-saving):saving>0?std::format(L"{:.1f}% smaller",saving):std::wstring(L"Unchanged"));
     if(result.actual.mode==6) m_pdfResult+=std::format(L" · Rasterized · {} DPI · quality {}",result.actual.dpi,result.actual.quality);
-    else if(result.actual.mode==4) m_pdfResult+=std::format(L" · Image-only · JPEG quality {} · Original drawing resolution",result.actual.quality);
+    else if(result.actual.mode==4) m_pdfResult+=L" · Adaptive image-only · Vector drawing commands preserved";
     else if(result.actual.mode==3) m_pdfResult+=std::format(L" · QPDF photo fallback · quality {}",result.actual.quality);
     else if(result.actual.mode!=0) m_pdfResult+=std::format(L" · {} DPI",result.actual.dpi);
     if(result.repaired) m_pdfResult+=L" · Unresolved layer markers repaired in temporary copy";
