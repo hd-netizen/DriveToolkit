@@ -10,6 +10,7 @@
 #include <functional>
 #include <string>
 #include <vector>
+#include <thread>
 
 namespace DriveToolkit::Utilities
 {
@@ -162,7 +163,7 @@ inline fs::path QpdfPath()
 }
 inline std::wstring Quote(const std::wstring& arg) { return L"\"" + arg + L"\""; }
 inline DWORD RunQpdf(const fs::path& engine, const std::vector<std::wstring>& args, HANDLE output,
-    const std::function<bool()>& cancelled)
+    const std::function<bool()>& cancelled, std::wstring* diagnostic = nullptr)
 {
     if (cancelled()) return ERROR_CANCELLED;
     SECURITY_ATTRIBUTES security{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
@@ -174,11 +175,38 @@ inline DWORD RunQpdf(const fs::path& engine, const std::vector<std::wstring>& ar
     STARTUPINFOW startup{sizeof(STARTUPINFOW)};
     startup.dwFlags = STARTF_USESTDHANDLES;
     startup.hStdInput = startup.hStdError = nullDevice.value;
+    Handle errorRead,errorWrite;
+    if(diagnostic)
+    {
+        HANDLE reader=nullptr,writer=nullptr;
+        if(CreatePipe(&reader,&writer,&security,0))
+        {
+            errorRead.value=reader;errorWrite.value=writer;
+            SetHandleInformation(reader,HANDLE_FLAG_INHERIT,0);
+            startup.hStdError=writer;
+        }
+        diagnostic->clear();
+    }
     startup.hStdOutput = output == INVALID_HANDLE_VALUE ? nullDevice.value : output;
     PROCESS_INFORMATION child{};
     if (!CreateProcessW(engine.c_str(), command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW,
         nullptr, engine.parent_path().c_str(), &startup, &child)) return GetLastError();
     Handle process(child.hProcess), thread(child.hThread);
+    errorWrite.Close();
+    std::jthread drain;
+    if(errorRead.Valid()) drain=std::jthread([&]{
+        char buffer[4096];DWORD got=0;
+        while(ReadFile(errorRead.value,buffer,sizeof(buffer),&got,nullptr)&&got)
+        {
+            // Drain the entire stream to avoid blocking the engine; retain a
+            // bounded diagnostic, not a potentially enormous output log.
+            for(DWORD i=0;i<got&&diagnostic->size()<6000;++i)
+            {
+                const auto ch=static_cast<unsigned char>(buffer[i]);
+                diagnostic->push_back(ch>=32&&ch<127?static_cast<wchar_t>(ch):ch=='\n'||ch=='\r'||ch=='\t'?static_cast<wchar_t>(ch):L'?');
+            }
+        }
+    });
     for (;;)
     {
         const auto waited = WaitForSingleObject(process.value, 100);
@@ -227,13 +255,15 @@ inline PdfResult CompressPdfAdvanced(const fs::path& engine, const fs::path& inp
     Handle output(CreateFileW(partial.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &security, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
     if (!output.Valid()) { result.error = ErrorText(GetLastError()); return result; }
     result.partial = partial;
-    const auto code = RunQpdf(optimizer, args, output.value, cancelled);
+    std::wstring diagnostic;
+    const auto code = RunQpdf(optimizer, args, output.value, cancelled,&diagnostic);
     const bool flushed = FlushFileBuffers(output.value) != FALSE;
     output.Close();
     // QPDF exit 3 means warnings, not an execution failure. Still require a
     // strict check of the newly written file; Ghostscript must exit with 0.
     if ((code != 0 && !(optimizer==engine&&code==3)) || !flushed || cancelled())
-    { result.error = std::format(L"Compression did not finish (engine exit {}). Original PDF is unchanged.",code); return result; }
+    { result.error = std::format(L"Compression did not finish (engine exit {}). Original PDF is unchanged.",code);
+      if(!diagnostic.empty()) result.error+=L"\n\n"+diagnostic; return result; }
     const auto checked=run({L"--check",partial.wstring()});
     if (checked != 0 && !(allowOutputWarnings && checked==3))
     { result.error = L"Compressed output failed validation. Original PDF is unchanged."; return result; }

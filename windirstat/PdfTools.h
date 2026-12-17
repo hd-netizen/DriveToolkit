@@ -161,7 +161,7 @@ struct TargetResult
     util::PdfResult pdf;
     Settings actual;
     unsigned attempts=0;
-    bool met=false;
+    bool met=false, repaired=false;
 };
 inline std::vector<Settings> Trials(Settings s,ULONGLONG target)
 {
@@ -223,24 +223,52 @@ inline TargetResult Optimize(const fs::path& q,const fs::path& gs,const fs::path
                 trials.push_back(fallback);
         }
     }
-    bool ghostscriptFailed=false, imageWorkerFailed=false;
+    bool ghostscriptFailed=false, imageWorkerFailed=false, attemptedRepair=false;
+    fs::path repairedInput;
+    const auto originalSize=fs::file_size(input);
     for(const auto& trial:trials)
     {
         if(cancelled()) break;
-        if((ghostscriptFailed&&trial.mode==1)||(imageWorkerFailed&&trial.mode==4)) continue;
+        const bool ghostscript=trial.mode==1||trial.mode==2||trial.mode==5;
+        if((ghostscriptFailed&&ghostscript)||(imageWorkerFailed&&trial.mode==4)) continue;
         // Once a preserving image-only trial succeeded, do not sacrifice
         // editable content in pursuit of an arbitrary size target.
         if(best.actual.mode==4&&!best.pdf.output.empty()&&trial.mode!=4) break;
-        auto candidate=CompressWithEngines(q,gs,input,trial,cancelled,scratch.folder,true);
+        auto sourcePath=ghostscript&&!repairedInput.empty()?repairedInput:input;
+        auto candidate=CompressWithEngines(q,gs,sourcePath,trial,cancelled,scratch.folder,true);
+        const auto track=[&](const util::PdfResult& file) {
+            if(!file.partial.empty()) {scratch.Track(file.partial);scratch.Discard(file.partial);}
+            if(!file.output.empty()) scratch.Track(file.output);
+        };
+        track(candidate);
+        if(ghostscript&&!attemptedRepair&&!cancelled()&&
+            (!candidate.error.empty()||candidate.output.empty()||PageCountWithEngine(q,candidate.output,cancelled)!=pages)&&
+            Available(gs)&&Available(ImageWorkerPath(q)))
+        {
+            attemptedRepair=true;
+            if(!candidate.output.empty()) scratch.Discard(candidate.output);
+            const auto normalized=util::CompressPdfAdvanced(q,input,ImageWorkerPath(q),
+                {L"--repair-layer-references",input.wstring()},cancelled,scratch.folder,true,true);
+            track(normalized);
+            if(!normalized.output.empty()&&PageCountWithEngine(q,normalized.output,cancelled)==pages)
+            {
+                repairedInput=normalized.output;
+                auto retry=CompressWithEngines(q,gs,repairedInput,trial,cancelled,scratch.folder,true);
+                track(retry);
+                if(!retry.error.empty()&&!candidate.error.empty())
+                    retry.error=L"Original engine diagnostic:\n"+candidate.error+L"\n\nAfter layer repair:\n"+retry.error;
+                candidate=std::move(retry);
+            }
+            else if(!normalized.output.empty()) scratch.Discard(normalized.output);
+        }
+        candidate.before=originalSize;
         ++best.attempts;
-        if(!candidate.partial.empty()) {scratch.Track(candidate.partial);scratch.Discard(candidate.partial);}
-        if(!candidate.output.empty()) scratch.Track(candidate.output);
         advance();
         if(!candidate.error.empty()||candidate.output.empty())
         {
             if(best.pdf.output.empty()) best.pdf.error=candidate.error;
             if(trial.mode==4) {imageWorkerFailed=true;continue;}
-            if(trial.mode==1) {ghostscriptFailed=true;continue;}
+            if(ghostscript) {ghostscriptFailed=true;continue;}
             break;
         }
         // Reject truncated outputs even if the compressor exited successfully.
@@ -249,7 +277,7 @@ inline TargetResult Optimize(const fs::path& q,const fs::path& gs,const fs::path
             scratch.Discard(candidate.output);
             if(best.pdf.output.empty()) best.pdf.error=L"Compression returned a different page count. Original unchanged.";
             if(trial.mode==4) {imageWorkerFailed=true;continue;}
-            if(trial.mode==1) {ghostscriptFailed=true;continue;}
+            if(ghostscript) {ghostscriptFailed=true;continue;}
             break;
         }
         const bool meets=(!target||candidate.after<=target);
@@ -263,6 +291,7 @@ inline TargetResult Optimize(const fs::path& q,const fs::path& gs,const fs::path
         {
             if(!best.pdf.output.empty()) scratch.Discard(best.pdf.output);
             best.pdf=std::move(candidate);best.actual=trial;best.met=meets;
+            best.repaired=ghostscript&&!repairedInput.empty();
         }
         else scratch.Discard(candidate.output);
         if(meets) break;

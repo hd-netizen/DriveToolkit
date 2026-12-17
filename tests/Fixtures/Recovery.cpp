@@ -850,6 +850,30 @@ int wmain(const int argc, wchar_t** argv)
     }
     try
     {
+        if (argc == 4 && std::wstring_view(argv[1]) == L"--pdf-layer-repair")
+        {
+            namespace pdf=DriveToolkit::PdfTools;
+            namespace fs=std::filesystem;
+            const fs::path input(argv[2]),gs(argv[3]);
+            const auto q=gs.parent_path().parent_path().parent_path()/L"qpdf"/L"bin"/L"qpdf.exe";
+            const auto never=[] {return false;};
+            const auto original=ReadBytes(input.wstring());
+            pdf::Scratch scratch;
+            auto normalized=DriveToolkit::Utilities::CompressPdfAdvanced(q,input,pdf::ImageWorkerPath(q),
+                {L"--repair-layer-references",input.wstring()},never,scratch.folder,true,true);
+            scratch.Track(normalized.partial);scratch.Track(normalized.output);
+            if(!normalized.error.empty()) std::wcerr<<normalized.error<<std::endl;
+            Require(normalized.error.empty()&&!normalized.output.empty(),"unresolved page layer repair succeeds");
+            pdf::Settings s;s.mode=5;
+            auto rewritten=pdf::CompressWithEngines(q,gs,normalized.output,s,never,scratch.folder,true);
+            scratch.Track(rewritten.partial);scratch.Track(rewritten.output);
+            if(!rewritten.error.empty()) std::wcerr<<rewritten.error<<std::endl;
+            Require(rewritten.error.empty()&&!rewritten.output.empty()&&pdf::PageCountWithEngine(q,rewritten.output,never)==2,
+                "original Ghostscript pipeline completes on repaired PDF");
+            Require(ReadBytes(input.wstring())==original,"original PDF unchanged by layer repair");
+            std::cout<<"PASS original Ghostscript workflow with malformed layer fixture\n";
+            return 0;
+        }
         if (argc == 4 && std::wstring_view(argv[1]) == L"--pdf-large")
         {
             namespace pdf=DriveToolkit::PdfTools;

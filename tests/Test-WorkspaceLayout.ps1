@@ -422,7 +422,10 @@ public static class WorkspaceUi {
     [void][WorkspaceUi]::PostMessage($window,0x0111,[IntPtr]33020,$runCopy)
     Wait-For {
         $popup = [WorkspaceUi]::GetLastActivePopup($window)
-        $popup -ne $window -and [WorkspaceUi]::IsWindowEnabled([WorkspaceUi]::GetDlgItem($popup,1236))
+        $planControl = [WorkspaceUi]::GetDlgItem($popup,33400)
+        $startControl = [WorkspaceUi]::GetDlgItem($popup,1236)
+        $popup -ne $window -and $planControl -ne [IntPtr]::Zero -and $startControl -ne [IntPtr]::Zero -and
+            [WorkspaceUi]::IsWindowEnabled($startControl) -and (Get-ControlText $planControl) -match '2,?048 files'
     }
     $dialog = [WorkspaceUi]::GetLastActivePopup($window)
     $plan = Get-ControlText ([WorkspaceUi]::GetDlgItem($dialog,33400))

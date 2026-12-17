@@ -1,6 +1,7 @@
 """Offline image-only PDF compression. SPDX-License-Identifier: AGPL-3.0-or-later."""
 import argparse
 import hashlib
+import re
 import shutil
 import sys
 import tempfile
@@ -56,12 +57,73 @@ def compress(source, quality, output):
             shutil.copyfileobj(temp, output, length=1024 * 1024)
 
 
+# Only repair direct page-content references for pages with an explicit
+# Resources dictionary but no Properties dictionary at all. Never guess a
+# valid layer's identity or change a real optional-content mapping.
+def repair_layer_references(source, output):
+    pattern = re.compile(rb'(?m)^([ \t]*)/OC[ \t]*/([A-Za-z0-9_.-]+)[ \t]+BDC[ \t]*(\r?)$')
+    with tempfile.TemporaryDirectory() as folder:
+        path = folder + "/repaired.pdf"
+        shutil.copyfile(source, path)
+        with pdf.open(source) as original, pdf.open(path) as doc:
+            if not doc.is_pdf or doc.is_encrypted or not doc.can_save_incrementally():
+                raise ValueError('PDF cannot be safely repaired incrementally')
+            from collections import Counter
+            uses = Counter(x for page in doc for x in page.get_contents())
+            changed = {}
+            for page in doc:
+                resources = doc.xref_get_key(page.xref, 'Resources')
+                if resources[0] not in ('dict', 'xref'):
+                    continue
+                if resources[0] == 'xref':
+                    resource_xref = int(resources[1].split()[0])
+                    properties = doc.xref_get_key(resource_xref, 'Properties')
+                else:
+                    properties = doc.xref_get_key(page.xref, 'Resources/Properties')
+                if properties[0] != 'null':
+                    continue
+                for xref in page.get_contents():
+                    if uses[xref] != 1:
+                        continue
+                    raw = doc.xref_stream(xref)
+                    if not raw:
+                        continue
+                    repaired, count = pattern.subn(rb'\1/Span BMC\3', raw)
+                    if count:
+                        doc.update_stream(xref, repaired)
+                        changed[xref] = (page.number, count)
+            if not changed:
+                raise ValueError('No supported unresolved layer markers found')
+            doc.saveIncr()
+            with pdf.open(path) as checked:
+                if len(checked) != len(original):
+                    raise ValueError('Page count changed')
+                for i in set(page for page, _ in changed.values()):
+                    before, after = original[i], checked[i]
+                    if (before.rect != after.rect or before.get_text() != after.get_text()
+                            or before.annot_xrefs() != after.annot_xrefs()):
+                        raise ValueError('Page metadata changed during repair')
+                    for zoom in (1, 2):
+                        mat = pdf.Matrix(zoom, zoom)
+                        a, b = before.get_pixmap(matrix=mat), after.get_pixmap(matrix=mat)
+                        if (a.width, a.height, a.samples) != (b.width, b.height, b.samples):
+                            raise ValueError('Unresolved-layer repair changed visible page')
+            print(f'Repaired {sum(n for _, n in changed.values())} unresolved layer markers', file=sys.stderr)
+        with open(path, 'rb') as temp:
+            shutil.copyfileobj(temp, output, length=1024*1024)
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--quality', type=int, choices=range(1, 101), required=True)
+    modes = parser.add_mutually_exclusive_group(required=True)
+    modes.add_argument('--quality', type=int, choices=range(1, 101))
+    modes.add_argument('--repair-layer-references', action='store_true')
     parser.add_argument('source')
     args = parser.parse_args()
-    compress(args.source, args.quality, sys.stdout.buffer)
+    if args.repair_layer_references:
+        repair_layer_references(args.source, sys.stdout.buffer)
+    else:
+        compress(args.source, args.quality, sys.stdout.buffer)
 
 
 if __name__ == '__main__':

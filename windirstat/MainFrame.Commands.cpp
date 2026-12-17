@@ -1920,7 +1920,7 @@ void CMainFrame::CreatePdfSettings()
         for(auto* value:values) ::SendMessageW(m_pdfSettings[i],CB_ADDSTRING,0,reinterpret_cast<LPARAM>(value));
         ::SendMessageW(m_pdfSettings[i],CB_SETCURSEL,initial,0);
     };
-    combo(0,{L"Lossless (QPDF)",L"Preserve vectors",L"Rasterize pages"},DriveToolkit::PdfTools::Available(DriveToolkit::PdfTools::GhostscriptPath())?1:0);
+    combo(0,{L"Lossless (QPDF)",L"Preserve vectors (auto)",L"Rasterize pages",L"Ghostscript rewrite"},DriveToolkit::PdfTools::Available(DriveToolkit::PdfTools::GhostscriptPath())?1:0);
     combo(1,{L"150 DPI",L"200 DPI",L"250 DPI",L"300 DPI",L"400 DPI",L"600 DPI"},2);
     combo(2,{L"Very high",L"High",L"Good",L"Medium",L"Low",L"Very low"},1);
     combo(3,{L"300 DPI",L"600 DPI",L"1200 DPI"},1);
@@ -1949,11 +1949,11 @@ void CMainFrame::OnPdfSettingsChanged(UINT id)
 {
     const auto selected=[&](int i){return static_cast<int>(::SendMessageW(m_pdfSettings[i],CB_GETCURSEL,0,0));};
     const int mode=selected(0);
-    const bool rewrite=mode==1||mode==2;
+    const bool rewrite=mode==1||mode==2||mode==3;
     for(int i:{1,4,5}) ::EnableWindow(m_pdfSettings[i],rewrite);
     ::EnableWindow(m_pdfSettings[2],rewrite&&selected(5)==0);
-    ::EnableWindow(m_pdfSettings[3],mode==1);
-    ::EnableWindow(m_pdfSettings[6],mode==1);
+    ::EnableWindow(m_pdfSettings[3],mode==1||mode==3);
+    ::EnableWindow(m_pdfSettings[6],mode==1||mode==3);
     ::EnableWindow(m_pdfSettings[7],mode!=2);
     if(mode==2 && selected(4)==0) ::SendMessageW(m_pdfSettings[4],CB_SETCURSEL,1,0);
     if(id && m_pdfTrialReady)
@@ -2196,9 +2196,9 @@ void CMainFrame::CompressLocalPdf()
     const auto choice=[&](int i,int n){return std::clamp(static_cast<int>(::SendMessageW(m_pdfSettings[i],CB_GETCURSEL,0,0)),0,n-1);};
     constexpr int dpi[]{150,200,250,300,400,600},quality[]{95,90,85,75,60,40},mono[]{300,600,1200};
     pdf::Settings s;
-    s.mode=choice(0,3); s.dpi=dpi[choice(1,6)]; s.quality=quality[choice(2,6)]; s.mono=mono[choice(3,3)];
+    s.mode=choice(0,4); if(s.mode==3) s.mode=5; s.dpi=dpi[choice(1,6)]; s.quality=quality[choice(2,6)]; s.mono=mono[choice(3,3)];
     s.color=choice(4,3); s.encoding=choice(5,2);
-    s.flattenLayers=s.mode==1&&::SendMessageW(m_pdfSettings[6],BM_GETCHECK,0,0)==BST_CHECKED;
+    s.flattenLayers=(s.mode==1||s.mode==5)&&::SendMessageW(m_pdfSettings[6],BM_GETCHECK,0,0)==BST_CHECKED;
     s.flattenAnnotations=s.mode!=2&&::SendMessageW(m_pdfSettings[7],BM_GETCHECK,0,0)==BST_CHECKED;
     wchar_t targetText[32]{};
     GetWindowTextW(m_pdfTarget,targetText,static_cast<int>(std::size(targetText)));
@@ -2234,6 +2234,7 @@ void CMainFrame::CompressLocalPdf()
     if(result.actual.mode==4) m_pdfResult+=std::format(L" · Image-only · JPEG quality {} · Original drawing resolution",result.actual.quality);
     else if(result.actual.mode==3) m_pdfResult+=std::format(L" · QPDF photo fallback · quality {}",result.actual.quality);
     else if(result.actual.mode!=0) m_pdfResult+=std::format(L" · {} DPI",result.actual.dpi);
+    if(result.repaired) m_pdfResult+=L" · Unresolved layer markers repaired in temporary copy";
     if(target) m_pdfResult+=result.met?L" · Target met":L" · Target not met";
     PreviewPdf();
     if(target&&!result.met)
