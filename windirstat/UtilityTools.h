@@ -196,7 +196,7 @@ inline DWORD RunQpdf(const fs::path& engine, const std::vector<std::wstring>& ar
 struct PdfResult { fs::path output, partial; ULONGLONG before = 0, after = 0; std::wstring error; };
 inline PdfResult CompressPdfAdvanced(const fs::path& engine, const fs::path& input, const fs::path& optimizer,
     std::vector<std::wstring> args, const std::function<bool()>& cancelled, const fs::path& outputFolder = {},
-    bool lockedSourceValidated = false)
+    bool lockedSourceValidated = false, bool allowOutputWarnings = false)
 {
     PdfResult result;
     const auto attrs = GetFileAttributesW(engine.c_str());
@@ -234,7 +234,8 @@ inline PdfResult CompressPdfAdvanced(const fs::path& engine, const fs::path& inp
     // strict check of the newly written file; Ghostscript must exit with 0.
     if ((code != 0 && !(optimizer==engine&&code==3)) || !flushed || cancelled())
     { result.error = std::format(L"Compression did not finish (engine exit {}). Original PDF is unchanged.",code); return result; }
-    if (run({L"--check", partial.wstring()}) != 0)
+    const auto checked=run({L"--check",partial.wstring()});
+    if (checked != 0 && !(allowOutputWarnings && checked==3))
     { result.error = L"Compressed output failed validation. Original PDF is unchanged."; return result; }
     std::error_code ec;
     result.after = fs::file_size(partial, ec);

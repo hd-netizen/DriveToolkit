@@ -685,7 +685,7 @@ public:
                 finalName=replacement;
             }
         }
-        if (GetFileAttributesW(finalName.c_str()) != INVALID_FILE_ATTRIBUTES)
+        if (replacement.empty() && GetFileAttributesW(finalName.c_str()) != INVALID_FILE_ATTRIBUTES)
         {
             if (!resuming) Error(ERROR_FILE_EXISTS);
             VerifyResumedOutput(source, input, info, finalName);

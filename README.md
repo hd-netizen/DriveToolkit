@@ -48,7 +48,7 @@ Both files use **UTF-8 tab-separated text (.tsv)**. Keep the header and end mark
 
 ## Other tools
 
-- **PDF** previews and compresses PDFs locally using QPDF and Ghostscript. Target size is approximate. If standard colour JPEG vector-preserving compression fails, try QPDF image optimization without rebuilding the page or changing flattening settings; every accepted trial must retain the original page count. Compare the result before saving a new file. Raster mode can remove searchable text, and rewriting may invalidate signatures. Encrypted PDFs are unsupported.
+- **PDF** previews and compresses PDFs locally using QPDF and Ghostscript. Target size is approximate. Standard colour JPEG compression first uses the bundled image-only worker (PyMuPDF), retaining page content streams, geometry, annotations and searchable text. It edits only eligible RGB photo streams; no rasterization or annotation flattening. If unavailable or unsuccessful, Ghostscript and QPDF remain available. Target sizes are approximate; the image-only result preserves content rather than forcing smaller raster output. Compare the result before saving a new file. Raster mode can remove searchable text, and rewriting may invalidate signatures. Encrypted PDFs are unsupported.
 - **Merge & extract PDFs** creates a new PDF locally. Add multiple PDFs, order them with Move up and Move down, then merge. For extraction, add one PDF and enter pages such as `1-3, 5`. Use a new filename. Check the resulting pages, especially for forms, bookmarks and signatures.
 - **Pack Downloads** previews eligible items and moves them into a timestamped folder in Downloads. Cancelled moves stay in that folder. Check the preview before confirming.
 

@@ -574,7 +574,11 @@ void CheckTransfer(const std::wstring& fixture)
         Require(net.totals.plannedFiles==1&&!fs::exists(job/L"Copied-filing-list.tsv"),"net list contains just the newly verified copy");
         const auto again=DriveToolkit::CheckFilingListDestination(list.wstring(),source.wstring(),destination.wstring(),
             0,0,0,true,[]{return false;});
-        Require(again.identical==2,"net list from earlier job is rechecked against live contents");
+        Require(again.identical==1&&again.different==1,"direct changed destination takes precedence over earlier job");
+        fs::remove(destination/L"Archive"/L"other.txt");
+        const auto history=DriveToolkit::CheckFilingListDestination(list.wstring(),source.wstring(),destination.wstring(),
+            0,0,0,true,[]{return false;});
+        Require(history.identical==2,"net list from earlier job is rechecked when direct path is absent");
     });
     Test("explicit destination policies ignore or replace changed files", [&]
     {
@@ -846,6 +850,23 @@ int wmain(const int argc, wchar_t** argv)
     }
     try
     {
+        if (argc == 4 && std::wstring_view(argv[1]) == L"--pdf-large")
+        {
+            namespace pdf=DriveToolkit::PdfTools;
+            const fs::path input(argv[2]),gs(argv[3]);
+            const auto q=gs.parent_path().parent_path().parent_path()/L"qpdf"/L"bin"/L"qpdf.exe";
+            const auto never=[] {return false;};
+            const auto size=fs::file_size(input);
+            Require(size>=200ull*1024*1024,"large PDF fixture at least 200 MiB");
+            pdf::Scratch scratch;
+            const auto result=pdf::Optimize(q,gs,input,pdf::Settings{},0,scratch,never,[]{});
+            if(!result.pdf.error.empty()) std::wcerr<<result.pdf.error<<std::endl;
+            Require(result.actual.mode==4&&result.pdf.error.empty()&&!result.pdf.output.empty(),"large PDF uses image-only worker");
+            Require(result.pdf.after<result.pdf.before&&fs::file_size(input)==size,"large PDF shrinks and original is untouched");
+            Require(pdf::PageCountWithEngine(q,result.pdf.output,never)==pdf::PageCountWithEngine(q,input,never),"all pages retained");
+            std::cout<<"PASS 200 MiB image-only PDF: "<<result.pdf.before<<" -> "<<result.pdf.after<<" bytes\n";
+            return 0;
+        }
         if (argc == 4 && std::wstring_view(argv[1]) == L"--pdf-advanced")
         {
             namespace pdf = DriveToolkit::PdfTools;
@@ -891,11 +912,11 @@ int wmain(const int argc, wchar_t** argv)
                 std::wstring error;const auto saved=pdf::SavePreview(result.pdf.output,input,error);
                 Require(!saved.empty()&&ReadBytes(saved.wstring())==ReadBytes(result.pdf.output.wstring()),"saved PDF exactly matches preview");
                 const auto impossible=pdf::Optimize(q,gs,input,settings,1,scratch,never,[]{});
-                Require(!impossible.met&&!impossible.pdf.output.empty()&&impossible.attempts<=11,"unreachable target reports smallest successful trial");
+                Require(!impossible.met&&!impossible.pdf.output.empty()&&impossible.attempts<=15,"unreachable target reports smallest successful trial");
                 Require(fs::file_size(input)==size,"target search preserves source");
                 const auto fallback=pdf::Optimize(q,gs.parent_path()/L"nonexistent-ghostscript.exe",input,settings,0,scratch,never,[]{});
-                Require(fallback.actual.mode==3&&fallback.pdf.error.empty()&&!fallback.pdf.output.empty()&&
-                    pdf::PageCountWithEngine(q,fallback.pdf.output,never)==1,"QPDF fallback works if Ghostscript fails");
+                Require((fallback.actual.mode==3||fallback.actual.mode==4)&&fallback.pdf.error.empty()&&!fallback.pdf.output.empty()&&
+                    pdf::PageCountWithEngine(q,fallback.pdf.output,never)==1,"image or QPDF fallback works if Ghostscript fails");
                 Require(fs::file_size(input)==size,"fallback preserves original");
             }
             std::cout<<"PASS vector, raster, target optimization, save and page preview\n"; return 0;

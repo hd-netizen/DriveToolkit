@@ -2231,7 +2231,8 @@ void CMainFrame::CompressLocalPdf()
     const auto saving=result.pdf.before?100.0*(1.0-static_cast<double>(result.pdf.after)/result.pdf.before):0.0;
     m_pdfResult=std::format(L"{} → {} · {}",FormatBytes(result.pdf.before),FormatBytes(result.pdf.after),
         saving<0?std::format(L"{:.1f}% larger",-saving):saving>0?std::format(L"{:.1f}% smaller",saving):std::wstring(L"Unchanged"));
-    if(result.actual.mode==3) m_pdfResult+=std::format(L" · QPDF photo fallback · quality {}",result.actual.quality);
+    if(result.actual.mode==4) m_pdfResult+=std::format(L" · Image-only · JPEG quality {} · Original drawing resolution",result.actual.quality);
+    else if(result.actual.mode==3) m_pdfResult+=std::format(L" · QPDF photo fallback · quality {}",result.actual.quality);
     else if(result.actual.mode!=0) m_pdfResult+=std::format(L" · {} DPI",result.actual.dpi);
     if(target) m_pdfResult+=result.met?L" · Target met":L" · Target not met";
     PreviewPdf();

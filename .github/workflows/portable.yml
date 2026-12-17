@@ -118,6 +118,21 @@ jobs:
           if ((Get-FileHash -LiteralPath $licensePath -Algorithm SHA256).Hash.ToLowerInvariant() -ne '0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0') { throw 'Ghostscript licence checksum mismatch' }
           & ./package/tools/ghostscript/bin/gswin64c.exe --version
           if ($LASTEXITCODE -ne 0) { throw 'Ghostscript engine cannot start' }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Bundle offline image-only PDF worker
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check PyMuPDF==1.26.7 pyinstaller==6.16.0
+          if ($LASTEXITCODE -ne 0) { throw 'Image worker dependencies failed' }
+          python -m PyInstaller --noconfirm --clean --onedir --name pdf-images --distpath package/tools --workpath intermediate/pdf-images --specpath intermediate tests/Compress-Images.py
+          if ($LASTEXITCODE -ne 0) { throw 'Image worker packaging failed' }
+          & ./package/tools/pdf-images/pdf-images.exe --help
+          if ($LASTEXITCODE -ne 0) { throw 'Image worker cannot start' }
+          Copy-Item tests/Compress-Images.py package/tools/pdf-images
+          Copy-Item setup/licenses/AGPL-3.0.txt package/tools/pdf-images
+          @("PyMuPDF 1.26.7 / MuPDF, GNU AGPL v3.", "Corresponding source: https://github.com/pymupdf/PyMuPDF/tree/1.26.7", "MuPDF: https://github.com/ArtifexSoftware/mupdf/tree/1.26.12", "Worker source: Compress-Images.py", "Build: Python 3.12, PyInstaller 6.16.0 (https://github.com/pyinstaller/pyinstaller/tree/v6.16.0)") | Set-Content package/tools/pdf-images/SOURCE.txt
       - name: Exercise local PDF and Downloads utilities
         shell: pwsh
         run: |
@@ -128,6 +143,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Utility integration tests failed' }
           & ./intermediate/recovery-tests/x64/RecoveryTests.exe --pdf-advanced (Join-Path $fixture 'fixture.pdf') (Resolve-Path ./package/tools/ghostscript/bin/gswin64c.exe).Path
           if ($LASTEXITCODE -ne 0) { throw 'Vector/raster PDF and preview tests failed' }
+          python tests/Make-LargePdf.py (Join-Path $fixture 'large annotated.pdf')
+          if ($LASTEXITCODE -ne 0) { throw 'Large PDF fixture failed' }
+          & ./intermediate/recovery-tests/x64/RecoveryTests.exe --pdf-large (Join-Path $fixture 'large annotated.pdf') (Resolve-Path ./package/tools/ghostscript/bin/gswin64c.exe).Path
+          if ($LASTEXITCODE -ne 0) { throw 'Large PDF compression failed' }
       - name: Smoke test portable scan and export
         shell: pwsh
         run: ./tests/Test-DriveToolkitInventory.ps1 -Executable ./package/DriveToolkit-portable.exe

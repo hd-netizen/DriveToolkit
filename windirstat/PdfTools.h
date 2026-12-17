@@ -11,6 +11,10 @@ inline fs::path GhostscriptPath()
 {
     return util::ExecutablePath().parent_path()/L"tools"/L"ghostscript"/L"bin"/L"gswin64c.exe";
 }
+inline fs::path ImageWorkerPath(const fs::path& q)
+{
+    return q.parent_path().parent_path().parent_path()/L"pdf-images"/L"pdf-images.exe";
+}
 inline bool Available(const fs::path& p)
 {
     const auto a=GetFileAttributesW(p.c_str()); return a!=INVALID_FILE_ATTRIBUTES && !(a&FILE_ATTRIBUTE_DIRECTORY);
@@ -22,6 +26,7 @@ struct Settings
 };
 inline std::vector<std::wstring> Arguments(const fs::path& path, const Settings& s)
 {
+    if(s.mode==4) return {L"--quality",std::to_wstring(s.quality),path.wstring()};
     if(s.mode==0||s.mode==3)
     {
         // Mode 3 is the non-rendering photo fallback: do not rebuild vector
@@ -77,6 +82,12 @@ inline std::vector<std::wstring> Arguments(const fs::path& path, const Settings&
 }
 inline util::PdfResult CompressWithEngines(const fs::path& q,const fs::path& gs,const fs::path& input,const Settings& s,const std::function<bool()>& cancelled,const fs::path& folder={}, bool lockedSourceValidated=false)
 {
+    if(s.mode==4)
+    {
+        const auto worker=ImageWorkerPath(q);
+        if(!Available(worker)) {util::PdfResult r;r.error=L"Image compression worker missing. Extract the full portable ZIP.";return r;}
+        return util::CompressPdfAdvanced(q,input,worker,Arguments(input,s),cancelled,folder,lockedSourceValidated,true);
+    }
     const bool useQpdf=s.mode==0||s.mode==3;
     if(!useQpdf&&!Available(gs)) { util::PdfResult r; r.error=L"Ghostscript is missing. Extract the complete portable package."; return r; }
     return util::CompressPdfAdvanced(q,input,useQpdf?q:gs,Arguments(input,s),cancelled,folder,lockedSourceValidated);
@@ -154,7 +165,20 @@ struct TargetResult
 };
 inline std::vector<Settings> Trials(Settings s,ULONGLONG target)
 {
-    std::vector<Settings> list{s};
+    std::vector<Settings> list;
+    // Default colour compression edits only eligible image streams first.
+    // Complex annotations, drawings and text do not need a page interpreter.
+    if(s.mode==1&&s.color==0&&s.encoding==0&&!s.flattenLayers&&!s.flattenAnnotations)
+    {
+        auto image=s; image.mode=4;
+        list.push_back(image);
+        if(target) for(int quality:{75,60,45})
+        {
+            image.quality=std::min(s.quality,quality);
+            if(list.back().quality!=image.quality) list.push_back(image);
+        }
+    }
+    list.push_back(s);
     if(!target||s.mode==0) return list;
     const auto add=[&](int dpi,int quality) {
         auto next=s; next.dpi=std::min(s.dpi,dpi); next.quality=std::min(s.quality,quality);
@@ -199,11 +223,14 @@ inline TargetResult Optimize(const fs::path& q,const fs::path& gs,const fs::path
                 trials.push_back(fallback);
         }
     }
-    bool ghostscriptFailed=false;
+    bool ghostscriptFailed=false, imageWorkerFailed=false;
     for(const auto& trial:trials)
     {
         if(cancelled()) break;
-        if(ghostscriptFailed&&trial.mode==1) continue;
+        if((ghostscriptFailed&&trial.mode==1)||(imageWorkerFailed&&trial.mode==4)) continue;
+        // Once a preserving image-only trial succeeded, do not sacrifice
+        // editable content in pursuit of an arbitrary size target.
+        if(best.actual.mode==4&&!best.pdf.output.empty()&&trial.mode!=4) break;
         auto candidate=CompressWithEngines(q,gs,input,trial,cancelled,scratch.folder,true);
         ++best.attempts;
         if(!candidate.partial.empty()) {scratch.Track(candidate.partial);scratch.Discard(candidate.partial);}
@@ -212,6 +239,7 @@ inline TargetResult Optimize(const fs::path& q,const fs::path& gs,const fs::path
         if(!candidate.error.empty()||candidate.output.empty())
         {
             if(best.pdf.output.empty()) best.pdf.error=candidate.error;
+            if(trial.mode==4) {imageWorkerFailed=true;continue;}
             if(trial.mode==1) {ghostscriptFailed=true;continue;}
             break;
         }
@@ -220,10 +248,17 @@ inline TargetResult Optimize(const fs::path& q,const fs::path& gs,const fs::path
         {
             scratch.Discard(candidate.output);
             if(best.pdf.output.empty()) best.pdf.error=L"Compression returned a different page count. Original unchanged.";
+            if(trial.mode==4) {imageWorkerFailed=true;continue;}
             if(trial.mode==1) {ghostscriptFailed=true;continue;}
             break;
         }
-        const bool meets=!target||candidate.after<=target;
+        const bool meets=(!target||candidate.after<=target);
+        // A valid but larger image-only candidate is not useful; try the next engine.
+        if(trial.mode==4&&candidate.after>=candidate.before)
+        {
+            scratch.Discard(candidate.output);
+            continue;
+        }
         if(meets||best.pdf.output.empty()||candidate.after<best.pdf.after)
         {
             if(!best.pdf.output.empty()) scratch.Discard(best.pdf.output);
