@@ -853,6 +853,7 @@ int wmain(const int argc, wchar_t** argv)
         if (argc == 4 && std::wstring_view(argv[1]) == L"--pdf-large")
         {
             namespace pdf=DriveToolkit::PdfTools;
+            namespace fs=std::filesystem;
             const fs::path input(argv[2]),gs(argv[3]);
             const auto q=gs.parent_path().parent_path().parent_path()/L"qpdf"/L"bin"/L"qpdf.exe";
             const auto never=[] {return false;};
