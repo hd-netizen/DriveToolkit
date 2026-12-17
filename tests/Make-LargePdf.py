@@ -13,7 +13,9 @@ with pdf.open() as doc:
         if i < 7:
             width = height = 3300
             pix = pdf.Pixmap(pdf.csRGB, width, height, rng.randbytes(width*height*3), False)
-            page.insert_image(pdf.Rect(40, 55, 800, 550), pixmap=pix)
+            image = page.insert_image(pdf.Rect(40, 55, 800, 550), pixmap=pix)
+            # This synthetic image is explicitly device RGB, without an ICC profile.
+            doc.xref_set_key(image, 'ColorSpace', '/DeviceRGB')
         annot = page.add_rect_annot(pdf.Rect(40, 55, 160, 130))
         annot.set_info(content=f"Editable annotation {i+1}")
         annot.update()
