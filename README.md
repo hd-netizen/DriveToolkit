@@ -57,3 +57,7 @@ Extract the entire ZIP. Keep `tools` for the PDF engines and `file_formats` for 
 ## Development
 
 Build `windirstat.sln` with Visual Studio. See [Architecture](ARCHITECTURE.md), [Testing](TESTING.md), [Upstream](UPSTREAM.md) and [License](LICENSE.md).
+
+### PDF compression
+
+The main panel uses a target-size slider, editable MB and original-size percentage, with 3 MB, 25 MB and 50% shortcuts. Advanced controls are collapsed by default. The default Preserve vectors (auto) mode prioritises PyMuPDF image-only compression; explicit raster mode can progressively reduce colour-page DPI and JPEG quality for small targets. Rasterisation removes searchable text, editable graphics and annotations; it is never selected without confirmation. Target size is not guaranteed at acceptable quality. The original and compressed previews show the first ten pages continuously, with mouse-wheel scrolling and Ctrl+wheel zoom.

@@ -418,7 +418,7 @@ bool CMainFrame::CreateWorkspace()
         SetWindowSubclass(m_moduleTiles[i].Handle(),TileFeedback,1,0);
     }
     if (!m_homeButton.Create(L"← Home",style,CRect(),this,33504) ||
-        !m_pdfZoomButton.Create(L"Fit page",style,CRect(),this,33505) ||
+        !m_pdfZoomButton.Create(L"Fit width",style,CRect(),this,33505) ||
         !m_pdfOpenButton.Create(L"Open PDF",style,CRect(),this,33506) ||
         !m_pdfSaveButton.Create(L"Save PDF…",style,CRect(),this,33507)) return false;
     m_pageList=CreateWindowExW(WS_EX_CLIENTEDGE,WC_LISTBOXW,L"",WS_CHILD|WS_TABSTOP|WS_VSCROLL|LBS_NOINTEGRALHEIGHT|LBS_NOTIFY,
@@ -519,6 +519,7 @@ void CMainFrame::LayoutClient(const CRect& client)
     }
     LayoutPdfSettings(right-std::min(ScaleForDpi(330),available/2),top+ScaleForDpi(128),std::min(ScaleForDpi(330),available/2),m_workspacePage==Pdf);
     m_pdfZoomButton.ShowWindow(SW_HIDE); m_pdfOpenButton.ShowWindow(SW_HIDE); m_pdfSaveButton.ShowWindow(SW_HIDE);
+    ::ShowWindow(m_pdfScrollBar,SW_HIDE);
     const int y = top + ScaleForDpi(112);
     const int w = std::min(ScaleForDpi(165), (available - 3 * gap) / 4);
     for (auto* button : {&m_layoutButton, &m_expandLayer, &m_collapseLayer, &m_fitGraph, &m_advancedButton,
@@ -546,7 +547,11 @@ void CMainFrame::LayoutClient(const CRect& client)
         put(m_importButton,x,top+ScaleForDpi(128),ScaleForDpi(68),true);
         put(m_extraButton,x+ScaleForDpi(76),top+ScaleForDpi(128),ScaleForDpi(68),true);
         put(m_quickButton,x+ScaleForDpi(152),top+ScaleForDpi(128),std::max(1,std::min(ScaleForDpi(128),panel-x-ScaleForDpi(160))),true);
-        const int footer=std::max(top+ScaleForDpi(383),int(client.bottom)-pad-row);
+        const int footer=std::max(top+ScaleForDpi(310),int(client.bottom)-pad-row);
+        const int previewRight=panel-ScaleForDpi(14),previewTop=top+ScaleForDpi(166);
+        const int previewBottom=std::max(previewTop+ScaleForDpi(2),int(client.bottom)-pad-ScaleForDpi(78));
+        ::SetWindowPos(m_pdfScrollBar,nullptr,previewRight-ScaleForDpi(15),previewTop,ScaleForDpi(15),
+            previewBottom-previewTop,SWP_NOACTIVATE|SWP_NOZORDER|(!m_pdfPreview.empty()?SWP_SHOWWINDOW:SWP_HIDEWINDOW));
         const int buttonWidth=(side-gap)/2;
         put(m_copyButton,panel,footer,buttonWidth,true);
         put(m_pdfSaveButton,panel+buttonWidth+gap,footer,side-buttonWidth-gap,true);
@@ -1920,29 +1925,110 @@ void CMainFrame::CreatePdfSettings()
         for(auto* value:values) ::SendMessageW(m_pdfSettings[i],CB_ADDSTRING,0,reinterpret_cast<LPARAM>(value));
         ::SendMessageW(m_pdfSettings[i],CB_SETCURSEL,initial,0);
     };
-    combo(0,{L"Lossless (QPDF)",L"Preserve vectors (auto)",L"Rasterize pages",L"Ghostscript rewrite"},DriveToolkit::PdfTools::Available(DriveToolkit::PdfTools::GhostscriptPath())?1:0);
+    combo(0,{L"Lossless (QPDF)",L"Preserve vectors (auto)",L"Rasterize pages",L"Ghostscript rewrite"},(DriveToolkit::PdfTools::Available(DriveToolkit::PdfTools::ImageWorkerPath(DriveToolkit::Utilities::QpdfPath()))||DriveToolkit::PdfTools::Available(DriveToolkit::PdfTools::GhostscriptPath()))?1:0);
     combo(1,{L"150 DPI",L"200 DPI",L"250 DPI",L"300 DPI",L"400 DPI",L"600 DPI"},2);
     combo(2,{L"Very high",L"High",L"Good",L"Medium",L"Low",L"Very low"},1);
     combo(3,{L"300 DPI",L"600 DPI",L"1200 DPI"},1);
     combo(4,{L"Keep original",L"RGB colour",L"Grayscale"},0);
     combo(5,{L"JPEG (lossy)",L"Flate (lossless)"},0);
     m_pdfTarget=CreateWindowExW(WS_EX_CLIENTEDGE,WC_EDITW,L"",WS_CHILD|WS_TABSTOP|ES_AUTOHSCROLL,0,0,0,0,Handle(),reinterpret_cast<HMENU>(33518),GetAppInstance(),nullptr);
-    if(m_pdfTarget) { ::SendMessageW(m_pdfTarget,WM_SETFONT,reinterpret_cast<WPARAM>(GetAppFont(m_pdfTarget)),0); ::SendMessageW(m_pdfTarget,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(L"Optional")); ::SendMessageW(m_pdfTarget,EM_SETLIMITTEXT,12,0); }
+    const auto make=[&](const wchar_t* klass,const wchar_t* label,DWORD style,int id,DWORD ex=0) {
+        auto control=CreateWindowExW(ex,klass,label,WS_CHILD|WS_TABSTOP|style,0,0,0,0,Handle(),
+            reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),GetAppInstance(),nullptr);
+        if(control) ::SendMessageW(control,WM_SETFONT,reinterpret_cast<WPARAM>(GetAppFont(control)),0);
+        return control;
+    };
+    if(m_pdfTarget) { ::SendMessageW(m_pdfTarget,WM_SETFONT,reinterpret_cast<WPARAM>(GetAppFont(m_pdfTarget)),0); ::SendMessageW(m_pdfTarget,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(L"MB")); ::SendMessageW(m_pdfTarget,EM_SETLIMITTEXT,12,0); }
+    m_pdfPercent=make(WC_EDITW,L"",ES_AUTOHSCROLL,33522,WS_EX_CLIENTEDGE);
+    ::SendMessageW(m_pdfPercent,EM_SETLIMITTEXT,12,0);
+    m_pdfSlider=make(TRACKBAR_CLASSW,L"",TBS_HORZ|TBS_NOTICKS,33523);
+    m_pdfScrollBar=make(L"SCROLLBAR",L"",SBS_VERT,33528);
+    ::SendMessageW(m_pdfSlider,TBM_SETRANGE,TRUE,MAKELPARAM(0,1000));
+    ::SendMessageW(m_pdfSlider,TBM_SETPAGESIZE,0,50);
+    ::SendMessageW(m_pdfSlider,TBM_SETLINESIZE,0,5);
+    m_pdfAdvancedToggle=make(WC_BUTTONW,L"Advanced settings  ▾",BS_PUSHBUTTON,33524);
+    m_pdfPresets[0]=make(WC_BUTTONW,L"3 MB",BS_PUSHBUTTON,33525);
+    m_pdfPresets[1]=make(WC_BUTTONW,L"25 MB",BS_PUSHBUTTON,33526);
+    m_pdfPresets[2]=make(WC_BUTTONW,L"50%",BS_PUSHBUTTON,33527);
     DarkMode::AdjustControls(Handle());
 }
 
 void CMainFrame::LayoutPdfSettings(int x,int y,int width,bool show)
 {
-    const int row=ScaleForDpi(27), label=std::min(ScaleForDpi(126),width/2);
+    const int footer=int(m_workspace.bottom)-ScaleForDpi(52);
+    const int row=std::clamp((footer-y-ScaleForDpi(132))/8,ScaleForDpi(17),ScaleForDpi(24)),gap=ScaleForDpi(6),label=std::min(ScaleForDpi(126),width/2);
+    const auto place=[&](HWND hwnd,int left,int top,int w,int height,bool visible) {
+        if(hwnd) ::SetWindowPos(hwnd,nullptr,left,top,std::max(1,w),height,
+            SWP_NOACTIVATE|SWP_NOZORDER|(visible?SWP_SHOWWINDOW:SWP_HIDEWINDOW));
+    };
+    place(m_pdfSlider,x,y,width,ScaleForDpi(30),show);
+    const int half=(width-gap)/2, suffix=ScaleForDpi(36);
+    place(m_pdfTarget,x,y+ScaleForDpi(34),half-suffix,row,show);
+    place(m_pdfPercent,x+half+gap,y+ScaleForDpi(34),width-half-gap-suffix,row,show);
+    const int third=(width-2*gap)/3;
+    for(int i=0;i<3;++i) place(m_pdfPresets[i],x+i*(third+gap),y+ScaleForDpi(65),third,row,show);
+    place(m_pdfAdvancedToggle,x,y+ScaleForDpi(99),width,row,show);
     for(size_t i=0;i<m_pdfSettings.size();++i)
     {
-        if(!m_pdfSettings[i]) continue;
         const bool checkbox=i>=6;
-        ::SetWindowPos(m_pdfSettings[i],nullptr,x+(checkbox?0:label),y+static_cast<int>(i)*row,
-            std::max(1,width-(checkbox?0:label)),checkbox?ScaleForDpi(27):ScaleForDpi(220),
-            SWP_NOACTIVATE|SWP_NOZORDER|(show?SWP_SHOWWINDOW:SWP_HIDEWINDOW));
+        place(m_pdfSettings[i],x+(checkbox?0:label),y+ScaleForDpi(130)+static_cast<int>(i)*row,
+            width-(checkbox?0:label),checkbox?row:ScaleForDpi(220),show&&m_pdfAdvanced);
     }
-    if(m_pdfTarget) ::SetWindowPos(m_pdfTarget,nullptr,x+label,y+8*row,std::max(1,width-label),ScaleForDpi(25),SWP_NOACTIVATE|SWP_NOZORDER|(show?SWP_SHOWWINDOW:SWP_HIDEWINDOW));
+    for(auto control:{m_pdfTarget,m_pdfPercent,m_pdfSlider,m_pdfPresets[0],m_pdfPresets[1],m_pdfPresets[2]})
+        ::EnableWindow(control,m_pdfSourceMB>0);
+}
+
+void CMainFrame::SetPdfTarget(double mb,UINT editing)
+{
+    if(!std::isfinite(mb)||m_pdfSourceMB<=0) return;
+    const auto floor=std::min(0.01,m_pdfSourceMB);
+    m_pdfTargetMB=std::clamp(mb,floor,m_pdfSourceMB);
+    m_pdfTargetValid=true;
+    m_pdfTargetSync=true;
+    if(editing!=33518) ::SetWindowTextW(m_pdfTarget,std::format(L"{:.3f}",m_pdfTargetMB).c_str());
+    if(editing!=33522) ::SetWindowTextW(m_pdfPercent,std::format(L"{:.3f}",100*m_pdfTargetMB/m_pdfSourceMB).c_str());
+    const double ratio=m_pdfSourceMB>floor?std::log(m_pdfTargetMB/floor)/std::log(m_pdfSourceMB/floor):1;
+    ::SendMessageW(m_pdfSlider,TBM_SETPOS,TRUE,static_cast<LPARAM>(std::lround(1000*std::clamp(ratio,0.0,1.0))));
+    m_pdfTargetSync=false;
+    OnPdfSettingsChanged(editing?editing:33518);
+}
+
+void CMainFrame::OnPdfTargetChanged(UINT id)
+{
+    if(m_pdfTargetSync||m_pdfSourceMB<=0) return;
+    m_pdfTargetValid=false;
+    wchar_t input[64]{},*end=nullptr;
+    GetWindowTextW(id==33518?m_pdfTarget:m_pdfPercent,input,static_cast<int>(std::size(input)));
+    const double value=std::wcstod(input,&end);
+    if(end!=input&&!*end&&std::isfinite(value)&&value>0)
+    {
+        const double mb=id==33518?value:value*m_pdfSourceMB/100;
+        if(mb<=m_pdfSourceMB&&mb>=std::min(0.01,m_pdfSourceMB)) SetPdfTarget(mb,id);
+        else OnPdfSettingsChanged(id);
+    }
+    else OnPdfSettingsChanged(id);
+}
+
+void CMainFrame::OnPdfTargetButton(UINT id)
+{
+    if(id==33524)
+    {
+        m_pdfAdvanced=!m_pdfAdvanced;
+        ::SetWindowTextW(m_pdfAdvancedToggle,m_pdfAdvanced?L"Advanced settings  ▴":L"Advanced settings  ▾");
+        UpdateLayout();Invalidate(false);
+    }
+    else if(id==33525) SetPdfTarget(3);
+    else if(id==33526) SetPdfTarget(25);
+    else if(id==33527) SetPdfTarget(m_pdfSourceMB*0.5);
+}
+
+LRESULT CMainFrame::OnPdfSlider(WPARAM,LPARAM control)
+{
+    if(reinterpret_cast<HWND>(control)!=m_pdfSlider||m_workspacePage!=Pdf||m_pdfSourceMB<=0) return 0;
+    const double floor=std::min(0.01,m_pdfSourceMB);
+    const double ratio=static_cast<double>(::SendMessageW(m_pdfSlider,TBM_GETPOS,0,0))/1000;
+    SetPdfTarget(floor*std::pow(m_pdfSourceMB/floor,ratio));
+    return 0;
 }
 
 void CMainFrame::OnPdfSettingsChanged(UINT id)
@@ -1960,17 +2046,7 @@ void CMainFrame::OnPdfSettingsChanged(UINT id)
     {
         m_pdfTrialReady=false;
         m_pdfResult=L"Settings changed. Try compression again.";
-        m_pdfOutput.clear();
-        m_quickButton.EnableWindow(false);
-        if (m_pdfCompare)
-        {
-            m_pdfCompare=false;
-            m_pdfPreview.reset();
-            m_pdfInfo.clear();
-            m_pdfOpenButton.EnableWindow(!m_pdfSource.empty());
-            m_pdfZoomButton.EnableWindow(false);
-            m_quickButton.SetText(L"Show compressed");
-        }
+        // Keep the last preview available for comparison, but disable saving until a new trial.
         m_pdfSaveButton.EnableWindow(false);
     }
     if (id && m_workspacePage == Pdf)
@@ -2075,8 +2151,13 @@ void CMainFrame::ChoosePdf()
     if(!chosen) return;
     m_pdfScratch.reset(); m_pdfTrialReady=false; m_pdfTargetMet=true;
     m_pdfSource=*chosen; m_pdfOutput.clear(); m_pdfPage=1; m_pdfPages=0; m_pdfCompare=false;
-    m_pdfPreview.reset(); m_pdfResult.clear(); m_pdfInfo.clear(); m_pdfZoom=1; m_pdfPanX=m_pdfPanY=0;
-    m_pdfZoomButton.SetText(L"Fit page");
+    m_pdfPreview.clear(); m_pdfPageOffsets.clear(); m_pdfScroll=m_pdfScrollMax=0; m_pdfResult.clear(); m_pdfInfo.clear(); m_pdfZoom=1; m_pdfPanX=m_pdfPanY=0;
+    std::error_code sizeError;
+    const auto bytes=std::filesystem::file_size(m_pdfSource,sizeError);
+    m_pdfSourceMB=sizeError?0:static_cast<double>(bytes)/1000000.0;
+    m_pdfTargetValid=false;
+    SetPdfTarget(m_pdfSourceMB*0.5);
+    m_pdfZoomButton.SetText(L"Fit width");
     PreviewPdf();
 }
 
@@ -2085,42 +2166,69 @@ void CMainFrame::PreviewPdf()
     namespace pdf=DriveToolkit::PdfTools;
     if(m_pdfSource.empty()) return;
     const auto path=m_pdfCompare?m_pdfOutput:m_pdfSource;
-    std::vector<unsigned char> png;
     unsigned count=m_pdfPages;
-    int renderDpi=192;
-    m_pdfPreview.reset();
+    const auto oldPage=m_pdfPage;
+    std::vector<std::vector<unsigned char>> images;
     CProgressDlg progress(0,CProgressDlg::Flags::None,this,[&](auto* p)
     {
         try
         {
             if(!count) count=pdf::PageCount(m_pdfSource,[p]{return p->IsCancelled();});
-            if(count) { png=pdf::Render(path,m_pdfPage,[p]{return p->IsCancelled();},renderDpi);
-                if(png.empty()&&!p->IsCancelled()) {renderDpi=96;png=pdf::Render(path,m_pdfPage,[p]{return p->IsCancelled();},renderDpi);} }
+            const auto limit=std::min(10u,count);
+            if(!limit) return;
+            p->SetWorkProgress(L"Rendering first pages",0,0);
+            images=pdf::RenderPreviewPages(path,limit,[p]{return p->IsCancelled();});
+            if(images.empty()&&!p->IsCancelled())
+            {
+                p->SetWorkProgress(L"Rendering preview pages",0,limit);
+                for(unsigned i=1;i<=limit&&!p->IsCancelled();++i)
+                {
+                    images.push_back(pdf::Render(path,i,[p]{return p->IsCancelled();},96));
+                    p->Increment();
+                }
+            }
         }
-        catch(...) { png.clear(); }
+        catch(...) {images.clear();}
     });
     progress.ShowModal();
-    m_pdfPages=count; m_pdfRenderDpi=renderDpi;
-    if(!png.empty())
+    if(progress.WasCancelled()) return;
+    m_pdfPreview.clear();m_pdfPageOffsets.clear();m_pdfScroll=m_pdfScrollMax=0;
+    m_pdfPages=count;
+    for(const auto& png:images)
     {
-        // Clone into a self-contained bitmap before the backing stream is released.
-        CComPtr<IStream> stream;
-        stream.Attach(SHCreateMemStream(png.data(),static_cast<UINT>(png.size())));
-        if(stream)
+        std::unique_ptr<Gdiplus::Bitmap> bitmap;
+        if(!png.empty())
         {
-            std::unique_ptr<Gdiplus::Bitmap> decoded(Gdiplus::Bitmap::FromStream(stream));
-            if(decoded&&decoded->GetLastStatus()==Gdiplus::Ok&&decoded->GetWidth()&&decoded->GetHeight()&&
-                static_cast<uint64_t>(decoded->GetWidth())*decoded->GetHeight()<=64000000)
-                m_pdfPreview.reset(decoded->Clone(0,0,static_cast<INT>(decoded->GetWidth()),static_cast<INT>(decoded->GetHeight()),PixelFormat32bppARGB));
+            CComPtr<IStream> stream;
+            stream.Attach(SHCreateMemStream(png.data(),static_cast<UINT>(png.size())));
+            if(stream)
+            {
+                std::unique_ptr<Gdiplus::Bitmap> decoded(Gdiplus::Bitmap::FromStream(stream));
+                if(decoded&&decoded->GetLastStatus()==Gdiplus::Ok&&decoded->GetWidth()&&decoded->GetHeight()&&
+                    static_cast<uint64_t>(decoded->GetWidth())*decoded->GetHeight()<=16000000)
+                    bitmap.reset(decoded->Clone(0,0,static_cast<INT>(decoded->GetWidth()),static_cast<INT>(decoded->GetHeight()),PixelFormat32bppARGB));
+            }
         }
+        m_pdfPreview.push_back(std::move(bitmap));
     }
-    if(m_pdfPreview)
-    {
-        const auto w=m_pdfPreview->GetWidth()*25.4/m_pdfRenderDpi,h=m_pdfPreview->GetHeight()*25.4/m_pdfRenderDpi;
-        m_pdfInfo=std::format(L"{} · {} / {} · {:.0f} × {:.0f} mm",m_pdfCompare?(m_pdfTrialReady?L"Compressed preview":L"Compressed"):L"Original",m_pdfPage,m_pdfPages,w,h);
-    }
-    else m_pdfInfo=count?std::format(L"Page {} / {} · preview unavailable",m_pdfPage,count):L"Cannot read PDF page count";
-    RefreshWorkspace(); UpdateLayout();
+    m_pdfPage=std::clamp(oldPage,1u,std::max(1u,std::min(10u,count)));
+    m_pdfInfo=count?std::format(L"{} · First {} of {} pages · Scroll to browse · Ctrl+scroll to zoom",
+        m_pdfCompare?L"Compressed":L"Original",std::min(10u,count),count):L"Cannot read PDF page count";
+    RefreshWorkspace();UpdateLayout();
+    // The drawing pass computes the offsets; a requested page is restored there.
+    Invalidate(false);
+}
+
+void CMainFrame::ScrollPdfToPage(unsigned page)
+{
+    if(m_pdfPageOffsets.empty()) return;
+    m_pdfPage=std::clamp(page,1u,static_cast<unsigned>(m_pdfPageOffsets.size()));
+    m_pdfScroll=std::clamp(m_pdfPageOffsets[m_pdfPage-1],0,m_pdfScrollMax);
+    SyncPdfScrollBar();
+    m_importButton.EnableWindow(m_pdfPage>1);
+    m_extraButton.EnableWindow(m_pdfPage<std::min(10u,m_pdfPages));
+    UpdatePaneText();
+    ::InvalidateRect(Handle(),&m_pdfViewport,FALSE);
 }
 
 void CMainFrame::PaintPdf(HDC dc,const CRect& bounds)
@@ -2131,61 +2239,139 @@ void CMainFrame::PaintPdf(HDC dc,const CRect& bounds)
     const auto muted=DarkMode::Color(DarkMode::ColorRole::DisabledText);
     DrawWorkspaceText(dc,CRect(x+ScaleForDpi(155),top+ScaleForDpi(91),panel-ScaleForDpi(6),top+ScaleForDpi(123)),
         m_pdfSource.empty()?L"Choose a local PDF":m_pdfSource.filename().wstring(),text);
-    DrawWorkspaceText(dc,CRect(panel,top+ScaleForDpi(94),right,top+ScaleForDpi(123)),L"Compression settings",text);
-    constexpr std::array<const wchar_t*,6> labels{L"Method",L"Image / page DPI",L"Image quality",L"Mono image DPI",L"Colour",L"Image encoding"};
-    for(size_t i=0;i<labels.size();++i)
+    const int targetY=top+ScaleForDpi(128),gap=ScaleForDpi(6),half=(side-gap)/2;
+    DrawWorkspaceText(dc,CRect(panel,top+ScaleForDpi(94),right,top+ScaleForDpi(123)),
+        m_pdfSourceMB>0?std::format(L"Target size · Original {:.2f} MB",m_pdfSourceMB):std::wstring(L"Target size"),text);
+    DrawWorkspaceText(dc,CRect(panel+half-ScaleForDpi(34),targetY+ScaleForDpi(34),panel+half,targetY+ScaleForDpi(58)),L"MB",text);
+    DrawWorkspaceText(dc,CRect(right-ScaleForDpi(34),targetY+ScaleForDpi(34),right,targetY+ScaleForDpi(58)),L"%",text);
+    if(m_pdfAdvanced)
     {
-        const int y=top+ScaleForDpi(128)+static_cast<int>(i)*ScaleForDpi(27);
-        DrawWorkspaceText(dc,CRect(panel,y,panel+std::min(ScaleForDpi(126),side/2),y+ScaleForDpi(30)),labels[i],text);
+        constexpr std::array<const wchar_t*,6> labels{L"Method",L"Image / page DPI",L"Image quality",L"Mono image DPI",L"Colour",L"Image encoding"};
+        for(size_t i=0;i<labels.size();++i)
+        {
+            const int advancedRow=std::clamp((int(bounds.bottom)-ScaleForDpi(52)-targetY-ScaleForDpi(132))/8,ScaleForDpi(17),ScaleForDpi(24));
+            const int y=targetY+ScaleForDpi(130)+static_cast<int>(i)*advancedRow;
+            DrawWorkspaceText(dc,CRect(panel,y,panel+std::min(ScaleForDpi(126),side/2),y+advancedRow),labels[i],text);
+        }
     }
-    const int targetY=top+ScaleForDpi(128)+8*ScaleForDpi(27);
-    DrawWorkspaceText(dc,CRect(panel,targetY,panel+std::min(ScaleForDpi(126),side/2),targetY+ScaleForDpi(25)),L"Target size (MB)",text);
+    else
+        DrawWorkspaceText(dc,CRect(panel,targetY+ScaleForDpi(132),right,targetY+ScaleForDpi(157)),L"Target is approximate; preview before saving.",muted);
     const int bottom=int(bounds.bottom)-pad;
     const CRect preview(x,top+ScaleForDpi(166),panel-ScaleForDpi(14),std::max(top+ScaleForDpi(168),bottom-ScaleForDpi(78)));
     m_pdfViewport=preview;
+    m_pdfViewport.right-=ScaleForDpi(15);
     const CBrush background(DarkMode::IsDarkModeActive()?RGB(35,39,45):RGB(230,234,239));
     FillRect(dc,&preview,background);
-    if(m_pdfPreview && preview.Width()>0 && preview.Height()>0 && RectVisible(dc,&preview))
+    if(!m_pdfPreview.empty()&&preview.Width()>0&&preview.Height()>0&&RectVisible(dc,&preview))
     {
-        Gdiplus::Graphics graphics(dc);
-        const auto fit=std::min(static_cast<double>(preview.Width()-12)/m_pdfPreview->GetWidth(),
-            static_cast<double>(preview.Height()-12)/m_pdfPreview->GetHeight());
-        const auto scale=fit*m_pdfZoom;
-        if(scale>0)
+        const int margin=ScaleForDpi(10),spacing=ScaleForDpi(28);
+        const int pageWidth=std::max(1,m_pdfViewport.Width()-2*margin);
+        const auto oldOffsets=m_pdfPageOffsets;
+        m_pdfPageOffsets.clear();
+        std::vector<int> heights;
+        int total=margin;
+        for(const auto& bitmap:m_pdfPreview)
         {
-            const int w=static_cast<int>(m_pdfPreview->GetWidth()*scale),h=static_cast<int>(m_pdfPreview->GetHeight()*scale);
-            graphics.SetClip(Gdiplus::Rect(preview.left,preview.top,preview.Width(),preview.Height()));
-            graphics.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
-            graphics.DrawImage(m_pdfPreview.get(),preview.left+(preview.Width()-w)/2+static_cast<int>(m_pdfPanX*w),preview.top+(preview.Height()-h)/2+static_cast<int>(m_pdfPanY*h),w,h);
+            m_pdfPageOffsets.push_back(total-margin);
+            const int height=bitmap?std::max(1,static_cast<int>(pageWidth*m_pdfZoom*bitmap->GetHeight()/bitmap->GetWidth())):ScaleForDpi(100);
+            heights.push_back(height);total+=height+spacing;
         }
+        m_pdfScrollMax=std::max(0,total-preview.Height());
+        if(oldOffsets.empty()&&m_pdfPage<=m_pdfPageOffsets.size()) m_pdfScroll=m_pdfPageOffsets[m_pdfPage-1];
+        m_pdfScroll=std::clamp(m_pdfScroll,0,m_pdfScrollMax);
+        Gdiplus::Graphics graphics(dc);
+        graphics.SetClip(Gdiplus::Rect(m_pdfViewport.left,m_pdfViewport.top,m_pdfViewport.Width(),m_pdfViewport.Height()));
+        graphics.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+        for(size_t i=0;i<m_pdfPreview.size();++i)
+        {
+            const int y=preview.top+margin+m_pdfPageOffsets[i]-m_pdfScroll;
+            if(y+heights[i]+spacing<preview.top||y>preview.bottom) continue;
+            const int width=static_cast<int>(pageWidth*m_pdfZoom);
+            if(m_pdfPreview[i]) graphics.DrawImage(m_pdfPreview[i].get(),static_cast<int>(m_pdfViewport.left)+(m_pdfViewport.Width()-width)/2,y,width,heights[i]);
+            Gdiplus::SolidBrush ink(Gdiplus::Color(255,DarkMode::IsDarkModeActive()?230:65,DarkMode::IsDarkModeActive()?230:65,DarkMode::IsDarkModeActive()?230:65));
+            Gdiplus::Font font(L"Segoe UI",11.0f);
+            const auto label=std::format(L"Page {}{}",i+1,m_pdfPreview[i]?L"":L" · Preview unavailable");
+            graphics.DrawString(label.c_str(),-1,&font,Gdiplus::PointF(static_cast<float>(preview.left+margin),static_cast<float>(y+heights[i]+3)),&ink);
+        }
+        SyncPdfScrollBar();
     }
-    else if (!m_pdfPreview)
+    else
     {
         auto rect=preview;
-        const auto message=m_pdfSource.empty()?L"Select a PDF to preview its pages":m_pdfInfo.empty()?L"Preview needs updating":L"Page preview unavailable";
-        SetBkMode(dc,TRANSPARENT); SetTextColor(dc,text);
+        const auto message=m_pdfSource.empty()?L"Select a PDF to preview its pages":L"Page preview unavailable";
+        SetBkMode(dc,TRANSPARENT);SetTextColor(dc,text);
         DrawTextW(dc,message,-1,&rect,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
     }
     DrawWorkspaceText(dc,CRect(x,preview.bottom+ScaleForDpi(2),preview.right,bottom-ScaleForDpi(55)),m_pdfInfo,text);
     DrawWorkspaceText(dc,CRect(x,bottom-ScaleForDpi(55),preview.right,bottom-ScaleForDpi(34)),m_pdfResult,text);
     if(!m_pdfEngineAvailable)
-        DrawWorkspaceText(dc,CRect(panel,bottom-ScaleForDpi(64),right,bottom-ScaleForDpi(36)),L"Ghostscript missing: use lossless mode",muted);
+        DrawWorkspaceText(dc,CRect(panel,bottom-ScaleForDpi(64),right,bottom-ScaleForDpi(36)),L"Ghostscript missing: use bundled image engine",muted);
 }
 
-bool CMainFrame::OnPdfWheel(UINT,short delta,CPoint screen)
+void CMainFrame::SyncPdfScrollBar()
 {
-    if(m_workspacePage!=Pdf||!m_pdfPreview) return false;
-    const auto point=ToClient(screen);
-    if(!m_pdfViewport.Contains(point)) return false;
-    const auto fit=std::min(static_cast<double>(m_pdfViewport.Width()-12)/m_pdfPreview->GetWidth(),
-        static_cast<double>(m_pdfViewport.Height()-12)/m_pdfPreview->GetHeight());
-    if(fit<=0) return true;
-    const double next=std::clamp(m_pdfZoom*std::pow(1.2,delta/120.0),0.5,6.0);
-    if (next == m_pdfZoom) return true;
-    const double x=point.x-(m_pdfViewport.left+m_pdfViewport.right)/2.0,y=point.y-(m_pdfViewport.top+m_pdfViewport.bottom)/2.0;
-    m_pdfPanX=std::clamp(m_pdfPanX+x/(fit*m_pdfPreview->GetWidth())*(1/next-1/m_pdfZoom),-0.5,0.5);
-    m_pdfPanY=std::clamp(m_pdfPanY+y/(fit*m_pdfPreview->GetHeight())*(1/next-1/m_pdfZoom),-0.5,0.5);
-    m_pdfZoom=next; m_pdfZoomButton.SetText(std::format(L"Fit ({:.0f}%)",next*100)); ::InvalidateRect(Handle(),&m_pdfViewport,FALSE);
+    if(!m_pdfScrollBar) return;
+    const int height=std::max(1,m_pdfViewport.Height());
+    SCROLLINFO info{sizeof(info),SIF_RANGE|SIF_PAGE|SIF_POS|SIF_DISABLENOSCROLL};
+    info.nMin=0;info.nMax=m_pdfScrollMax+height-1;info.nPage=height;info.nPos=m_pdfScroll;
+    ::SetScrollInfo(m_pdfScrollBar,SB_CTL,&info,TRUE);
+}
+
+LRESULT CMainFrame::OnPdfScrollBar(WPARAM action,LPARAM control)
+{
+    if(reinterpret_cast<HWND>(control)!=m_pdfScrollBar||m_workspacePage!=Pdf) return 0;
+    int next=m_pdfScroll;
+    SCROLLINFO info{sizeof(info),SIF_TRACKPOS};
+    switch(LOWORD(action))
+    {
+    case SB_LINEUP: next-=ScaleForDpi(80);break;
+    case SB_LINEDOWN: next+=ScaleForDpi(80);break;
+    case SB_PAGEUP: next-=m_pdfViewport.Height();break;
+    case SB_PAGEDOWN: next+=m_pdfViewport.Height();break;
+    case SB_TOP: next=0;break;
+    case SB_BOTTOM: next=m_pdfScrollMax;break;
+    case SB_THUMBTRACK: case SB_THUMBPOSITION:
+        if(::GetScrollInfo(m_pdfScrollBar,SB_CTL,&info)) next=info.nTrackPos;
+        break;
+    default:return 0;
+    }
+    m_pdfScroll=std::clamp(next,0,m_pdfScrollMax);
+    if(!m_pdfPageOffsets.empty())
+        m_pdfPage=std::max(1u,static_cast<unsigned>(std::upper_bound(m_pdfPageOffsets.begin(),m_pdfPageOffsets.end(),m_pdfScroll+ScaleForDpi(8))-m_pdfPageOffsets.begin()));
+    SyncPdfScrollBar();
+    m_importButton.EnableWindow(m_pdfPage>1);
+    m_extraButton.EnableWindow(m_pdfPage<std::min(10u,m_pdfPages));
+    UpdatePaneText();
+    ::InvalidateRect(Handle(),&m_pdfViewport,FALSE);
+    return 0;
+}
+
+bool CMainFrame::OnPdfWheel(UINT keys,short delta,CPoint screen)
+{
+    if(m_workspacePage!=Pdf||m_pdfPreview.empty()||!m_pdfViewport.Contains(ToClient(screen))) return false;
+    if(keys&MK_CONTROL)
+    {
+        const double next=std::clamp(m_pdfZoom*std::pow(1.15,delta/120.0),0.5,3.0);
+        if(next!=m_pdfZoom)
+        {
+            m_pdfZoom=next;m_pdfPageOffsets.clear();
+            m_pdfZoomButton.SetText(std::format(L"Fit ({:.0f}%)",next*100));
+        }
+    }
+    else
+    {
+        m_pdfScroll=std::clamp(m_pdfScroll-static_cast<int>(ScaleForDpi(105)*delta/120.0),0,m_pdfScrollMax);
+        if(!m_pdfPageOffsets.empty())
+        {
+            const auto page=std::upper_bound(m_pdfPageOffsets.begin(),m_pdfPageOffsets.end(),m_pdfScroll+ScaleForDpi(8));
+            m_pdfPage=std::max(1u,static_cast<unsigned>(page-m_pdfPageOffsets.begin()));
+            m_importButton.EnableWindow(m_pdfPage>1);
+            m_extraButton.EnableWindow(m_pdfPage<std::min(10u,m_pdfPages));
+            UpdatePaneText();
+        }
+    }
+    SyncPdfScrollBar();
+    ::InvalidateRect(Handle(),&m_pdfViewport,FALSE);
     return true;
 }
 
@@ -2200,17 +2386,14 @@ void CMainFrame::CompressLocalPdf()
     s.color=choice(4,3); s.encoding=choice(5,2);
     s.flattenLayers=(s.mode==1||s.mode==5)&&::SendMessageW(m_pdfSettings[6],BM_GETCHECK,0,0)==BST_CHECKED;
     s.flattenAnnotations=s.mode!=2&&::SendMessageW(m_pdfSettings[7],BM_GETCHECK,0,0)==BST_CHECKED;
-    wchar_t targetText[32]{};
-    GetWindowTextW(m_pdfTarget,targetText,static_cast<int>(std::size(targetText)));
-    wchar_t* end=nullptr;
-    ULONGLONG target=0;
-    if(*targetText)
+    if(s.mode==2 && ShowMessageBox(Handle(),L"Rasterisation converts every page to an image. Searchable text, editable vector drawings, layers and annotations will no longer remain editable. Continue?",
+        L"Rasterize pages",MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2)!=IDYES) return;
+    if(!m_pdfTargetValid||m_pdfTargetMB<=0)
     {
-        const double mb=std::wcstod(targetText,&end);
-        if(end==targetText||*end||!std::isfinite(mb)||mb<0.01||mb>100000)
-        {ShowMessageBox(Handle(),L"Enter a target from 0.01 to 100000 MB, or leave blank.",L"Target file size",MB_OK|MB_ICONWARNING);return;}
-        target=static_cast<ULONGLONG>(mb*1000000.0);
+        ShowMessageBox(Handle(),L"Enter a positive target size or percentage no greater than the original PDF size.",L"Target file size",MB_OK|MB_ICONWARNING);
+        return;
     }
+    const auto target=static_cast<ULONGLONG>(std::max(1.0,std::round(m_pdfTargetMB*1000000.0)));
     auto scratch=std::make_shared<pdf::Scratch>();
     pdf::TargetResult result;
     const auto trials=pdf::Trials(s,target);
@@ -2231,15 +2414,26 @@ void CMainFrame::CompressLocalPdf()
     const auto saving=result.pdf.before?100.0*(1.0-static_cast<double>(result.pdf.after)/result.pdf.before):0.0;
     m_pdfResult=std::format(L"{} → {} · {}",FormatBytes(result.pdf.before),FormatBytes(result.pdf.after),
         saving<0?std::format(L"{:.1f}% larger",-saving):saving>0?std::format(L"{:.1f}% smaller",saving):std::wstring(L"Unchanged"));
-    if(result.actual.mode==4) m_pdfResult+=std::format(L" · Image-only · JPEG quality {} · Original drawing resolution",result.actual.quality);
+    if(result.actual.mode==6) m_pdfResult+=std::format(L" · Rasterized · {} DPI · quality {}",result.actual.dpi,result.actual.quality);
+    else if(result.actual.mode==4) m_pdfResult+=std::format(L" · Image-only · JPEG quality {} · Original drawing resolution",result.actual.quality);
     else if(result.actual.mode==3) m_pdfResult+=std::format(L" · QPDF photo fallback · quality {}",result.actual.quality);
     else if(result.actual.mode!=0) m_pdfResult+=std::format(L" · {} DPI",result.actual.dpi);
     if(result.repaired) m_pdfResult+=L" · Unresolved layer markers repaired in temporary copy";
     if(target) m_pdfResult+=result.met?L" · Target met":L" · Target not met";
     PreviewPdf();
     if(target&&!result.met)
-        ShowMessageBox(Handle(),m_pdfResult+L"\n\nSmallest successful trial is shown. Review the reported compression method and appearance before saving.",
-            L"Target not reached",MB_OK|MB_ICONINFORMATION);
+    {
+        const auto note=m_pdfResult+L"\n\nSmallest successful trial is shown. Review the appearance before saving.";
+        if(s.mode==1&&ShowMessageBox(Handle(),note+L"\n\nTry a smaller rasterized PDF? This removes searchable text and editable drawing content.",
+            L"Target not reached",MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2)==IDYES)
+        {
+            m_pdfAdvanced=true;::SetWindowTextW(m_pdfAdvancedToggle,L"Advanced settings  ▴");
+            ::SendMessageW(m_pdfSettings[0],CB_SETCURSEL,2,0);
+            OnPdfSettingsChanged(0);UpdateLayout();
+            CompressLocalPdf();
+        }
+        else if(s.mode!=1) ShowMessageBox(Handle(),note,L"Target not reached",MB_OK|MB_ICONINFORMATION);
+    }
 }
 
 void CMainFrame::SavePdfPreview()
@@ -2322,7 +2516,7 @@ void CMainFrame::OnWorkspaceCommand(UINT id)
         constexpr std::array pages{Start,Pdf,Downloads,PdfPages,Home};
         SelectWorkspace(pages[id-33500]);
     }
-    else if (id == 33505 && m_workspacePage==Pdf) { m_pdfZoom=1; m_pdfPanX=m_pdfPanY=0; m_pdfZoomButton.SetText(L"Fit page"); Invalidate(false); }
+    else if (id == 33505 && m_workspacePage==Pdf) { m_pdfZoom=1; m_pdfPageOffsets.clear(); m_pdfZoomButton.SetText(L"Fit width"); Invalidate(false); }
     else if (id == 33507 && m_workspacePage==Pdf) SavePdfPreview();
     else if (id == 33506 && m_workspacePage==Pdf)
     {
@@ -2334,8 +2528,8 @@ void CMainFrame::OnWorkspaceCommand(UINT id)
     else if (m_workspacePage == Pdf)
     {
         if (id == ScanButton) ChoosePdf();
-        else if (id == ImportInventory && m_pdfPage>1) { --m_pdfPage; m_pdfZoom=1;m_pdfPanX=m_pdfPanY=0;m_pdfZoomButton.SetText(L"Fit page"); PreviewPdf(); }
-        else if (id == ExtraButton && m_pdfPage<m_pdfPages) { ++m_pdfPage; m_pdfZoom=1;m_pdfPanX=m_pdfPanY=0;m_pdfZoomButton.SetText(L"Fit page"); PreviewPdf(); }
+        else if (id == ImportInventory && m_pdfPage>1) ScrollPdfToPage(m_pdfPage-1);
+        else if (id == ExtraButton && m_pdfPage<std::min(10u,m_pdfPages)) ScrollPdfToPage(m_pdfPage+1);
         else if (id == QuickActions && !m_pdfOutput.empty()) { m_pdfCompare=!m_pdfCompare; PreviewPdf(); }
         else if (id == RunCopy) CompressLocalPdf();
     }
@@ -2491,7 +2685,7 @@ void CMainFrame::RefreshWorkspace()
         (m_workspacePage == Transfer && !m_copyPreviewReady && !m_randomPercent);
     m_quickButton.active = false;
     m_scanButton.EnableWindow(m_workspacePage != Pdf || !running);
-    m_extraButton.EnableWindow(m_workspacePage == Pdf ? !running && m_pdfPage < m_pdfPages :
+    m_extraButton.EnableWindow(m_workspacePage == Pdf ? !running && m_pdfPage < std::min(10u,m_pdfPages) :
         m_workspacePage != Downloads || !running);
     m_importButton.EnableWindow(m_workspacePage == Transfer ? (m_copyPreviewReady || m_randomPercent != 0) :
         !running && (m_workspacePage != Pdf || m_pdfPage > 1));
@@ -2565,7 +2759,7 @@ void CMainFrame::RefreshWorkspace()
         label(m_quickButton,m_pdfCompare ? L"Show original" : L"Show compressed");
         label(m_copyButton,L"Try compression");
         m_copyButton.EnableWindow(!running && !m_pdfSource.empty());
-        m_pdfZoomButton.EnableWindow(m_pdfPreview != nullptr);
+        m_pdfZoomButton.EnableWindow(!m_pdfPreview.empty());
         m_pdfOpenButton.EnableWindow(!m_pdfSource.empty());
         m_pdfSaveButton.EnableWindow(!running && m_pdfTrialReady);
         m_pdfSaveButton.active = m_pdfTrialReady;

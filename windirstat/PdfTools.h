@@ -27,6 +27,8 @@ struct Settings
 inline std::vector<std::wstring> Arguments(const fs::path& path, const Settings& s)
 {
     if(s.mode==4) return {L"--quality",std::to_wstring(s.quality),path.wstring()};
+    if(s.mode==6) return {L"--raster-pages",std::to_wstring(s.dpi),L"--raster-quality",std::to_wstring(s.quality),
+        L"--raster-colour",s.color==2?L"gray":L"rgb",L"--raster-encoding",s.encoding==1?L"flate":L"jpeg",path.wstring()};
     if(s.mode==0||s.mode==3)
     {
         // Mode 3 is the non-rendering photo fallback: do not rebuild vector
@@ -82,7 +84,7 @@ inline std::vector<std::wstring> Arguments(const fs::path& path, const Settings&
 }
 inline util::PdfResult CompressWithEngines(const fs::path& q,const fs::path& gs,const fs::path& input,const Settings& s,const std::function<bool()>& cancelled,const fs::path& folder={}, bool lockedSourceValidated=false)
 {
-    if(s.mode==4)
+    if(s.mode==4||s.mode==6)
     {
         const auto worker=ImageWorkerPath(q);
         if(!Available(worker)) {util::PdfResult r;r.error=L"Image compression worker missing. Extract the full portable ZIP.";return r;}
@@ -166,6 +168,24 @@ struct TargetResult
 inline std::vector<Settings> Trials(Settings s,ULONGLONG target)
 {
     std::vector<Settings> list;
+    if(s.mode==2)
+    {
+        // Only explicit raster mode may sacrifice text and vector editability.
+        auto addRaster=[&](int dpi,int quality) {
+            auto next=s;next.mode=6;next.dpi=std::min(s.dpi,dpi);
+            next.quality=s.encoding==1?s.quality:std::min(s.quality,quality);
+            if(std::ranges::none_of(list,[&](const Settings& x){return x.dpi==next.dpi&&x.quality==next.quality;}))
+                list.push_back(next);
+        };
+        addRaster(s.dpi,s.quality);
+        if(target) {
+            addRaster(200,80);addRaster(150,75);addRaster(120,65);
+            addRaster(110,50);addRaster(96,45);addRaster(85,35);
+            addRaster(72,30);addRaster(60,25);addRaster(48,20);addRaster(36,15);
+        }
+        list.push_back(s); // original Ghostscript raster fallback
+        return list;
+    }
     // Default colour compression edits only eligible image streams first.
     // Complex annotations, drawings and text do not need a page interpreter.
     if(s.mode==1&&s.color==0&&s.encoding==0&&!s.flattenLayers&&!s.flattenAnnotations)
@@ -223,17 +243,18 @@ inline TargetResult Optimize(const fs::path& q,const fs::path& gs,const fs::path
                 trials.push_back(fallback);
         }
     }
-    bool ghostscriptFailed=false, imageWorkerFailed=false, attemptedRepair=false;
+    bool ghostscriptFailed=false, imageWorkerFailed=false, rasterWorkerFailed=false, attemptedRepair=false;
     fs::path repairedInput;
     const auto originalSize=fs::file_size(input);
     for(const auto& trial:trials)
     {
         if(cancelled()) break;
         const bool ghostscript=trial.mode==1||trial.mode==2||trial.mode==5;
-        if((ghostscriptFailed&&ghostscript)||(imageWorkerFailed&&trial.mode==4)) continue;
+        if((ghostscriptFailed&&ghostscript)||(imageWorkerFailed&&trial.mode==4)||(rasterWorkerFailed&&trial.mode==6)) continue;
         // Once a preserving image-only trial succeeded, do not sacrifice
         // editable content in pursuit of an arbitrary size target.
         if(best.actual.mode==4&&!best.pdf.output.empty()&&trial.mode!=4) break;
+        if(best.actual.mode==6&&!best.pdf.output.empty()&&trial.mode==2) break;
         auto sourcePath=ghostscript&&!repairedInput.empty()?repairedInput:input;
         auto candidate=CompressWithEngines(q,gs,sourcePath,trial,cancelled,scratch.folder,true);
         const auto track=[&](const util::PdfResult& file) {
@@ -268,6 +289,7 @@ inline TargetResult Optimize(const fs::path& q,const fs::path& gs,const fs::path
         {
             if(best.pdf.output.empty()) best.pdf.error=candidate.error;
             if(trial.mode==4) {imageWorkerFailed=true;continue;}
+            if(trial.mode==6) {rasterWorkerFailed=!Available(ImageWorkerPath(q));continue;}
             if(ghostscript) {ghostscriptFailed=true;continue;}
             break;
         }
@@ -277,6 +299,7 @@ inline TargetResult Optimize(const fs::path& q,const fs::path& gs,const fs::path
             scratch.Discard(candidate.output);
             if(best.pdf.output.empty()) best.pdf.error=L"Compression returned a different page count. Original unchanged.";
             if(trial.mode==4) {imageWorkerFailed=true;continue;}
+            if(trial.mode==6) {rasterWorkerFailed=!Available(ImageWorkerPath(q));continue;}
             if(ghostscript) {ghostscriptFailed=true;continue;}
             break;
         }
@@ -339,6 +362,30 @@ inline std::vector<unsigned char> Capture(const fs::path& engine,const std::vect
     drain.join();
     if(code||exceeded) return {};
     return bytes;
+}
+inline std::vector<std::vector<unsigned char>> RenderPreviewPagesWithEngine(const fs::path& worker,const fs::path& path,unsigned count,
+    const std::function<bool()>& cancelled)
+{
+    std::vector<std::vector<unsigned char>> pages;
+    count=std::min(10u,count);
+    if(!count||!Available(worker)) return pages;
+    const auto bytes=Capture(worker,{L"--preview-pages",std::to_wstring(count),path.wstring()},96*1024*1024,cancelled);
+    size_t offset=0;
+    while(offset+4<=bytes.size()&&pages.size()<count)
+    {
+        size_t n=0;
+        for(unsigned i=0;i<4;++i) n|=static_cast<size_t>(bytes[offset++])<<(8*i);
+        if(n>bytes.size()-offset||n>16*1024*1024) return {};
+        pages.emplace_back(bytes.begin()+offset,bytes.begin()+offset+n);
+        offset+=n;
+    }
+    if(offset!=bytes.size()||pages.size()!=count) return {};
+    return pages;
+}
+inline std::vector<std::vector<unsigned char>> RenderPreviewPages(const fs::path& path,unsigned count,
+    const std::function<bool()>& cancelled)
+{
+    return RenderPreviewPagesWithEngine(ImageWorkerPath(util::QpdfPath()),path,count,cancelled);
 }
 inline unsigned PageCountWithEngine(const fs::path& engine,const fs::path& path,const std::function<bool()>& cancelled)
 {

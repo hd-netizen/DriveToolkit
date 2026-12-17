@@ -874,6 +874,27 @@ int wmain(const int argc, wchar_t** argv)
             std::cout<<"PASS original Ghostscript workflow with malformed layer fixture\n";
             return 0;
         }
+        if (argc == 4 && std::wstring_view(argv[1]) == L"--pdf-raster-target")
+        {
+            namespace pdf=DriveToolkit::PdfTools;
+            namespace fs=std::filesystem;
+            const fs::path input(argv[2]),gs(argv[3]);
+            const auto q=gs.parent_path().parent_path().parent_path()/L"qpdf"/L"bin"/L"qpdf.exe";
+            const auto never=[] {return false;};
+            const auto size=fs::file_size(input);
+            const auto images=pdf::RenderPreviewPagesWithEngine(pdf::ImageWorkerPath(q),input,10,never);
+            Require(images.size()==10,"first ten pages returned for continuous preview");
+            for(const auto& png:images) Require(png.size()>8&&png[0]==137&&png[1]==80&&png[2]==78&&png[3]==71,"each preview is a PNG");
+            pdf::Settings s;s.mode=2;s.dpi=120;s.quality=65;
+            pdf::Scratch scratch;
+            const auto result=pdf::Optimize(q,gs,input,s,3000000,scratch,never,[]{});
+            if(!result.pdf.error.empty()) std::wcerr<<result.pdf.error<<std::endl;
+            Require(result.actual.mode==6&&result.met&&!result.pdf.output.empty()&&result.pdf.after<=3000000,
+                "explicit raster mode meets 3 MB target for synthetic 50-page colour scan");
+            Require(pdf::PageCountWithEngine(q,result.pdf.output,never)==50&&fs::file_size(input)==size,"all raster pages retained and source unchanged");
+            std::cout<<"PASS continuous ten-page preview and 50-page raster target: "<<result.pdf.after<<" bytes\n";
+            return 0;
+        }
         if (argc == 4 && std::wstring_view(argv[1]) == L"--pdf-large")
         {
             namespace pdf=DriveToolkit::PdfTools;

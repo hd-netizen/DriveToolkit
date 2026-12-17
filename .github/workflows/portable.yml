@@ -151,6 +151,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Layer fixture failed' }
           & ./intermediate/recovery-tests/x64/RecoveryTests.exe --pdf-layer-repair (Join-Path $fixture 'unresolved layer.pdf') (Resolve-Path ./package/tools/ghostscript/bin/gswin64c.exe).Path
           if ($LASTEXITCODE -ne 0) { throw 'Original Ghostscript workflow repair failed' }
+          python tests/Make-ScannedPdf.py (Join-Path $fixture '50 colour scans.pdf')
+          if ($LASTEXITCODE -ne 0) { throw 'Scan fixture failed' }
+          & ./intermediate/recovery-tests/x64/RecoveryTests.exe --pdf-raster-target (Join-Path $fixture '50 colour scans.pdf') (Resolve-Path ./package/tools/ghostscript/bin/gswin64c.exe).Path
+          if ($LASTEXITCODE -ne 0) { throw 'Continuous preview or raster target test failed' }
       - name: Smoke test portable scan and export
         shell: pwsh
         run: ./tests/Test-DriveToolkitInventory.ps1 -Executable ./package/DriveToolkit-portable.exe

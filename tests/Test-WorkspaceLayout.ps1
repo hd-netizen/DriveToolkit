@@ -163,9 +163,18 @@ public static class WorkspaceUi {
         if (![WorkspaceUi]::IsWindowVisible([WorkspaceUi]::GetDlgItem($window,$id))) { throw 'Missing module tile' }
     }
     [void][WorkspaceUi]::PostMessage($window,0x0111,[IntPtr]33501,[IntPtr]::Zero)
-    Wait-For { (Get-ControlText $scan) -eq 'Choose PDF…' -and [WorkspaceUi]::IsWindowVisible([WorkspaceUi]::GetDlgItem($window,33510)) }
-    if (![WorkspaceUi]::IsWindowVisible([WorkspaceUi]::GetDlgItem($window,33518)) -or [WorkspaceUi]::IsWindowEnabled([WorkspaceUi]::GetDlgItem($window,33507))) { throw 'Target input or save gate missing.' }
+    Wait-For { (Get-ControlText $scan) -eq 'Choose PDF…' -and [WorkspaceUi]::IsWindowVisible([WorkspaceUi]::GetDlgItem($window,33523)) }
+    if (![WorkspaceUi]::IsWindowVisible([WorkspaceUi]::GetDlgItem($window,33518)) -or
+        ![WorkspaceUi]::IsWindowVisible([WorkspaceUi]::GetDlgItem($window,33522)) -or
+        [WorkspaceUi]::IsWindowVisible([WorkspaceUi]::GetDlgItem($window,33510)) -or
+        [WorkspaceUi]::IsWindowEnabled([WorkspaceUi]::GetDlgItem($window,33507))) { throw 'Target slider, input, collapsed advanced settings or save gate missing.' }
     Save-WorkspacePreview 'pdf-empty.png'
+    $advanced=[WorkspaceUi]::GetDlgItem($window,33524)
+    [void][WorkspaceUi]::PostMessage($window,0x0111,[IntPtr]33524,$advanced)
+    Wait-For { [WorkspaceUi]::IsWindowVisible([WorkspaceUi]::GetDlgItem($window,33510)) }
+    Save-WorkspacePreview 'pdf-advanced.png'
+    [void][WorkspaceUi]::PostMessage($window,0x0111,[IntPtr]33524,$advanced)
+    Wait-For { ![WorkspaceUi]::IsWindowVisible([WorkspaceUi]::GetDlgItem($window,33510)) }
     [void][WorkspaceUi]::PostMessage($window,0x0111,[IntPtr]33009,[IntPtr]::Zero)
     Wait-For { [WorkspaceUi]::IsWindowVisible([WorkspaceUi]::GetDlgItem($window,33520)) -and (Get-ControlText $scan) -eq 'Add PDFs…' }
     if ([WorkspaceUi]::IsWindowEnabled([WorkspaceUi]::GetDlgItem($window,33020))) { throw 'Empty page list must not enable merge.' }

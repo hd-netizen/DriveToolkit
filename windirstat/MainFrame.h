@@ -236,7 +236,11 @@ public:
     CWorkspaceButton m_homeButton;
     std::array<HWND, 8> m_pdfSettings{};
     std::filesystem::path m_pdfSource, m_pdfOutput;
-    std::unique_ptr<Gdiplus::Bitmap> m_pdfPreview;
+    std::vector<std::unique_ptr<Gdiplus::Bitmap>> m_pdfPreview;
+    std::vector<int> m_pdfPageOffsets;
+    int m_pdfScroll=0,m_pdfScrollMax=0;
+    bool m_pdfAdvanced=false,m_pdfTargetSync=false,m_pdfTargetValid=false;
+    double m_pdfSourceMB=0,m_pdfTargetMB=0;
     std::wstring m_pdfInfo, m_pdfResult;
     unsigned m_pdfPage = 1, m_pdfPages = 0;
     bool m_pdfCompare = false, m_pdfTrialReady = false, m_pdfTargetMet = true;
@@ -244,7 +248,15 @@ public:
     int m_pdfRenderDpi=96;
     CRect m_pdfViewport;
     std::shared_ptr<DriveToolkit::PdfTools::Scratch> m_pdfScratch;
-    HWND m_pdfTarget{};
+    HWND m_pdfTarget{},m_pdfPercent{},m_pdfSlider{},m_pdfAdvancedToggle{},m_pdfScrollBar{};
+    std::array<HWND,3> m_pdfPresets{};
+    void SetPdfTarget(double mb, UINT editing=0);
+    void OnPdfTargetChanged(UINT id);
+    void OnPdfTargetButton(UINT id);
+    LRESULT OnPdfSlider(WPARAM,LPARAM);
+    LRESULT OnPdfScrollBar(WPARAM,LPARAM);
+    void SyncPdfScrollBar();
+    void ScrollPdfToPage(unsigned page);
     CWorkspaceButton m_pdfZoomButton, m_pdfOpenButton, m_pdfSaveButton;
     bool OnPdfWheel(UINT keys, short delta, CPoint screen);
     void SavePdfPreview();
@@ -477,7 +489,11 @@ inline std::span<const RouteEntry> CMainFrame::Routes()
         Route::Command<&OnWorkspaceCommand>(33001, 33009),
         Route::Control<&OnWorkspaceCommand>(BN_CLICKED, 33500, 33507),
         Route::Control<&OnPageSelected>(LBN_SELCHANGE, 33520, 33520),
-        Route::Control<&OnPdfSettingsChanged>(EN_CHANGE, 33518, 33518),
+        Route::Control<&OnPdfTargetChanged>(EN_CHANGE,33518,33518),
+        Route::Control<&OnPdfTargetChanged>(EN_CHANGE,33522,33522),
+        Route::Control<&OnPdfTargetButton>(BN_CLICKED,33524,33527),
+        Route::Window<&OnPdfSlider>(WM_HSCROLL),
+        Route::Window<&OnPdfScrollBar>(WM_VSCROLL),
         Route::Window<&OnPdfWheel>(WM_MOUSEWHEEL),
         Route::Control<&OnPdfSettingsChanged>(CBN_SELCHANGE, 33510, 33515),
         Route::Control<&OnPdfSettingsChanged>(BN_CLICKED, 33516, 33517),
