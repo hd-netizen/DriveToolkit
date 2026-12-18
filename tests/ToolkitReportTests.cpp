@@ -35,6 +35,29 @@ int main()
     assert(AuditPercentage(3, 100) == 3);
     assert(RandomSample(1, 1, 42, "singleton") == std::vector<size_t>{0});
     assert(RandomSample(100, 8, 42, "documents") == RandomSample(100, 8, 42, "documents"));
+    assert(ClassifyPhotoAuditFile(L"IMG.JPG") == PhotoAuditKind::Photo);
+    assert(ClassifyPhotoAuditFile(L"IMG.CR3") == PhotoAuditKind::Photo);
+    assert(ClassifyPhotoAuditFile(L"IMG.JPG.xmp") == PhotoAuditKind::Companion);
+    assert(ClassifyPhotoAuditFile(L"IMG.txt") == PhotoAuditKind::Other);
+    const PhotoAuditFile photoFolder[]{
+        {L"IMG.JPG", PhotoAuditKind::Photo, true},
+        {L"img.CR3", PhotoAuditKind::Photo, false},
+        {L"IMG.JPG.xmp", PhotoAuditKind::Companion, false},
+        {L"IMG.mov", PhotoAuditKind::Companion, false},
+        {L"other.mov", PhotoAuditKind::Companion, true},
+        {L"IMG.txt", PhotoAuditKind::Other, true},
+        {L"NEXT.png", PhotoAuditKind::Photo, true},
+    };
+    assert((GroupPhotoAuditFiles(photoFolder, true) == std::vector<std::vector<size_t>>{{0, 1, 2, 3}, {6}}));
+    assert((GroupPhotoAuditFiles(photoFolder, false) == std::vector<std::vector<size_t>>{{0}, {6}}));
+    assert(SelectPhotoAuditGroups({}, 20, "scope").empty());
+    assert(SelectPhotoAuditGroups({true, false, true, false}, 20, "scope") == (std::vector<size_t>{0, 2}));
+    assert(SelectPhotoAuditGroups({false, false, false}, 20, "scope").size() == 1);
+    assert(SelectPhotoAuditGroups({true, false, true, false}, 100, "scope") == (std::vector<size_t>{0, 1, 2, 3}));
+    const std::vector<bool> twoSingles{true, false, false, false, true, false, false, false, false, false};
+    const auto photos = SelectPhotoAuditGroups(twoSingles, 40, "scope");
+    assert(photos.size() == 4 && photos.front() == 0 && std::ranges::find(photos, 4) != photos.end());
+    assert(photos == SelectPhotoAuditGroups(twoSingles, 40, "scope"));
     const auto systematic = SystematicSample(100, 11, 74);
     assert(systematic.size() == 11 && systematic.back() < 100);
     assert(std::ranges::adjacent_find(systematic) == systematic.end());

@@ -3,6 +3,8 @@
 #include "pch.h"
 #include "ExplorerPane.h"
 #include "ProgressDlg.h"
+#include "PdfTools.h"
+#include <shlwapi.h>
 #include <shlobj.h>
 #include <sstream>
 #include <fstream>
@@ -144,6 +146,27 @@ bool CanPreviewImage(const CItem* item)
             FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS));
 }
 
+bool CanPreviewDocument(const CItem* item)
+{
+    if (!item || !item->SupportsFilesystemApis() ||
+        (item->GetAttributes() & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_OFFLINE |
+            FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS))) return false;
+    const auto ext = item->GetExtension();
+    return (ext == L".pdf" && item->GetSizeLogical() <= 64ull * 1024 * 1024) ||
+        ((ext == L".docx" || ext == L".docm") && item->GetSizeLogical() <= 16ull * 1024 * 1024);
+}
+
+std::wstring PreviewLineEndings(std::wstring_view text)
+{
+    std::wstring display;
+    for (size_t i = 0; i < text.size(); ++i)
+    {
+        if (text[i] == L'\n' && (i == 0 || text[i - 1] != L'\r')) display += L'\r';
+        display += text[i];
+    }
+    return display;
+}
+
 std::wstring_view Category(const CItem& item)
 {
     if (IsFolder(&item)) return L"Folder";
@@ -167,11 +190,81 @@ void SetCount(HWND window, size_t count)
 void PutIcon(HIMAGELIST images, SHSTOCKICONID id, UINT size)
 {
     SHSTOCKICONINFO stock{ sizeof(stock) };
-    if (SUCCEEDED(SHGetStockIconInfo(id, SHGSI_ICON | size, &stock)))
+    if (SUCCEEDED(SHGetStockIconInfo(id, SHGSI_ICON | size, &stock)) && stock.hIcon)
     {
         ImageList_AddIcon(images, stock.hIcon);
         DestroyIcon(stock.hIcon);
     }
+    else if (const auto fallback = ::LoadIconW(nullptr, IDI_APPLICATION))
+        ImageList_AddIcon(images, fallback);
+}
+
+enum class FileGlyph { None, Pdf, Word, Sheet, Text, Image };
+FileGlyph GlyphFor(std::wstring_view extension)
+{
+    using enum FileGlyph;
+    if (extension == L".pdf") return Pdf;
+    if (std::ranges::contains(std::array<std::wstring_view, 5>{L".doc", L".docx", L".docm", L".rtf", L".odt"}, extension)) return Word;
+    if (std::ranges::contains(std::array<std::wstring_view, 7>{L".xls", L".xlsx", L".xlsm", L".xlsb", L".ods", L".csv", L".tsv"}, extension)) return Sheet;
+    if (std::ranges::contains(std::array<std::wstring_view, 6>{L".txt", L".md", L".log", L".ini", L".json", L".xml"}, extension)) return Text;
+    if (std::ranges::contains(std::array<std::wstring_view, 9>{L".jpg", L".jpeg", L".png", L".webp", L".heic", L".gif", L".bmp", L".tif", L".tiff"}, extension)) return Image;
+    return None;
+}
+
+int PutDocumentGlyph(HIMAGELIST images, int size, FileGlyph glyph)
+{
+    // Built-in extension badges keep common formats distinguishable without Office or a PDF viewer.
+    const BITMAPINFO format{ .bmiHeader = { sizeof(BITMAPINFOHEADER), size, -size, 1, 32, BI_RGB } };
+    void* pixels = nullptr;
+    GdiObject color(CreateDIBSection(nullptr, &format, DIB_RGB_COLORS, &pixels, nullptr, 0));
+    if (!color || !pixels) return -1;
+
+    auto* rgba = static_cast<std::uint32_t*>(pixels);
+    std::fill_n(rgba, static_cast<size_t>(size) * size, 0u);
+    const int stride = (size + 15) / 16 * 2;
+    std::vector<BYTE> mask(static_cast<size_t>(size) * stride, 0xff);
+    const auto ink = [=](int x, int y) -> std::uint32_t
+    {
+        // Coordinates are specified on a 16x16 grid, independent of the display DPI.
+        const std::uint32_t accent = glyph == FileGlyph::Pdf ? 0xffad282e :
+            glyph == FileGlyph::Word ? 0xff23599b : glyph == FileGlyph::Sheet ? 0xff216e48 : 0xff475569;
+        if (x >= 1 && x <= 14 && y >= 7 && y <= 13)
+        {
+            constexpr std::array<std::array<int, 5>, 4> shapes{{
+                {{0b11011110101, 0b10110110100, 0b11010110110, 0b10010110100, 0b10011110100}}, // PDF
+                {{0b10001, 0b10001, 0b10101, 0b10101, 0b01010}}, // W
+                {{0b10001, 0b01010, 0b00100, 0b01010, 0b10001}}, // X
+                {{0b111111, 0b000000, 0b111111, 0b000000, 0b111100}}, // text lines
+            }};
+            const auto index = glyph == FileGlyph::Pdf ? 0u : glyph == FileGlyph::Word ? 1u :
+                glyph == FileGlyph::Sheet ? 2u : 3u;
+            const int width = index == 0 ? 11 : index == 3 ? 6 : 5;
+            const int column = x - (16 - width) / 2;
+            const int row = y - 8;
+            if (row >= 0 && row < 5 && column >= 0 && column < width &&
+                (shapes[index][row] & (1 << (width - column - 1))))
+                return 0xffffffff;
+            return accent;
+        }
+        if (x < 3 || x > 12 || y < 1 || y > 14 || (y < 4 && x > 9 + y - 1)) return 0;
+        if (x == 3 || x == 12 || y == 1 || y == 14 || (y <= 4 && x == 8 + y)) return 0xff7c8796;
+        return 0xffedf2f8;
+    };
+    for (int y = 0; y < size; ++y)
+        for (int x = 0; x < size; ++x)
+            if (const auto pixel = ink(x * 16 / size, y * 16 / size))
+            {
+                rgba[y * size + x] = pixel;
+                mask[y * stride + x / 8] &= static_cast<BYTE>(~(0x80 >> (x % 8)));
+            }
+    GdiObject monochrome(CreateBitmap(size, size, 1, 1, mask.data()));
+    if (!monochrome) return -1;
+    ICONINFO info{TRUE, 0, 0, static_cast<HBITMAP>(monochrome.Handle()), static_cast<HBITMAP>(color.Handle())};
+    const auto icon = CreateIconIndirect(&info);
+    if (!icon) return -1;
+    const auto result = ImageList_AddIcon(images, icon);
+    DestroyIcon(icon);
+    return result;
 }
 
 void PutExtractionIcon(HIMAGELIST images, int size, int state)
@@ -231,6 +324,13 @@ std::span<const RouteEntry> CExplorerPane::Routes()
 
 CExplorerPane::~CExplorerPane()
 {
+    if (m_documentWorker.joinable())
+    {
+        m_documentWorker.request_stop();
+        m_documentReady.notify_all();
+        CancelSynchronousIo(m_documentWorker.native_handle());
+        m_documentWorker.join();
+    }
     if (m_liveWorker.joinable())
     {
         m_liveWorker.request_stop();
@@ -310,6 +410,7 @@ bool CExplorerPane::Create(CWnd* parent, std::function<void(Action)> action)
         PutIcon(m_largeIcons, id, SHGSI_LARGEICON);
     }
     PutIcon(m_icons, SIID_IMAGEFILES, SHGSI_SMALLICON);
+    PutIcon(m_largeIcons, SIID_IMAGEFILES, SHGSI_LARGEICON);
     m_states = ImageList_Create(iconSize, iconSize, ILC_COLOR32 | ILC_MASK, 3, 0);
     for (int state = 0; state < 3; ++state) PutExtractionIcon(m_states, iconSize, state);
     TreeView_SetImageList(m_tree, m_icons, TVSIL_NORMAL);
@@ -420,9 +521,8 @@ void CExplorerPane::Activate(bool active)
     if (!active)
     {
         ::KillTimer(Handle(), GalleryTimer);
-        ::KillTimer(Handle(), ImagePreviewTimer);
+        ResetFilePreview();
         ::KillTimer(Handle(), LiveTimer);
-        m_peekImagePolls = 0;
         m_peekGraph.CancelQueuedThumbnails();
         return;
     }
@@ -461,10 +561,7 @@ void CExplorerPane::ResetInventory()
     ::KillTimer(Handle(), GalleryTimer);
     m_searchStack.clear();
     m_filterGraph = false;
-    m_showText = false;
-    m_peekImage.reset();
-    m_peekImagePolls = 0;
-    ::KillTimer(Handle(), ImagePreviewTimer);
+    ResetFilePreview();
     m_filteredGraph.clear();
     m_backup.clear();
     m_searching = m_peekDirty = m_searchDebounced = m_reviewing = m_editingAddress = false;
@@ -480,7 +577,9 @@ void CExplorerPane::ResetInventory()
     m_mainBack.clear();
     m_mainForward.clear();
     m_peekBack.clear();
-    if (m_largeIcons) ImageList_SetImageCount(m_largeIcons, 2);
+    if (m_largeIcons) ImageList_SetImageCount(m_largeIcons, 3);
+    m_largeFileIcons.clear();
+    m_largeDocumentGlyphs.fill(-1);
     m_galleryImages.clear();
     m_galleryRequests.clear();
     m_galleryOrder.clear();
@@ -596,11 +695,13 @@ void CExplorerPane::Layout()
     }
     LayoutPath(true, peekX, m_body.top, right);
     const bool canPreviewImage = !live && CanPreviewImage(m_peekFile);
-    const bool previewable = !live && (canPreviewImage || CanPreviewText(m_peekFile));
+    const bool canPreviewDocument = !live && CanPreviewDocument(m_peekFile);
+    const bool previewable = !live && (canPreviewImage || canPreviewDocument || CanPreviewText(m_peekFile));
     // A file-specific action belongs under the metadata, outside the navigation strip.
     place(control(PreviewFile), peekX + gap, bottom-row-gap, right-2*gap, row, right && previewable);
     SetWindowTextW(control(PreviewFile), (m_showText || m_peekImage) ? L"Metadata" :
-        m_peekImagePolls ? L"Cancel preview" : canPreviewImage ? L"Preview image" : L"Preview text");
+        (m_peekImagePolls || m_documentLoading) ? L"Cancel preview" : canPreviewImage ? L"Preview image" :
+        canPreviewDocument ? L"Preview document" : L"Preview text");
     const int peekY = m_body.top + row + gap;
     const int previewEnd = bottom - (previewable ? row + 2*gap : 0);
     const bool contents = live || (m_rightMode == 0 && !m_peekFile);
@@ -608,7 +709,7 @@ void CExplorerPane::Layout()
     const int metaHeight = contents ? ScaleForDpi(42) : previewEnd - peekY;
     m_imageArea = right && !live ? CRect(peekX + gap, peekY, width - gap, previewEnd) : CRect();
     place(m_peekText, peekX + gap, peekY, right - 2 * gap, metaHeight,
-        right != 0 && (live || (!structure && !m_showText && !m_peekImage && !m_peekImagePolls)));
+        right != 0 && (live || (!structure && !m_showText && !m_peekImage && !m_peekImagePolls && !m_documentLoading)));
     place(m_previewText, peekX + gap, peekY, right - 2 * gap, previewEnd - peekY, right != 0 && m_showText && !live);
     place(m_peek.window, peekX, peekY + metaHeight, right, bottom - peekY - metaHeight, right != 0 && contents);
     if (right && contents)
@@ -673,17 +774,24 @@ void CExplorerPane::OnPaint()
         {
             Gdiplus::Graphics graphics(static_cast<HDC>(dc));
             graphics.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBilinear);
-            const int side = std::min({m_imageArea.Width(), m_imageArea.Height(), ScaleForDpi(200)});
-            graphics.DrawImage(m_peekImage.get(), m_imageArea.left + (m_imageArea.Width() - side) / 2,
-                m_imageArea.top, side, side);
+            const auto width = m_peekImage->GetWidth(), height = m_peekImage->GetHeight();
+            if (width && height)
+            {
+                const auto scale = std::min(static_cast<double>(m_imageArea.Width()) / width,
+                    static_cast<double>(m_imageArea.Height()) / height);
+                const int w = std::max(1, static_cast<int>(width * scale));
+                const int h = std::max(1, static_cast<int>(height * scale));
+                graphics.DrawImage(m_peekImage.get(), m_imageArea.left + (m_imageArea.Width() - w) / 2,
+                    m_imageArea.top, w, h);
+            }
         }
-        else if (m_peekImagePolls)
+        else if (m_peekImagePolls || m_documentLoading)
         {
             auto label = m_imageArea;
             SetBkMode(static_cast<HDC>(dc), TRANSPARENT);
             SetTextColor(static_cast<HDC>(dc), DarkMode::Color(DarkMode::ColorRole::WindowText));
             const GdiObjectSelection font(static_cast<HDC>(dc), GetAppFont(Handle()));
-            DrawTextW(static_cast<HDC>(dc), L"Loading image preview…", -1, &label, DT_LEFT | DT_SINGLELINE);
+            DrawTextW(static_cast<HDC>(dc), L"Loading preview…", -1, &label, DT_LEFT | DT_SINGLELINE);
         }
     }
 }
@@ -829,17 +937,14 @@ void CExplorerPane::SetPeek(CItem* folder, CItem* file, bool remember)
         DisplayRows(m_peek);
     }
     m_peekFolder = folder;
-    if (file != m_peekFile)
-    {
-        m_showText = false;
-        m_peekImage.reset();
-        m_peekImagePolls = 0;
-        ::KillTimer(Handle(), ImagePreviewTimer);
-    }
+    const bool changed = file != m_peekFile;
+    if (changed) ResetFilePreview();
     m_peekFile = file;
     m_peekDirty = true;
     ShowPeekSummary();
-    Layout();
+    if (changed && m_active && COptions::ExplorerPeekVisible && (CanPreviewImage(file) || CanPreviewDocument(file)))
+        PreviewFileContents();
+    else Layout();
     ::SetTimer(Handle(), PeekTimer, 32, nullptr);
 }
 
@@ -857,7 +962,11 @@ void CExplorerPane::ShowPeekSummary()
     {
         summary = std::format(L"{}\r\n{} · {}\r\nModified {}\r\n\r\n{}", m_peekFile->GetName(),
             Category(*m_peekFile), FormatBytes(m_peekFile->GetSizeLogical()), Modified(*m_peekFile), m_peekFile->GetPath());
-        if (m_peekFile->GetAttributes() & FILE_ATTRIBUTE_OFFLINE) summary += L"\r\nOnline-only file";
+        if (m_peekFile->GetAttributes() & (FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN |
+            FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS))
+            summary += L"\r\nOnline-only file. Peek will not download it.";
+        else if (m_peekFile->GetExtension() == L".doc")
+            summary += L"\r\nWord preview is available for DOCX and DOCM.";
     }
     else if (m_peekFolder)
     {
@@ -879,13 +988,16 @@ void CExplorerPane::ShowPeekSummary()
 
 void CExplorerPane::PreviewFileContents()
 {
-    if (m_showText || m_peekImage || m_peekImagePolls)
+    if (m_showText || m_peekImage || m_peekImagePolls || m_documentLoading)
     {
-        m_showText = false;
-        m_peekImage.reset();
-        m_peekImagePolls = 0;
-        ::KillTimer(Handle(), ImagePreviewTimer);
+        ResetFilePreview();
+        ShowPeekSummary();
         Layout();
+        return;
+    }
+    if (CanPreviewDocument(m_peekFile))
+    {
+        StartDocumentPreview(m_peekFile->GetExtension() == L".pdf");
         return;
     }
     if (CanPreviewImage(m_peekFile))
@@ -911,19 +1023,132 @@ void CExplorerPane::PreviewFileContents()
         return;
     }
     std::wstring display = preview.truncated ? L"First 64 KiB\r\n\r\n" : L"";
-    for (size_t i = 0; i < preview.text.size(); ++i)
-    {
-        if (preview.text[i] == L'\n' && (i == 0 || preview.text[i - 1] != L'\r')) display += L'\r';
-        display += preview.text[i];
-    }
+    display += PreviewLineEndings(preview.text);
     SetWindowTextW(m_previewText, display.c_str());
     m_showText = true;
     Layout();
 }
 
+void CExplorerPane::ResetFilePreview()
+{
+    ++m_documentGeneration;
+    {
+        const std::scoped_lock lock(m_documentMutex);
+        m_documentPending.reset();
+        m_documentFinished.reset();
+    }
+    m_documentLoading = false;
+    m_showText = false;
+    m_peekImage.reset();
+    m_peekImagePolls = 0;
+    ::KillTimer(Handle(), ImagePreviewTimer);
+}
+
+void CExplorerPane::StartDocumentPreview(bool pdf)
+{
+    if (!m_documentWorker.joinable())
+        m_documentWorker = std::jthread([this](std::stop_token stop) { RunDocumentPreview(stop); });
+    {
+        const std::scoped_lock lock(m_documentMutex);
+        m_documentPending = DocumentPreviewJob{m_peekFile->GetPath(), pdf, ++m_documentGeneration};
+    }
+    m_documentLoading = true;
+    m_documentReady.notify_one();
+    ::SetTimer(Handle(), ImagePreviewTimer, 100, nullptr);
+    Layout();
+}
+
+void CExplorerPane::RunDocumentPreview(std::stop_token stop)
+{
+    namespace pdfTools = DriveToolkit::PdfTools;
+    while (!stop.stop_requested())
+    {
+        DocumentPreviewJob job;
+        {
+            std::unique_lock lock(m_documentMutex);
+            if (!m_documentReady.wait(lock, stop, [this] { return m_documentPending.has_value(); })) return;
+            job = std::move(*m_documentPending);
+            m_documentPending.reset();
+        }
+        DocumentPreviewResult result;
+        result.generation = job.generation;
+        try
+        {
+            const auto path = Finder::MakeLongPathCompatible(job.path);
+            WIN32_FILE_ATTRIBUTE_DATA info{};
+            constexpr DWORD skip = FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_OFFLINE |
+                FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
+            const auto deadline = GetTickCount64() + 8000;
+            const auto cancelled = [&] { return stop.stop_requested() || m_documentGeneration != job.generation ||
+                GetTickCount64() >= deadline; };
+            if (!cancelled() && GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &info) &&
+                !(info.dwFileAttributes & skip) && !info.nFileSizeHigh &&
+                info.nFileSizeLow <= (job.pdf ? 64u : 16u) * 1024u * 1024u)
+            {
+                if (job.pdf)
+                {
+                    const auto pages = pdfTools::RenderPreviewPages(path, 1, cancelled);
+                    if (!pages.empty() && !pages.front().empty() && !cancelled())
+                    {
+                        const auto& png = pages.front();
+                        CComPtr<IStream> stream;
+                        stream.Attach(SHCreateMemStream(png.data(), static_cast<UINT>(png.size())));
+                        if (stream)
+                        {
+                            const std::unique_ptr<Gdiplus::Bitmap> decoded(Gdiplus::Bitmap::FromStream(stream));
+                            if (decoded && decoded->GetLastStatus() == Gdiplus::Ok && decoded->GetWidth() && decoded->GetHeight() &&
+                                static_cast<std::uint64_t>(decoded->GetWidth()) * decoded->GetHeight() <= 16000000)
+                                result.image.reset(decoded->Clone(0, 0, static_cast<INT>(decoded->GetWidth()),
+                                    static_cast<INT>(decoded->GetHeight()), PixelFormat32bppARGB));
+                        }
+                    }
+                }
+                else
+                {
+                    const auto worker = pdfTools::ImageWorkerPath(DriveToolkit::Utilities::QpdfPath());
+                    if (pdfTools::Available(worker))
+                    {
+                        const auto bytes = pdfTools::Capture(worker, {L"--preview-word", path}, 64 * 1024, cancelled);
+                        if (!bytes.empty())
+                            result.text = Localization::ConvertToWideString(
+                                std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+                    }
+                }
+            }
+        }
+        catch (...) { result.image.reset(); result.text.clear(); }
+        if (!stop.stop_requested() && m_documentGeneration == job.generation)
+        {
+            const std::scoped_lock lock(m_documentMutex);
+            if (m_documentGeneration == job.generation) m_documentFinished = std::move(result);
+        }
+    }
+}
+
 void CExplorerPane::PollImagePreview()
 {
     ::KillTimer(Handle(), ImagePreviewTimer);
+    if (m_documentLoading)
+    {
+        std::optional<DocumentPreviewResult> result;
+        {
+            const std::scoped_lock lock(m_documentMutex);
+            if (m_documentFinished && m_documentFinished->generation == m_documentGeneration)
+                result = std::exchange(m_documentFinished, std::nullopt);
+        }
+        if (!result) { ::SetTimer(Handle(), ImagePreviewTimer, 100, nullptr); return; }
+        m_documentLoading = false;
+        m_peekImage = std::move(result->image);
+        if (!result->text.empty())
+        {
+            SetWindowTextW(m_previewText, PreviewLineEndings(result->text).c_str());
+            m_showText = true;
+        }
+        else if (!m_peekImage)
+            SetWindowTextW(m_peekText, L"Document preview unavailable. The file may be protected, unavailable locally, or too large to preview.");
+        Layout();
+        return;
+    }
     if (!CanPreviewImage(m_peekFile) || !m_peekImagePolls) return;
     m_peekImage = m_peekGraph.Thumbnail(m_peekFile->GetPath());
     if (m_peekImage) m_peekImagePolls = 0;
@@ -1394,6 +1619,69 @@ void CExplorerPane::LoadBasket()
     ShowSelection();
 }
 
+int CExplorerPane::FileIcon(std::wstring_view name, bool large) const
+{
+    const auto images = large ? m_largeIcons : m_icons;
+    auto& icons = large ? m_largeFileIcons : m_fileIcons;
+    auto& documentGlyphs = large ? m_largeDocumentGlyphs : m_documentGlyphs;
+    const auto dot = name.rfind(L'.');
+    if (!images || dot == name.npos || dot + 1 == name.size() || name.size() - dot > 24) return 1;
+    auto extension = std::wstring(name.substr(dot));
+    for (auto& c : std::span<wchar_t>(extension.data() + 1, extension.size() - 1))
+    {
+        if (c >= L'A' && c <= L'Z') c += L'a' - L'A';
+        if (!((c >= L'a' && c <= L'z') || (c >= L'0' && c <= L'9') || c == L'+' || c == L'-' || c == L'_'))
+            return 1;
+    }
+    if (const auto found = icons.find(extension); found != icons.end()) return found->second;
+
+    const auto glyph = GlyphFor(extension);
+    const auto slot = [glyph] { return glyph == FileGlyph::Image ? 2 : 1; };
+    const bool common = glyph != FileGlyph::None;
+    // Cap arbitrary associations without starving standard document formats.
+    if (!common && icons.size() >= (large ? 32u : 128u)) return slot();
+
+    // Resolve extension only: never hand a source path to a shell icon or thumbnail handler.
+    constexpr UINT flags = SHGFI_USEFILEATTRIBUTES | SHGFI_SYSICONINDEX;
+    static const auto genericIndices = []
+    {
+        SHFILEINFOW unknown{};
+        const int unregistered = SHGetFileInfoW(L"File.drivetoolkit-no-association", FILE_ATTRIBUTE_NORMAL,
+            &unknown, sizeof(unknown), flags | SHGFI_SMALLICON) ? unknown.iIcon : -1;
+        const auto stockIndex = [](SHSTOCKICONID kind)
+        {
+            SHSTOCKICONINFO stock{ sizeof(stock) };
+            return SUCCEEDED(SHGetStockIconInfo(kind, SHGSI_SYSICONINDEX | SHGSI_SMALLICON, &stock)) ? stock.iSysImageIndex : -1;
+        };
+        return std::array{unregistered, stockIndex(SIID_DOCNOASSOC), stockIndex(SIID_DOCASSOC)};
+    }();
+    SHFILEINFOW associated{};
+    const auto nameForShell = L"File" + extension;
+    const auto shellList = reinterpret_cast<HIMAGELIST>(SHGetFileInfoW(nameForShell.c_str(), FILE_ATTRIBUTE_NORMAL,
+        &associated, sizeof(associated), flags | (large ? SHGFI_LARGEICON : SHGFI_SMALLICON)));
+    int icon = -1;
+    if (shellList && !std::ranges::contains(genericIndices, associated.iIcon))
+        if (const auto native = ImageList_GetIcon(shellList, associated.iIcon, ILD_TRANSPARENT))
+        {
+            icon = ImageList_AddIcon(images, native);
+            DestroyIcon(native);
+        }
+    if (icon < 0 && common && glyph != FileGlyph::Image)
+    {
+        const auto index = static_cast<size_t>(glyph) - 1;
+        if (documentGlyphs[index] < 0)
+        {
+            int width = 0, height = 0;
+            if (ImageList_GetIconSize(images, &width, &height) && width == height && width > 0)
+                documentGlyphs[index] = PutDocumentGlyph(images, width, glyph);
+        }
+        icon = documentGlyphs[index];
+    }
+    if (icon < 0) icon = slot();
+    icons.emplace(std::move(extension), icon);
+    return icon;
+}
+
 void CExplorerPane::PopulatePreview(HWND tree, const std::vector<std::filesystem::path>& paths, const wchar_t* emptyText,
     std::map<HTREEITEM,std::wstring>* details, const std::vector<std::uint64_t>* sizes) const
 {
@@ -1435,9 +1723,7 @@ void CExplorerPane::PopulatePreview(HWND tree, const std::vector<std::filesystem
             if (key == path && path.has_filename())
             {
                 const auto ext = part.extension().wstring();
-                const bool photo = std::ranges::any_of(std::array{L".jpg",L".jpeg",L".png",L".webp",L".heic",L".gif",L".bmp",L".tif"},
-                    [&](const auto* value) { return _wcsicmp(ext.c_str(),value) == 0; });
-                const auto file = insert(nodes[parent].node,part.native(),photo ? 2 : 1);
+                const auto file = insert(nodes[parent].node,part.native(),FileIcon(part.native()));
                 if (details)
                 {
                     auto type = ext.empty() ? std::wstring(L"File") : ext.substr(1);
@@ -1615,8 +1901,9 @@ void CExplorerPane::ToggleCheck(FileList& list, int index)
 
 int CExplorerPane::GalleryImage(const CItem& item)
 {
-    const int generic = IsFolder(&item) ? 0 : 1;
-    if (generic == 0 || !CFolderGraph::IsPicture(item) ||
+    if (IsFolder(&item)) return 0;
+    const auto generic = FileIcon(item.GetNameView(), true);
+    if (!CFolderGraph::IsPicture(item) ||
         !item.SupportsFilesystemApis() || (item.GetAttributes() & (FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_REPARSE_POINT)))
         return generic;
     const auto path = item.GetPath();
@@ -1945,7 +2232,7 @@ MessageResult CExplorerPane::OnNotify(WPARAM wParam, LPARAM lParam)
             cell.stateMask = LVIS_STATEIMAGEMASK;
             cell.state = item.IsTypeOrFlag(IT_MYCOMPUTER) ? 0 : INDEXTOSTATEIMAGEMASK(m_graph.ExtractionState(item));
         }
-        if (cell.mask & LVIF_IMAGE) cell.iImage = window == m_gallery ? GalleryImage(item) : IsFolder(&item) ? 0 : 1;
+        if (cell.mask & LVIF_IMAGE) cell.iImage = window == m_gallery ? GalleryImage(item) : IsFolder(&item) ? 0 : FileIcon(item.GetNameView());
         if ((cell.mask & LVIF_TEXT) && cell.pszText && cell.cchTextMax > 0)
         {
             std::wstring value;
@@ -2330,7 +2617,7 @@ MessageResult CExplorerPane::LiveNotify(const NMHDR* info, LPARAM lParam)
         if (cell.iItem < 0 || static_cast<size_t>(cell.iItem) >= rows.size()) return 0;
         const auto& item = rows[cell.iItem];
         if (cell.mask & LVIF_STATE) { cell.stateMask = LVIS_STATEIMAGEMASK; cell.state = 0; }
-        if (cell.mask & LVIF_IMAGE) cell.iImage = item.folder ? 0 : 1;
+        if (cell.mask & LVIF_IMAGE) cell.iImage = item.folder ? 0 : FileIcon(item.name);
         if ((cell.mask & LVIF_TEXT) && cell.pszText && cell.cchTextMax > 0)
         {
             std::wstring value;

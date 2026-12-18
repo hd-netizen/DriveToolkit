@@ -38,7 +38,15 @@ LastComparisonBaseline=$baseline
     }
     $nested = Join-Path $source 'Project\Archive'
     New-Item -ItemType Directory -Path $nested -Force | Out-Null
-    [IO.File]::WriteAllBytes((Join-Path $nested 'Records.pdf'), [byte[]]::new(2MB))
+    python (Join-Path $PSScriptRoot 'Make-UtilityPdf.py') (Join-Path $nested 'Records.pdf')
+    if ($LASTEXITCODE -ne 0) { throw 'Could not prepare PDF preview fixture.' }
+    $word = [IO.Compression.ZipFile]::Open((Join-Path $nested 'Peek-Word.docx'), [IO.Compression.ZipArchiveMode]::Create)
+    try {
+        $writer = [IO.StreamWriter]::new($word.CreateEntry('word/document.xml').Open())
+        try {
+            $writer.Write('<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Word preview fixture</w:t></w:r></w:p></w:body></w:document>')
+        } finally { $writer.Dispose() }
+    } finally { $word.Dispose() }
     $deep = Join-Path $source ('Project\Archive\' + ('Level\' * 14) + '日本語-é-資料')
     New-Item -ItemType Directory -Path $deep -Force | Out-Null
     New-Item -ItemType Directory -Path (Join-Path $source 'Empty folder') | Out-Null
@@ -57,6 +65,8 @@ LastComparisonBaseline=$baseline
         [IO.File]::WriteAllBytes((Join-Path $large ('Entry-{0:D4}.dat' -f $n)), [byte[]]::new(0))
     }
     [IO.File]::WriteAllBytes((Join-Path $large 'Entry-0001.dat'), [byte[]]::new(2MB))
+    [IO.File]::WriteAllText((Join-Path $nested 'Lone-photo.jpg'), 'synthetic photo')
+    [IO.File]::WriteAllText((Join-Path $nested 'Lone-photo.jpg.xmp'), 'synthetic companion')
     $snapshot = Join-Path $fixture 'saved-inventory.tsv'
     $snapshotJob = Start-Process -FilePath $app -ArgumentList ('/saveto "{0}" "{1}"' -f $snapshot, $source) -PassThru
     if (!$snapshotJob.WaitForExit(60000)) { $snapshotJob.Kill(); throw 'Snapshot save timed out.' }
@@ -290,7 +300,7 @@ public static class WorkspaceUi {
     $review = [WorkspaceUi]::GetDlgItem($explorer, 33222)
     if (![WorkspaceUi]::IsWindowVisible($review) -or [WorkspaceUi]::IsWindowVisible($selectionMenu) -or [WorkspaceUi]::IsWindowVisible($copySelected)) { throw 'Unexpected filing list actions.' }
     Save-WorkspacePreview 'explorer-details.png'
-    # PDF comparison and sampling share one control. PDF state must not disable Audit.
+    # The Audit tab now opens the photo workspace directly, with one sampling setting.
     $sharedAction = [WorkspaceUi]::GetDlgItem($window,33023)
     [void][WorkspaceUi]::PostMessage($window,0x0111,[IntPtr]33504,[IntPtr]::Zero)
     Wait-For { [WorkspaceUi]::IsWindowVisible([WorkspaceUi]::GetDlgItem($window,33501)) }
@@ -302,42 +312,38 @@ public static class WorkspaceUi {
     Wait-For { [WorkspaceUi]::IsWindowVisible([WorkspaceUi]::GetDlgItem($window,33004)) }
     $photos = [WorkspaceUi]::GetDlgItem($window, 33004)
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33004, $photos)
-    Wait-For { [WorkspaceUi]::IsWindowVisible([WorkspaceUi]::GetDlgItem($window,33023)) -and ![WorkspaceUi]::IsWindowVisible($folderMap) }
-    foreach ($id in 33191,33192) {
-        $pane = [WorkspaceUi]::GetDlgItem($window,$id)
-        Wait-For { [WorkspaceUi]::IsWindowVisible($pane) -and [int][WorkspaceUi]::Message($pane,0x1105,[IntPtr]::Zero,[IntPtr]::Zero) -gt 1 }
-    }
-    if (![WorkspaceUi]::IsWindowEnabled($sharedAction) -or (Get-ControlText $sharedAction) -ne 'Sampling…') {
-        throw 'Audit inherited a disabled PDF comparison control.'
-    }
+    $selectionRate = [WorkspaceUi]::GetDlgItem($window,33015)
+    $advanced = [WorkspaceUi]::GetDlgItem($window,33016)
     $populationPane = [WorkspaceUi]::GetDlgItem($window,33191)
-    if ([int][WorkspaceUi]::Message($populationPane,0x1105,[IntPtr]::Zero,[IntPtr]::Zero) -gt 1200) {
-        throw 'Audit must bound the native population preview independently of the full plan.'
+    $samplePane = [WorkspaceUi]::GetDlgItem($window,33192)
+    Wait-For {
+        [WorkspaceUi]::IsWindowVisible($folderMap) -and ![WorkspaceUi]::IsWindowVisible($populationPane) -and
+        [WorkspaceUi]::IsWindowVisible($selectionRate) -and (Get-ControlText $selectionRate) -eq 'Selection: 20%' -and
+        [WorkspaceUi]::IsWindowVisible($advanced) -and (Get-ControlText $advanced) -eq 'Advanced settings…' -and
+        [WorkspaceUi]::IsWindowEnabled($sharedAction) -and (Get-ControlText $sharedAction) -eq 'Preview sample'
     }
-    [void][WorkspaceUi]::PostMessage($window,0x0111,[IntPtr]33023,$sharedAction)
+    Save-WorkspacePreview 'audit.png'
+    Save-WorkspacePreview 'photo-selection.png'
+    [void][WorkspaceUi]::PostMessage($window,0x0111,[IntPtr]33015,$selectionRate)
     Wait-For {
         $dialog = [WorkspaceUi]::GetLastActivePopup($window)
-        $dialog -ne $window -and [WorkspaceUi]::IsWindowVisible([WorkspaceUi]::GetDlgItem($dialog,3909))
+        $dialog -ne $window -and [WorkspaceUi]::IsWindowVisible([WorkspaceUi]::GetDlgItem($dialog,1206))
     }
     $auditDialog = [WorkspaceUi]::GetLastActivePopup($window)
     $amount = [WorkspaceUi]::GetDlgItem($auditDialog,1206)
-    $method = [WorkspaceUi]::GetDlgItem($auditDialog,1237)
-    if ((Get-ControlText $amount) -ne '20' -or [int][WorkspaceUi]::Message($amount,0x0146,[IntPtr]::Zero,[IntPtr]::Zero) -lt 5) {
-        throw 'Percentage sampling default or presets are missing.'
+    if ((Get-ControlText $amount) -ne '20' -or [WorkspaceUi]::GetDlgItem($auditDialog,1237) -ne [IntPtr]::Zero) {
+        throw 'Photo Audit must present only the selection percentage.'
     }
-    [void][WorkspaceUi]::Message($method,0x014e,[IntPtr]1,[IntPtr]::Zero)
-    [void][WorkspaceUi]::Message($auditDialog,0x0111,[IntPtr](1237 + 65536),$method)
-    if ((Get-ControlText $amount) -ne '1000' -or (Get-ControlText ([WorkspaceUi]::GetDlgItem($auditDialog,3909))) -notmatch '100') {
-        throw 'Fixed-count sampling did not update its default and range.'
+    [void][WorkspaceUi]::SetText($amount,0x000C,[IntPtr]::Zero,'1')
+    [void][WorkspaceUi]::PostMessage($auditDialog,0x0111,[IntPtr]1,[IntPtr]::Zero)
+    Wait-For { ![WorkspaceUi]::IsWindowVisible($auditDialog) -and (Get-ControlText $selectionRate) -eq 'Selection: 1%' }
+    [void][WorkspaceUi]::PostMessage($window,0x0111,[IntPtr]33023,$sharedAction)
+    # Two one-photo folders: one root photo, plus the nested photo and XMP companion.
+    foreach ($auditPane in @($populationPane, $samplePane)) {
+        Wait-For { [WorkspaceUi]::IsWindowVisible($auditPane) -and
+            ![WorkspaceUi]::IsWindowVisible($folderMap) -and
+            [int][WorkspaceUi]::Message($auditPane,0x1105,[IntPtr]::Zero,[IntPtr]::Zero) -eq 5 }
     }
-    [void][WorkspaceUi]::PostMessage($auditDialog,0x0111,[IntPtr]2,[IntPtr]::Zero)
-    Wait-For { ![WorkspaceUi]::IsWindowVisible($auditDialog) }
-    Save-WorkspacePreview 'audit.png'
-    [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33011, [WorkspaceUi]::GetDlgItem($window,33011))
-    Wait-For { [WorkspaceUi]::IsWindowVisible($folderMap) }
-    Save-WorkspacePreview 'photo-selection.png'
-    [void][WorkspaceUi]::PostMessage($window,0x0111,[IntPtr]33023,[WorkspaceUi]::GetDlgItem($window,33023))
-    Wait-For { [WorkspaceUi]::IsWindowVisible($pane) -and ![WorkspaceUi]::IsWindowVisible($folderMap) -and [int][WorkspaceUi]::Message($pane,0x1105,[IntPtr]::Zero,[IntPtr]::Zero) -eq 1 }
     Start-Sleep -Milliseconds 500
     Save-WorkspacePreview 'photo-comparison.png'
     [void][WorkspaceUi]::PostMessage($window, 0x0111, [IntPtr]33001, [IntPtr]::Zero)
@@ -428,6 +434,11 @@ public static class WorkspaceUi {
     $sourceTree = [WorkspaceUi]::GetDlgItem($window,33193)
     if (![WorkspaceUi]::IsWindowVisible($sourceTree) -or [int][WorkspaceUi]::Message($sourceTree,0x1105,[IntPtr]::Zero,[IntPtr]::Zero) -lt 2050) { throw 'Source preview missing.' }
     foreach ($id in 33530,33531) { if (![WorkspaceUi]::IsWindowVisible([WorkspaceUi]::GetDlgItem($window,$id))) { throw 'Preview depth control missing.' } }
+    $flatten = [WorkspaceUi]::GetDlgItem($window,33017)
+    if (![WorkspaceUi]::IsWindowVisible($flatten) -or ![WorkspaceUi]::IsWindowEnabled($flatten) -or
+        (Get-ControlText $flatten) -notmatch '^Flatten folders: Off') { throw 'Copy must show a separate flattening control defaulting to Off.' }
+    if (![WorkspaceUi]::IsWindowVisible([WorkspaceUi]::GetDlgItem($window,33022)) -or
+        ![WorkspaceUi]::IsWindowVisible([WorkspaceUi]::GetDlgItem($window,33015))) { throw 'Copy destination layout controls missing.' }
     Save-WorkspacePreview 'copy-filing-list.png'
     $runCopy = [WorkspaceUi]::GetDlgItem($window,33020)
     Wait-For { [WorkspaceUi]::IsWindowEnabled($runCopy) }
@@ -501,15 +512,28 @@ public static class WorkspaceUi {
     $textPreview = [WorkspaceUi]::FindWindowEx($explorer, $search, 'Edit', $null)
     if (!(Get-ControlText $textPreview).StartsWith('First 64 KiB')) { throw 'The bounded text preview did not load.' }
     for ($index = 0; $index -lt 2; $index++) { Send-ListKey $details 0x28 }
-    Wait-For { [WorkspaceUi]::IsWindowVisible($previewFile) -and (Get-ControlText $previewFile) -eq 'Preview image' }
-    [void][WorkspaceUi]::PostMessage($explorer, 0x0111, [IntPtr]33228, $previewFile)
-    Wait-For { (Get-ControlText $previewFile) -eq 'Metadata' }
+    Wait-For { [WorkspaceUi]::IsWindowVisible($previewFile) -and (Get-ControlText $previewFile) -eq 'Metadata' }
     Save-WorkspacePreview 'explorer-image-peek.png'
+    if (Test-Path -LiteralPath (Join-Path $fixture 'tools/pdf-images/pdf-images.exe')) {
+        Set-ExplorerCombo $scope 33206 1
+        foreach ($item in @('Records.pdf', 'Peek-Word.docx')) {
+            [void][WorkspaceUi]::SetText($search, 0x000C, [IntPtr]::Zero, '')
+            Wait-For { (Get-RowCount $details) -gt 1 }
+            [void][WorkspaceUi]::SetText($search, 0x000C, [IntPtr]::Zero, $item)
+            Wait-For { (Get-RowCount $details) -eq 1 }
+            Click-ExplorerRow ([int](52 * $dpi / 96)) $rowY
+            Wait-For {
+                (Get-ControlText $previewFile) -eq 'Metadata' -and
+                ($(if ($item -eq 'Peek-Word.docx') { ([WorkspaceUi]::IsWindowVisible($textPreview) -and
+                    (Get-ControlText $textPreview) -match 'Word preview fixture') } else { ![WorkspaceUi]::IsWindowVisible($textPreview) }))
+            }
+        }
+    }
     if ([WorkspaceUi]::IsWindowEnabled($exportList)) { throw 'Opening previews changed the extraction selection.' }
-    Write-Host 'Folder Peek loaded bounded text and image previews without changing selection.'
+    Write-Host 'Folder Peek loaded the explicit text preview and automatic file previews without changing selection.'
     $process.Refresh()
     $metrics.observed_peak_working_set_bytes = $process.PeakWorkingSet64
-    $metrics.inventory_files = 2056
+    $metrics.inventory_files = @($inventory | Where-Object Type -eq F).Count
     $metrics.dpi = [WorkspaceUi]::GetDpiForWindow($window)
     if ($PreviewDirectory) {
         $metrics | ConvertTo-Json | Set-Content -Encoding utf8 -LiteralPath (Join-Path $PreviewDirectory 'explorer-metrics.json')

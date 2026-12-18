@@ -5,8 +5,10 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cwctype>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <random>
 #include <span>
 #include <string>
@@ -139,6 +141,79 @@ inline std::vector<size_t> PhotoSample(size_t count, unsigned percentage, std::u
 inline size_t AuditPercentage(size_t count, unsigned percentage)
 {
     return count / 100 * percentage + ((count % 100) * percentage + 50) / 100;
+}
+
+enum class PhotoAuditKind { Other, Photo, Companion };
+
+inline std::wstring FoldPhotoAuditName(std::wstring_view name)
+{
+    std::wstring folded(name);
+    for (auto& ch : folded) ch = static_cast<wchar_t>(std::towlower(ch));
+    return folded;
+}
+
+inline PhotoAuditKind ClassifyPhotoAuditFile(std::wstring_view name)
+{
+    const auto dot = name.find_last_of(L'.');
+    if (dot == name.npos || dot == 0) return PhotoAuditKind::Other;
+    const auto ext = FoldPhotoAuditName(name.substr(dot));
+    constexpr std::wstring_view photos[]{L".jpg", L".jpeg", L".png", L".gif", L".bmp", L".tif", L".tiff",
+        L".webp", L".heic", L".heif", L".avif", L".svg", L".dng", L".raw", L".cr2", L".cr3", L".nef",
+        L".arw", L".raf", L".orf", L".rw2"};
+    constexpr std::wstring_view companions[]{L".xmp", L".aae", L".mov"};
+    if (std::ranges::find(photos, ext) != std::ranges::end(photos)) return PhotoAuditKind::Photo;
+    if (std::ranges::find(companions, ext) != std::ranges::end(companions)) return PhotoAuditKind::Companion;
+    return PhotoAuditKind::Other;
+}
+
+struct PhotoAuditFile
+{
+    std::wstring name;
+    PhotoAuditKind kind;
+    bool inScope;
+};
+
+// A same-folder, case-insensitive stem is the only automatic grouping key.
+// Sidecars never create groups. A checked image can bring its companions in.
+inline std::vector<std::vector<size_t>> GroupPhotoAuditFiles(std::span<const PhotoAuditFile> files, bool keepTogether)
+{
+    std::vector<std::vector<size_t>> groups;
+    std::map<std::wstring, size_t> anchors;
+    for (size_t i = 0; i < files.size(); ++i)
+    {
+        const auto& file = files[i];
+        if (file.kind != PhotoAuditKind::Photo || !file.inScope) continue;
+        if (!keepTogether) { groups.push_back({i}); continue; }
+        const auto stem = FoldPhotoAuditName(std::wstring_view(file.name).substr(0, file.name.find_last_of(L'.')));
+        if (anchors.try_emplace(stem, groups.size()).second) groups.push_back({i});
+    }
+    if (keepTogether)
+        for (size_t i = 0; i < files.size(); ++i)
+        {
+            const auto& file = files[i];
+            if (file.kind == PhotoAuditKind::Other) continue;
+            const auto stem = FoldPhotoAuditName(std::wstring_view(file.name).substr(0, file.name.find_last_of(L'.')));
+            auto group = anchors.find(stem);
+            // Recognize conventional extension-preserving sidecars, e.g. photo.jpg.xmp.
+            if (group == anchors.end() && file.kind == PhotoAuditKind::Companion && ClassifyPhotoAuditFile(stem) == PhotoAuditKind::Photo)
+                group = anchors.find(stem.substr(0, stem.find_last_of(L'.')));
+            if (group != anchors.end() && groups[group->second].front() != i) groups[group->second].push_back(i);
+        }
+    return groups;
+}
+
+inline std::vector<size_t> SelectPhotoAuditGroups(const std::vector<bool>& always, unsigned percentage, std::string_view scope)
+{
+    std::vector<size_t> result, eligible;
+    for (size_t i = 0; i < always.size(); ++i)
+        (always[i] ? result : eligible).push_back(i);
+    const auto target = percentage == 0 || always.empty() ? size_t{0} :
+        std::max(size_t{1}, AuditPercentage(always.size(), std::min(percentage, 100u)));
+    if (target > result.size())
+        for (const auto index : RandomSample(eligible.size(), target - result.size(), 0, scope))
+            result.push_back(eligible[index]);
+    std::ranges::sort(result);
+    return result;
 }
 
 inline std::vector<size_t> SystematicSample(size_t count, size_t selected, std::uint64_t seed)

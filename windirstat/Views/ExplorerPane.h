@@ -87,6 +87,8 @@ private:
     HWND m_peekAddress = nullptr, m_peekText = nullptr, m_peekMode = nullptr, m_summary = nullptr, m_matches = nullptr;
     HWND m_gallery = nullptr, m_view = nullptr, m_previewText = nullptr;
     HIMAGELIST m_icons = nullptr, m_states = nullptr, m_largeIcons = nullptr;
+    mutable std::unordered_map<std::wstring, int> m_fileIcons, m_largeFileIcons;
+    mutable std::array<int, 4> m_documentGlyphs{-1, -1, -1, -1}, m_largeDocumentGlyphs{-1, -1, -1, -1};
     FileList m_main, m_peek;
     CItem* m_root = nullptr;
     HWND m_checkedTree = nullptr;
@@ -114,6 +116,20 @@ private:
     bool m_filterGraph = false, m_showText = false;
     std::shared_ptr<Gdiplus::Bitmap> m_peekImage;
     int m_peekImagePolls = 0;
+    struct DocumentPreviewJob { std::wstring path; bool pdf; std::uint64_t generation; };
+    struct DocumentPreviewResult
+    {
+        std::shared_ptr<Gdiplus::Bitmap> image;
+        std::wstring text;
+        std::uint64_t generation = 0;
+    };
+    std::atomic<std::uint64_t> m_documentGeneration{};
+    std::mutex m_documentMutex;
+    std::condition_variable_any m_documentReady;
+    std::optional<DocumentPreviewJob> m_documentPending;
+    std::optional<DocumentPreviewResult> m_documentFinished;
+    std::jthread m_documentWorker;
+    bool m_documentLoading = false;
     CRect m_imageArea;
     Filters m_filter;
     bool m_active = false, m_pinned = false, m_syncing = false, m_peekDirty = false, m_searching = false;
@@ -134,6 +150,9 @@ private:
     void ShowPeekSummary();
     void PreviewFileContents();
     void PollImagePreview();
+    void StartDocumentPreview(bool pdf);
+    void RunDocumentPreview(std::stop_token stop);
+    void ResetFilePreview();
     void StartSearch();
     void SearchBatch();
     bool Matches(const CItem& item) const;
@@ -154,6 +173,7 @@ private:
     void PopulateTree(HTREEITEM parent);
     void SyncTree();
     void ToggleCheck(FileList& list, int index);
+    int FileIcon(std::wstring_view name, bool large = false) const;
     int GalleryImage(const CItem& item);
     CItem* Focused(HWND window, const FileList& list) const;
     void OnSize(UINT, int, int);

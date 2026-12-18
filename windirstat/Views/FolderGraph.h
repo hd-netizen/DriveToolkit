@@ -15,12 +15,6 @@ public:
     void InvalidateInventory() { m_contents.clear(); m_outline.clear(); }
     void SetAnalysis(bool enabled);
     void SetPhotoMode(bool photos);
-    void TogglePreview();
-    bool IsPreviewEnabled() const { return m_preview; }
-    void ToggleExtraLayer();
-    const auto& Rates() const { return m_rates; }
-    const auto& ExtraLayers() const { return m_extraLayers; }
-    std::vector<const CItem*> AuditImages(const CItem& folder, unsigned percentage) const;
     void SetAuditSelectionOnly(bool value) { m_auditSelectionOnly = value; InvalidateInventory(); }
     bool IsAuditSelectionOnly() const { return m_auditSelectionOnly; }
     bool IncludesInAudit(const CItem& item) const
@@ -59,6 +53,7 @@ private:
         int parent = -1;
         double level = 0, last = -1;
         CRect box;
+        int center = 0, space = 0;
         bool expandable = false;
         bool compact = false;
     };
@@ -91,7 +86,6 @@ private:
         COLORREF color = 0;
         std::uint64_t size = 0;
         bool dummy = false;
-        int sampleLayer = 0;
     };
     std::wstring m_scope;
     CFolderGraph* m_sharedExtraction = nullptr;
@@ -118,8 +112,6 @@ private:
         COLORREF color = 0;
     };
     std::unordered_map<const CItem*, FolderContents> m_contents;
-    std::unordered_set<std::wstring> m_extraLayers;
-    std::unordered_map<int, unsigned> m_rates;
     std::wstring m_dragPath, m_notePath;
     CEdit m_noteEdit;
     CPoint m_dragStart, m_dragOrigin;
@@ -127,11 +119,11 @@ private:
     bool m_fit = true, m_showAll = false;
     double m_fitX = 0, m_fitY = 0;
     int m_panX = 0;
-    bool m_photoMode = false, m_preview = false, m_auditSelectionOnly = false;
+    bool m_photoMode = false, m_auditSelectionOnly = false;
     int m_layers = 1;
     int m_panY = 0;
 
-    int AddBranch(const CItem& item, int parent, int column, int& row, int sampleLayer = 0);
+    int AddBranch(const CItem& item, int parent, int column, int& row);
     void OnPaint();
     bool OnEraseBkgnd(CDC*) { return true; }
     void OnLButtonDown(UINT keys, CPoint pt);

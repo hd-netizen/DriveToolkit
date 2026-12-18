@@ -8,6 +8,8 @@ import struct
 import shutil
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
+import zipfile
 import pymupdf as pdf
 
 
@@ -336,6 +338,58 @@ def preview_pages(source, count, output):
         output.flush()
 
 
+def preview_word(source, output):
+    # Read only the bounded main document part. Never resolve relationships,
+    # run macros, extract archive paths, or fetch external content.
+    max_xml = 2 * 1024 * 1024
+    with zipfile.ZipFile(source) as archive:
+        info = archive.getinfo('word/document.xml')
+        if info.file_size > max_xml:
+            raise ValueError('Word preview exceeds the size limit')
+        with archive.open(info) as stream:
+            data = stream.read(max_xml + 1)
+    # OOXML supports UTF-8. Reject other encodings and XML DTD/entities
+    # rather than allowing entity expansion in a preview parser.
+    xml = data.decode('utf-8-sig')
+    if len(data) > max_xml or '\0' in xml or '<!DOCTYPE' in xml or '<!ENTITY' in xml:
+        raise ValueError('Unsupported document XML')
+    root = ET.fromstring(xml)
+    namespaces = ('http://schemas.openxmlformats.org/wordprocessingml/2006/main',
+                  'http://purl.oclc.org/ooxml/wordprocessingml/main')
+    if not any(root.tag == f'{{{ns}}}document' for ns in namespaces):
+        raise ValueError('Invalid Word document')
+    ns = root.tag.split('}')[0] + '}'
+    body = root.find(ns + 'body')
+    paragraphs = []
+    total = 0
+    truncated = False
+    if body is not None:
+        for paragraph in body.iter(ns + 'p'):
+            parts = []
+            for run in paragraph.iter():
+                if run.tag == ns + 't':
+                    parts.append(run.text or '')
+                elif run.tag == ns + 'tab':
+                    parts.append('    ')
+                elif run.tag in (ns + 'br', ns + 'cr'):
+                    parts.append('\n')
+            text = ''.join(parts)
+            if not text:
+                continue
+            remaining = 12000 - total
+            if len(text) > remaining or len(paragraphs) >= 100:
+                if len(paragraphs) < 100:
+                    paragraphs.append(text[:remaining])
+                truncated = True
+                break
+            total += len(text)
+            paragraphs.append(text)
+    heading = 'Word preview · document text\n\n'
+    contents = '\n\n'.join(paragraphs) or 'No readable body text.'
+    suffix = '\n\n[Preview limited to the first 100 paragraphs or 12,000 characters.]' if truncated else ''
+    output.write((heading + contents + suffix).encode('utf-8'))
+
+
 def main():
     parser = argparse.ArgumentParser()
     modes = parser.add_mutually_exclusive_group(required=True)
@@ -343,6 +397,7 @@ def main():
     parser.add_argument('--image-dpi', type=int, choices=range(48, 1201), default=250)
     parser.add_argument('--target-bytes', type=int, default=0)
     modes.add_argument('--repair-layer-references', action='store_true')
+    modes.add_argument('--preview-word',action='store_true')
     modes.add_argument('--preview-pages',type=int,choices=range(1,11))
     modes.add_argument('--raster-pages',type=int,choices=range(36,601))
     parser.add_argument('--raster-quality',type=int,choices=range(1,101),default=90)
@@ -352,6 +407,8 @@ def main():
     args = parser.parse_args()
     if args.repair_layer_references:
         repair_layer_references(args.source, sys.stdout.buffer)
+    elif args.preview_word:
+        preview_word(args.source, sys.stdout.buffer)
     elif args.preview_pages:
         preview_pages(args.source,args.preview_pages,sys.stdout.buffer)
     elif args.raster_pages:

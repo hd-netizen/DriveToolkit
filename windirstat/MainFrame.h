@@ -272,7 +272,7 @@ public:
     void OnPdfSettingsChanged(UINT);
     void PaintPdf(HDC dc, const CRect& bounds);
     CWorkspaceButton m_scanButton, m_exportButton, m_extraButton, m_copyButton, m_importButton, m_advancedButton, m_layoutButton,
-        m_folderOptions, m_expandLayer, m_collapseLayer, m_fitGraph, m_quickButton;
+        m_folderOptions, m_flattenButton, m_fitGraph, m_quickButton;
     CFolderGraph m_folderGraph;
     CExplorerPane m_explorer{m_folderGraph};
     bool m_explorerDetails = false;
@@ -285,6 +285,7 @@ public:
     void RunTransfer(bool verifyOnly = false, const std::wstring& resumeJob = {});
     void ExportPhotoFilingList(bool preview = false);
     void RunGeneralAudit();
+    void OpenPhotoAudit();
     void RunSnapshotComparison();
     void LoadExplorerBackupStatus(const std::wstring& report);
     void RememberFilingList(const std::wstring& root, const std::wstring& path);
@@ -307,7 +308,8 @@ public:
     void SaveSample();
     void CompareSample(std::vector<std::filesystem::path>& before, std::vector<std::filesystem::path>& after,
         uint64_t sourceBytes, uint64_t sampledBytes, std::optional<std::uint64_t> population = {}, std::optional<std::uint64_t> selected = {});
-    bool m_photoWorkspace = false;
+    unsigned m_photoAuditPercent = 20;
+    bool m_photoKeepCompanions = true, m_photoKeepSingletons = true;
     unsigned m_flattenThreshold = 0;
     bool m_adoptFilingLayout = true;
     void RefreshCopyPreview();
@@ -558,7 +560,7 @@ inline std::span<const RouteEntry> CMainFrame::Routes()
         Route::Update<&OnUpdateViewFontSize>(ID_VIEW_FONT_SIZE_100, ID_VIEW_FONT_SIZE_USE_WINDOWS),
         Route::Command<&OnToolsWatcher>(ID_TOOLS_WATCHER),
         Route::Command<&OpenWorkspaceSearch>(ID_SEARCH),
-        Route::Command<&RunGeneralAudit>(ID_TOOLKIT_GENERAL_AUDIT),
+        Route::Command<&OpenPhotoAudit>(ID_TOOLKIT_PHOTO_AUDIT, ID_TOOLKIT_GENERAL_AUDIT),
         Route::Command<&RunSnapshotComparison>(ID_TOOLKIT_COMPARE_SNAPSHOT),
         Route::Command<&ExportRecoveryTemplate>(ID_TOOLKIT_RECOVERY_TEMPLATE),
         Route::Command<&OnWatcherStart>(ID_WATCHER_START),

@@ -1,3 +1,9 @@
+## 2.11.21 — Photo Audit and Explorer refinements
+
+- Give Photo Audit one selection percentage and keep single-photo folders and companions together by default.
+- Make destination flattening independent of Copy layout and fit folder-only Analysis labels down to 6 pt.
+- Add common file-type icons and automatic Peek for photos, PDF first pages, and Word document text.
+
 ## 2.11.3 — packaged filing list template
 
 - Remove Export template from the Copy workspace.

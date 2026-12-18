@@ -679,9 +679,18 @@ void CheckTransfer(const std::wstring& fixture)
             {.sourceScope=source.wstring(),.existingPolicy=DriveToolkit::ExistingFilePolicy::Replace});}
         catch(const std::system_error&) {rejected=true;}
         Require(rejected&&ReadBytes(chosen.wstring())==bytes,"ancestor destination rejected before replacement");
-        const auto flatten=DriveToolkit::PreviewFilingList(list.wstring(),3,0,0,source.wstring(),[]{return false;},true);
-        Require(flatten.paths.size()==2&&flatten.sourcePaths==preview.sourcePaths&&flatten.paths!=preview.paths,
-            "flatten applies independently to adopted layout");
+        const auto original=DriveToolkit::PreviewFilingList(list.wstring(),0,0,0,source.wstring(),[]{return false;},false);
+        Require(original.paths==original.sourcePaths&&original.sourcePaths==preview.sourcePaths,
+            "flatten off preserves either selected destination layout");
+        for (const auto threshold : {1u,3u})
+        {
+            const auto filed=DriveToolkit::PreviewFilingList(list.wstring(),threshold,0,0,source.wstring(),[]{return false;},true);
+            const auto kept=DriveToolkit::PreviewFilingList(list.wstring(),threshold,0,0,source.wstring(),[]{return false;},false);
+            Require(filed.paths.size()==2&&kept.paths.size()==2&&filed.sourcePaths==preview.sourcePaths&&kept.sourcePaths==preview.sourcePaths,
+                "flatten thresholds never change source paths or selected files");
+            Require((filed.paths!=preview.paths)==(threshold==3)&&kept.paths!=original.paths&&filed.paths!=kept.paths,
+                "flatten counts folders in the chosen layout and changes only destination paths");
+        }
     });
     Test("interrupted clean job retains state and successful resume finalizes", [&]
     {

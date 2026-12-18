@@ -3,6 +3,7 @@
 
 #include "pch.h"
 #include "FolderGraph.h"
+#include "ReportSupport.h"
 #include "TransferFiles.h"
 #include <limits>
 
@@ -76,9 +77,6 @@ void CFolderGraph::Reset()
     m_positions.clear();
     m_notes.clear();
     m_contents.clear();
-    m_extraLayers.clear();
-    m_rates.clear();
-    m_preview = false;
     m_auditSelectionOnly = false;
     ResetViewport();
     m_layers = 1;
@@ -115,44 +113,9 @@ void CFolderGraph::SetPhotoMode(bool photos)
     ResetViewport();
 }
 
-void CFolderGraph::TogglePreview()
-{
-    m_preview = !m_preview;
-    Invalidate(false);
-}
-
-void CFolderGraph::ToggleExtraLayer()
-{
-    const auto selection = Selection();
-    if (selection.size() != 1 || !IsFolder(*selection.front())) return;
-    const auto path = selection.front()->GetPath();
-    if (!m_extraLayers.erase(path)) m_extraLayers.insert(path);
-    m_expanded[path] = true;
-    Invalidate(false);
-}
-
 bool CFolderGraph::IsPicture(const CItem& item)
 {
     return item.IsTypeOrFlag(IT_FILE) && Kind(item) == Pictures;
-}
-
-std::vector<const CItem*> CFolderGraph::AuditImages(const CItem& folder, unsigned percentage) const
-{
-    std::vector<const CItem*> files;
-    for (const auto* item : folder.GetChildren())
-        if (IsPicture(*item) && !(item->GetAttributes() & FILE_ATTRIBUTE_REPARSE_POINT) &&
-            (!m_auditSelectionOnly || MatchesSelection(item->GetPath(), m_otherSelection, m_otherExcluded))) files.push_back(item);
-    if (percentage < 100)
-    {
-        const auto count = (files.size() * percentage + 50) / 100;
-        const auto key = [](const CItem* file) { return std::hash<std::wstring_view>{}(file->GetNameView()); };
-        std::ranges::partial_sort(files, files.begin() + count, [&](const auto* left, const auto* right)
-        {
-            return std::pair(key(left), left->GetNameView()) < std::pair(key(right), right->GetNameView());
-        });
-        files.resize(count);
-    }
-    return files;
 }
 
 CItem* CFolderGraph::Scope() const
@@ -359,13 +322,12 @@ void CFolderGraph::RestoreHidden()
     Invalidate(false);
 }
 
-int CFolderGraph::AddBranch(const CItem& item, int parent, int column, int& row, int sampleLayer)
+int CFolderGraph::AddBranch(const CItem& item, int parent, int column, int& row)
 {
     const auto path = item.IsTypeOrFlag(IT_MYCOMPUTER) ? std::wstring{} : item.GetPath();
     const auto id = static_cast<int>(m_nodes.size());
     const bool folder = IsFolder(item);
     m_nodes.push_back({ path, path.empty() ? L"Scanned locations" : item.GetName(), parent, column, 0, folder });
-    m_nodes[id].sampleLayer = sampleLayer;
     m_nodes[id].size = item.GetSizeLogical();
     if (!folder)
     {
@@ -387,7 +349,8 @@ int CFolderGraph::AddBranch(const CItem& item, int parent, int column, int& row,
             {
                 const auto kind = Kind(*child);
                 ++kinds[kind];
-                if (!m_photoMode || (kind == Pictures && (!m_auditSelectionOnly || MatchesSelection(child->GetPath(), m_otherSelection, m_otherExcluded)))) ranked.push_back(child);
+                if (!m_photoMode || (DriveToolkit::ClassifyPhotoAuditFile(child->GetNameView()) == DriveToolkit::PhotoAuditKind::Photo &&
+                    IncludesInAudit(*child))) ranked.push_back(child);
             }
         }
         const auto dominant = std::ranges::max_element(kinds);
@@ -414,40 +377,20 @@ int CFolderGraph::AddBranch(const CItem& item, int parent, int column, int& row,
     const size_t limit = page != m_pageOffsets.end() ? page->second : m_showAll ? ranked.size() : m_photoMode ? 6 : 3;
     const int firstRow = row;
     size_t shown = 0;
-    int branch = id;
-    const bool extra = m_photoMode && m_extraLayers.contains(path);
-    if (extra)
-    {
-        branch = static_cast<int>(m_nodes.size());
-        m_nodes.push_back({ path, L"Extra layer", id, column + 1, 0, true });
-        m_nodes.back().dummy = true;
-        m_nodes.back().color = Colors[FolderDefault];
-        m_nodes.back().sampleLayer = ++sampleLayer;
-    }
-    if (m_photoMode)
-    {
-        m_nodes[branch].label += std::format(L"  [{}%]", m_rates.contains(sampleLayer) ? m_rates.at(sampleLayer) : 100);
-        m_nodes[id].sampleLayer = sampleLayer;
-    }
-    const auto sampled = m_photoMode && m_preview ? AuditImages(item, m_rates.contains(sampleLayer) ? m_rates.at(sampleLayer) : 100)
-        : std::vector<const CItem*>{};
-    const std::unordered_set<const CItem*> visibleSamples(sampled.begin(), sampled.end());
     for (const auto* child : ranked)
     {
         if (m_explorerInput && isVisibleInExplorer && !isVisibleInExplorer(child)) continue;
         if (!m_hidden.empty() && IsFolder(*child) && m_hidden.contains(child->GetPath())) continue;
-        if (m_photoMode && m_preview && !IsFolder(*child) && !visibleSamples.contains(child)) continue;
         if (m_nodes.size() >= 10000) break;
         if (shown == limit)
         {
-            m_nodes.push_back({ path, L"…  Show next 47", branch, column + 1 + extra, row++, false, true, limit + 47 });
+            m_nodes.push_back({ path, L"…  Show next 47", id, column + 1, row++, false, true, limit + 47 });
             break;
         }
-        AddBranch(*child, branch, column + 1 + extra, row, sampleLayer + 1);
+        AddBranch(*child, id, column + 1, row);
         ++shown;
     }
     m_nodes[id].y = firstRow == row ? row++ : (firstRow + row - 1) / 2;
-    m_nodes[branch].y = m_nodes[id].y;
     return id;
 }
 
@@ -521,37 +464,76 @@ void CFolderGraph::DrawOutline(HDC dc, const CRect& area, const CItem* root)
         m_panX = static_cast<int>(std::lround((left + right) * m_outlineFitXScale / 2 - area.Width() / 2.0));
         m_panY = static_cast<int>(std::lround((top + bottom) * m_outlineFitYScale / 2 - area.Height() / 2.0));
     }
-    // A very tall tree needs independent overview scales so its depth columns do not
-    // collapse into a single vertical line. At reading zoom both axes are uniform.
+    // Fit the two axes independently. A dense column should not stop a
+    // more open one using its available space for names.
     const double sx = std::max(m_zoom, m_outlineFitXScale), sy = std::max(m_zoom, m_outlineFitYScale);
-    const auto px = [&](int value) { return std::max(1, static_cast<int>(ScaleForDpi(value) * m_zoom)); };
+    const auto widthPx = [&](int value) { return std::max(1, static_cast<int>(ScaleForDpi(value) * sx)); };
+    const auto heightPx = [&](int value) { return std::max(1, static_cast<int>(ScaleForDpi(value) * sy)); };
     const bool dark = DarkMode::IsDarkModeActive(), high = DarkMode::IsHighContrastActive();
     const auto text = DarkMode::Color(DarkMode::ColorRole::WindowText);
     const auto muted = high ? text : dark ? RGB(192,210,229) : RGB(62,86,108);
     const auto blue = high ? text : dark ? RGB(115,189,248) : RGB(29,107,171);
-    const CPen edge(PS_SOLID,px(2),high ? text : dark ? RGB(84,126,162) : RGB(146,182,214));
+    const CPen edge(PS_SOLID,std::min(2,heightPx(2)),high ? text : dark ? RGB(84,126,162) : RGB(146,182,214));
     const GdiObjectSelection pen(dc,&edge);
-    const bool overview = m_zoom < 0.55;
-    std::vector<std::pair<int,int>> lastEdge(static_cast<size_t>(m_outlineDepth)+1, {INT_MIN,INT_MIN});
+
+    // Rows within a depth are already in display order. Compute their
+    // nearest-neighbor space in a single pass, including condensed groups.
+    const int padding = std::max(2, ScaleForDpi(3));
+    constexpr std::array points{11, 9, 8, 7, 6};
+    std::array<CFont, points.size()> titles;
+    std::array<int, points.size()> textHeights{};
+    const auto fontPixels = [&](int pt) { return std::max(1, MulDiv(pt, GetWindowDpi(Handle()), 72)); };
+    for (size_t i=0; i<points.size(); ++i)
+    {
+        titles[i].Create(-fontPixels(points[i]),FW_SEMIBOLD,wds::strFontSegoeUI);
+        const GdiObjectSelection font(dc,&titles[i]);
+        TEXTMETRICW metric{};
+        textHeights[i] = GetTextMetricsW(dc,&metric) ? metric.tmHeight : fontPixels(points[i]) + 2;
+    }
+    const CFont detail(-fontPixels(9),FW_NORMAL,wds::strFontSegoeUI);
+    const int maximumHeight = heightPx(68);
+    const int cardWidth = widthPx(233);
+    const int markerWidth = std::clamp(widthPx(12),2,ScaleForDpi(12));
+    const int markerHeight = std::clamp(heightPx(8),1,ScaleForDpi(8));
+    const int minimumLabelWidth = ScaleForDpi(29);
+    std::vector<int> previous(static_cast<size_t>(m_outlineDepth)+1,-1);
+    for (size_t i=0; i<m_outline.size(); ++i)
+    {
+        auto& node = m_outline[i];
+        node.center = static_cast<int>(std::lround(-node.level * pitch * sy)) - m_panY;
+        node.space = maximumHeight;
+        auto& atDepth = previous[node.depth];
+        if (atDepth >= 0)
+        {
+            auto& before = m_outline[atDepth];
+            const int separation = std::max(0,node.center-before.center-padding-1);
+            node.space = std::min(node.space,separation);
+            before.space = std::min(before.space,separation);
+        }
+        atDepth = static_cast<int>(i);
+    }
+
+    std::vector<std::pair<int,int>> lastEdge(static_cast<size_t>(m_outlineDepth)+1,{INT_MIN,INT_MIN});
     for (auto& node : m_outline)
     {
         const int x = static_cast<int>(std::lround(node.depth * step * sx)) - m_panX;
-        const int y = static_cast<int>(std::lround(-node.level * pitch * sy)) - m_panY;
-        const bool tiny = overview || node.compact;
-        const int w = tiny ? std::max(2, px(node.compact ? 42 : 28)) : px(233);
-        const int h = tiny ? px(node.compact ? 12 : 20) : px(68);
-        node.box = CRect(x, y-h/2, x+w, y-h/2+h);
+        const int y = node.center;
+        const bool showName = node.space >= textHeights.back()+padding && cardWidth >= minimumLabelWidth;
+        const int w = showName ? cardWidth : markerWidth;
+        const int h = showName ? node.space : std::min(markerHeight,std::max(1,node.space));
+        node.box = CRect(x,y-h/2,x+w,y-h/2+h);
         if (node.parent < 0) continue;
-        const auto& from = m_outline[node.parent].box;
-        const int start = (from.top+from.bottom)/2;
+        const auto& parent = m_outline[node.parent];
+        const auto& from = parent.box;
+        const int start = parent.center;
         if (std::max(static_cast<int>(from.right),x) < area.left || std::min(static_cast<int>(from.right),x) > area.right ||
             std::max(start,y) < area.top || std::min(start,y) > area.bottom) continue;
-        if (overview)
+        if (!showName && m_zoom < 0.55)
         {
             // Consecutive branches landing on the same pixels need drawing only once.
-            auto& previous = lastEdge[node.depth];
-            if (previous == std::pair{start,y}) continue;
-            previous = {start,y};
+            auto& last = lastEdge[node.depth];
+            if (last == std::pair{start,y}) continue;
+            last = {start,y};
             MoveToEx(dc,from.right,start,nullptr);
             LineTo(dc,x,y);
         }
@@ -562,8 +544,7 @@ void CFolderGraph::DrawOutline(HDC dc, const CRect& area, const CItem* root)
             PolyBezier(dc,curve,4);
         }
     }
-    const CFont title(-px(15),FW_SEMIBOLD,wds::strFontSegoeUI);
-    const CFont detail(-px(13),FW_NORMAL,wds::strFontSegoeUI);
+
     const CBrush face(high ? GetSysColor(COLOR_WINDOW) : dark ? RGB(37,48,61) : RGB(243,248,253));
     const CBrush marker(blue);
     const GdiObjectSelection brush(dc,&face);
@@ -572,16 +553,17 @@ void CFolderGraph::DrawOutline(HDC dc, const CRect& area, const CItem* root)
     {
         const auto& box = node.box;
         if (box.right <= area.left || box.left >= area.right || box.bottom <= area.top || box.top >= area.bottom) continue;
-        if (overview || node.compact)
+        if (box.Height() < textHeights.back()+padding || box.Width() < minimumLabelWidth)
         {
-            if (overview && lastDot[node.depth] == box.top) continue;
-            lastDot[node.depth] = box.top;
+            if (lastDot[node.depth] == node.center) continue;
+            lastDot[node.depth] = node.center;
             const GdiObjectSelection dot(dc,&marker);
             if (box.Height() <= 1) { MoveToEx(dc,box.left,box.top,nullptr); LineTo(dc,box.right,box.top); }
             else Rectangle(dc,box.left,box.top,box.right,box.bottom);
             continue;
         }
-        const int pad = px(12);
+
+        const int pad = std::clamp(box.Width()/14,padding,ScaleForDpi(12));
         RoundRect(dc,box.left,box.top,box.right,box.bottom,pad,pad);
         const auto* item = node.item;
         auto name = item->IsTypeOrFlag(IT_MYCOMPUTER) ? std::wstring(L"Scanned locations") : item->GetName();
@@ -591,40 +573,58 @@ void CFolderGraph::DrawOutline(HDC dc, const CRect& area, const CItem* root)
             if (!leaf.empty()) name = leaf;
         }
         const UINT flags = DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS;
-        CRect label(box.left+pad,box.top+px(5),box.right-pad,box.top+px(30));
-        CRect stats(label.left,label.bottom,label.right,box.bottom-px(17));
-        CRect volume(label.left,stats.bottom,label.right,box.bottom-px(2));
+        const bool details = box.Height() >= ScaleForDpi(56) && box.Width() >= ScaleForDpi(124);
+        CRect label(box.left+pad,box.top,box.right-pad,box.bottom);
+        const bool disclose = node.expandable && box.Width() >= ScaleForDpi(49);
+        if (disclose) label.right -= fontPixels(8)+padding;
+        if (details) label.bottom = box.top+box.Height()*2/5;
+        // Use the largest type that fits both measured name and row.
+        // If the entire name still does not fit at 6 pt, use an ellipsis;
+        // hovering always reveals the original name and path.
+        for (size_t i=0; i<titles.size(); ++i)
         {
-            const GdiObjectSelection font(dc,&title);
+            if (label.Height() < textHeights[i]) continue;
+            const GdiObjectSelection font(dc,&titles[i]);
+            SIZE extent{};
+            if (i+1 < titles.size() && GetTextExtentPoint32W(dc,name.data(),static_cast<int>(name.size()),&extent) &&
+                extent.cx > label.Width()) continue;
             SetTextColor(dc,text);
             DrawTextW(dc,name.c_str(),-1,&label,flags);
+            break;
         }
         const GdiObjectSelection font(dc,&detail);
-        SetTextColor(dc,muted);
-        const auto folders = item->GetFoldersCount();
-        const auto files = item->GetFilesCount();
-        auto summary = std::format(L"{} {}   ·   {} {}",FormatCount(folders),folders == 1 ? L"folder" : L"folders",
-            FormatCount(files),files == 1 ? L"file" : L"files");
-        DrawTextW(dc,summary.c_str(),-1,&stats,flags);
-        SetTextColor(dc,blue);
-        const auto bytes = FormatBytes(item->GetSizeLogical());
-        DrawTextW(dc,bytes.c_str(),-1,&volume,flags);
-        if (node.expandable)
+        if (details)
         {
-            const int cx = box.right, cy = (box.top+box.bottom)/2, r = px(9);
-            const GdiObjectSelection dot(dc,&marker);
-            Ellipse(dc,cx-r,cy-r,cx+r,cy+r);
-            CRect sign(cx-r,cy-r,cx+r,cy+r);
-            SetTextColor(dc,high ? GetSysColor(COLOR_WINDOW) : dark ? RGB(10,27,44) : RGB(255,255,255));
-            DrawTextW(dc,m_collapsed.contains(item) ? L"+" : L"−",-1,&sign,flags|DT_CENTER);
+            CRect stats(label.left,label.bottom,label.right,box.top+box.Height()*7/10);
+            CRect volume(label.left,stats.bottom,label.right,box.bottom);
+            SetTextColor(dc,muted);
+            const auto folders = item->GetFoldersCount(), files = item->GetFilesCount();
+            const auto summary = std::format(L"{} {}   ·   {} {}",FormatCount(folders),folders == 1 ? L"folder" : L"folders",
+                FormatCount(files),files == 1 ? L"file" : L"files");
+            DrawTextW(dc,summary.c_str(),-1,&stats,flags);
+            SetTextColor(dc,blue);
+            const auto bytes = FormatBytes(item->GetSizeLogical());
+            DrawTextW(dc,bytes.c_str(),-1,&volume,flags);
+        }
+        if (disclose)
+        {
+            const int r = std::max(2,std::min(fontPixels(6),box.Height()/2-1));
+            const int cx = box.right-r-padding, cy = node.center;
+            const CPen signPen(PS_SOLID,1,blue);
+            const GdiObjectSelection sign(dc,&signPen);
+            MoveToEx(dc,cx-r/2,cy,nullptr);
+            LineTo(dc,cx+r/2+1,cy);
+            if (m_collapsed.contains(item))
+            {
+                MoveToEx(dc,cx,cy-r/2,nullptr);
+                LineTo(dc,cx,cy+r/2+1);
+            }
         }
     }
 }
 
 const CFolderGraph::FolderRow* CFolderGraph::HitOutline(CPoint point) const
 {
-    const double sx = std::max(m_zoom,m_outlineFitXScale), sy = std::max(m_zoom,m_outlineFitYScale);
-    const double pitch = ScaleForDpi(88), step = ScaleForDpi(291);
     const FolderRow* best = nullptr;
     double distance = std::numeric_limits<double>::max();
     for (const auto& node : m_outline)
@@ -632,8 +632,8 @@ const CFolderGraph::FolderRow* CFolderGraph::HitOutline(CPoint point) const
         const auto& box = node.box;
         if (point.x < box.left-4 || point.x > box.right+4 ||
             point.y < box.top-4 || point.y > box.bottom+4) continue;
-        const double dx = point.x - (node.depth * step * sx - m_panX + box.Width()/2.0);
-        const double dy = point.y - (-node.level * pitch * sy - m_panY);
+        const double dx = point.x - (box.left + box.Width()/2.0);
+        const double dy = point.y - node.center;
         const double score = dx*dx+dy*dy;
         if (score < distance) { distance = score; best = &node; }
     }
@@ -1119,17 +1119,6 @@ void CFolderGraph::SaveNote()
 bool CFolderGraph::OnMouseWheel(UINT keys, short delta, CPoint screen)
 {
     const auto point = ToClient(screen);
-    if (m_photoMode && !(keys & MK_CONTROL))
-    {
-        const auto node = Hit(point);
-        if (node && node->folder)
-        {
-            auto& rate = m_rates.try_emplace(node->sampleLayer, 100).first->second;
-            rate = static_cast<unsigned>(std::clamp(static_cast<int>(rate) + (delta > 0 ? 5 : -5), 0, 100));
-            Invalidate(false);
-            return true;
-        }
-    }
     if (m_analysis)
     {
         HideOutlineTip();
