@@ -292,7 +292,9 @@ public:
     void RunMultiDestinationTransfer();
     std::wstring m_transferSource, m_transferTarget, m_filingList;
     CWnd m_copyPreview, m_copySourcePreview, m_beforeTree, m_afterTree;
-    std::array<HWND,2> m_copyDepth{};
+    std::array<HWND,4> m_copyDepth{};
+    std::array<int,2> m_copyLayer{1,1};
+    void ApplyCopyDepth(int index);
     void OnCopyDepth(UINT id);
     DriveToolkit::GeneralAuditPlan m_sample;
     DriveToolkit::GeneralAuditOptions m_settings;
@@ -494,7 +496,7 @@ inline std::span<const RouteEntry> CMainFrame::Routes()
         Route::Control<&OnPdfTargetChanged>(EN_CHANGE,33518,33518),
         Route::Control<&OnPdfTargetChanged>(EN_CHANGE,33522,33522),
         Route::Control<&OnPdfTargetButton>(BN_CLICKED,33524,33527),
-        Route::Control<&OnCopyDepth>(CBN_SELCHANGE,33530,33531),
+        Route::Control<&OnCopyDepth>(BN_CLICKED,33530,33533),
         Route::Window<&OnPdfSlider>(WM_HSCROLL),
         Route::Window<&OnPdfScrollBar>(WM_VSCROLL),
         Route::Window<&OnPdfWheel>(WM_MOUSEWHEEL),

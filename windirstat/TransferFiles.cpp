@@ -572,6 +572,30 @@ public:
                 receipt << status << ',' << ReceiptField(source.native()) << ',' << ReceiptField(candidate.native()) <<
                     ",," << hash << ",,\n";
         };
+        if(precheckConflicts&&best!=Status::Missing)
+        {
+            CopyConflict row;
+            row.source=source.native();row.destination=candidate.native();row.layout=layout.native();
+            row.identical=best==Status::Verified;row.size=LogicalSize(sourceInfo);
+            try
+            {
+                const auto pins=PinDirectories(candidate.parent_path());
+                const Handle file(CloseHandle,CreateFileW(candidate.c_str(),FILE_READ_ATTRIBUTES,FILE_SHARE_READ,
+                    nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_OPEN_NO_RECALL,nullptr));
+                BY_HANDLE_FILE_INFORMATION data{};
+                if(file.IsValid()&&GetFileInformationByHandle(file,&data)&&
+                    !(data.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_OFFLINE))&&
+                    data.nNumberOfLinks==1&&IndependentFile(sourceInfo,data)&&GetFileType(file)==FILE_TYPE_DISK)
+                {
+                    row.identity=(static_cast<std::uint64_t>(data.nFileIndexHigh)<<32)|data.nFileIndexLow;
+                    row.modified=(static_cast<std::uint64_t>(data.ftLastWriteTime.dwHighDateTime)<<32)|data.ftLastWriteTime.dwLowDateTime;
+                    row.volume=data.dwVolumeSerialNumber;
+                    row.replaceable=best==Status::Changed&&row.identity!=0;
+                }
+            }
+            catch(const std::system_error&) {}
+            precheckConflicts->push_back(std::move(row));
+        }
         switch (best)
         {
             case Status::Verified: ++result.alreadyCopied; record("verified", digest); break;
@@ -660,13 +684,21 @@ public:
                     if(CompareStringOrdinal(row.layout.c_str(),-1,layout.native().c_str(),-1,TRUE)==CSTR_EQUAL&&
                         WithinPath(row.path.native(),directDestination.native(),true)&&present(row.path))
                         candidates.insert(row.path.native());
-                if(candidates.size()>1&&existingPolicy==ExistingFilePolicy::Replace)
+                if(candidates.size()>1&&existingPolicy==ExistingFilePolicy::Replace&&!reviewedOnly)
                     Error(ERROR_ALREADY_EXISTS,"Several earlier destination copies match; replacement is ambiguous");
                 if(!candidates.empty()) replacement=*candidates.begin();
             }
             if(!replacement.empty())
             {
-                if(existingPolicy==ExistingFilePolicy::Ignore)
+                const CopyConflict* approved=nullptr;
+                if(reviewedOnly)
+                    if(const auto found=reviewed.find(source.native());found!=reviewed.end())
+                        for(const auto& row:found->second)
+                            if(row.replace&&row.replaceable&&
+                                CompareStringOrdinal(row.destination.c_str(),-1,replacement.native().c_str(),-1,TRUE)==CSTR_EQUAL&&
+                                CompareStringOrdinal(row.layout.c_str(),-1,layout.native().c_str(),-1,TRUE)==CSTR_EQUAL)
+                                {approved=&row;break;}
+                if((reviewedOnly&&!approved)||(!reviewedOnly&&existingPolicy==ExistingFilePolicy::Ignore))
                 {
                     ++result.ignoredExisting;
                     receipt<<"ignored_existing,"<<ReceiptField(source.native())<<','<<ReceiptField(replacement.native())<<",,,,\n";
@@ -682,6 +714,13 @@ public:
                     (existingInfo.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_OFFLINE))||
                     existingInfo.nNumberOfLinks!=1||GetFileType(existing)!=FILE_TYPE_DISK||!IndependentFile(info,existingInfo))
                     Error(ERROR_ACCESS_DENIED,"Existing destination is not a safely replaceable independent file");
+                if(approved)
+                {
+                    const auto id=(static_cast<std::uint64_t>(existingInfo.nFileIndexHigh)<<32)|existingInfo.nFileIndexLow;
+                    const auto modified=(static_cast<std::uint64_t>(existingInfo.ftLastWriteTime.dwHighDateTime)<<32)|existingInfo.ftLastWriteTime.dwLowDateTime;
+                    if(id!=approved->identity||modified!=approved->modified||existingInfo.dwVolumeSerialNumber!=approved->volume)
+                        Error(ERROR_FILE_EXISTS,"Destination changed after review; file not replaced");
+                }
                 finalName=replacement;
             }
         }
@@ -936,6 +975,9 @@ public:
     std::map<std::wstring, std::vector<PriorCopy>, OrdinalIgnoreCase> previous;
     fs::path directDestination;
     ExistingFilePolicy existingPolicy = ExistingFilePolicy::Separate;
+    std::vector<CopyConflict>* precheckConflicts=nullptr;
+    std::map<std::wstring,std::vector<CopyConflict>,OrdinalIgnoreCase> reviewed;
+    bool reviewedOnly=false;
     std::map<std::wstring, std::pair<std::wstring, bool>, OrdinalIgnoreCase> outputs;
     std::ofstream retryList;
     fs::path retryRoot;
@@ -1406,6 +1448,7 @@ DestinationPrecheck CheckFilingListDestination(const std::wstring& list, const s
     const TransferProgress noProgress{};
     Transfer check(counts,cancelled,noProgress);
     check.existingPolicy=ExistingFilePolicy::Ignore;
+    check.precheckConflicts=&result.conflicts;
     const auto root=LongPath(sourceRoot), target=LongPath(destination);
     const auto rootPins=OpenTransferFolder(sourceRoot,"source"), targetPins=OpenTransferFolder(destination,"destination");
     const auto scope=Canonical(rootPins.back());
@@ -1749,11 +1792,16 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
 
     if (fromFilingList)
     {
-        if(options.existingPolicy==ExistingFilePolicy::Replace&&scopePins.empty())
+        if((options.existingPolicy==ExistingFilePolicy::Replace||options.reviewedConflicts)&&scopePins.empty())
             Error(ERROR_INVALID_PARAMETER,"Replacement requires a validated separate source root");
         const auto started = GetTickCount64();
         transfer.LoadHistory(destination);
-        if (!options.verifyOnly) { transfer.directDestination=destination; transfer.existingPolicy=options.existingPolicy; }
+        if (!options.verifyOnly) {
+            transfer.directDestination=destination; transfer.existingPolicy=options.existingPolicy;
+            transfer.reviewedOnly=options.reviewedConflicts!=nullptr;
+            if(options.reviewedConflicts) for(const auto& row:*options.reviewedConflicts)
+                transfer.reviewed[row.source].push_back(row);
+        }
         result.historyLoadMilliseconds = GetTickCount64() - started;
     }
     if (cancelled()) { result.cancelled = true; return result; }

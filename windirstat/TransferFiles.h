@@ -68,6 +68,13 @@ struct PlannedCopy
     std::wstring relativePath;
     bool directory = false;
 };
+struct CopyConflict
+{
+    std::wstring source, destination, layout;
+    bool identical=false, replaceable=false, replace=false;
+    std::uint64_t size=0;
+    std::uint64_t identity=0, modified=0, volume=0;
+};
 struct TransferOptions
 {
     std::wstring sourceScope;
@@ -82,6 +89,7 @@ struct TransferOptions
     bool adoptLayout = true;
     bool cleanCompletedJob = false;
     ExistingFilePolicy existingPolicy = ExistingFilePolicy::Separate;
+    const std::vector<CopyConflict>* reviewedConflicts=nullptr;
 };
 
 struct FilingPreview
@@ -135,6 +143,7 @@ std::uint64_t MergeFilingLists(const std::vector<std::wstring>& lists, const std
 struct DestinationPrecheck
 {
     std::uint64_t identical = 0, different = 0, unavailable = 0, checked = 0;
+    std::vector<CopyConflict> conflicts;
 };
 DestinationPrecheck CheckFilingListDestination(const std::wstring& list, const std::wstring& sourceRoot,
     const std::wstring& destination, unsigned threshold, unsigned percent, std::uint64_t seed, bool adoptLayout,

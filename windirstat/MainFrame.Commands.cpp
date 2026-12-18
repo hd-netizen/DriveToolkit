@@ -436,14 +436,11 @@ bool CMainFrame::CreateWorkspace()
     if (!m_copySourcePreview.CreateEx(WS_EX_CLIENTEDGE,WC_TREEVIEWW,L"Source preview",WS_CHILD|WS_TABSTOP|TVS_HASLINES|TVS_LINESATROOT|TVS_HASBUTTONS|TVS_SHOWSELALWAYS,CRect(),this,33193)) return false;
     for(size_t i=0;i<m_copyDepth.size();++i)
     {
-        auto control=CreateWindowExW(0,WC_COMBOBOXW,L"",WS_CHILD|WS_TABSTOP|CBS_DROPDOWNLIST|WS_VSCROLL,
+        auto control=CreateWindowExW(0,WC_BUTTONW,i%2?L"+":L"−",WS_CHILD|WS_TABSTOP|BS_PUSHBUTTON,
             0,0,0,0,Handle(),reinterpret_cast<HMENU>(static_cast<INT_PTR>(33530+i)),GetAppInstance(),nullptr);
         if(!control) return false;
         m_copyDepth[i]=control;
         ::SendMessageW(control,WM_SETFONT,reinterpret_cast<WPARAM>(GetAppFont(control)),0);
-        for(const auto* name:{L"Collapse all",L"Expand 1st layer",L"Expand 2nd layers",L"Expand 3rd layers",L"Expand 4th layers",L"Expand 5th layers",L"Expand all"})
-            ::SendMessageW(control,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(name));
-        ::SendMessageW(control,CB_SETCURSEL,1,0);
     }
     if (!m_beforeTree.CreateEx(WS_EX_CLIENTEDGE, WC_TREEVIEWW, L"Before sampling", WS_CHILD | WS_TABSTOP | TVS_HASLINES | TVS_LINESATROOT | TVS_HASBUTTONS | TVS_SHOWSELALWAYS, CRect(), this, 33191)) return false;
     if (!m_afterTree.CreateEx(WS_EX_CLIENTEDGE, WC_TREEVIEWW, L"After sampling", WS_CHILD | WS_TABSTOP | TVS_HASLINES | TVS_LINESATROOT | TVS_HASBUTTONS | TVS_SHOWSELALWAYS, CRect(), this, 33192)) return false;
@@ -623,8 +620,8 @@ void CMainFrame::LayoutClient(const CRect& client)
     m_copySourcePreview.SetWindowPos(nullptr,x,paneTop,paneWidth,paneHeight,copyFlags);
     m_copyPreview.SetWindowPos(nullptr,x+paneWidth+gap,paneTop,paneWidth,paneHeight,copyFlags);
     for(size_t i=0;i<m_copyDepth.size();++i)
-        ::SetWindowPos(m_copyDepth[i],nullptr,x+static_cast<int>(i)*(paneWidth+gap)+paneWidth-ScaleForDpi(150),
-            top+ScaleForDpi(226),ScaleForDpi(150),ScaleForDpi(210),copyFlags);
+        ::SetWindowPos(m_copyDepth[i],nullptr,x+static_cast<int>(i/2)*(paneWidth+gap)+paneWidth-ScaleForDpi(i%2?28:58),
+            top+ScaleForDpi(226),ScaleForDpi(26),ScaleForDpi(24),copyFlags);
     m_splitter.ShowWindow(SW_HIDE);
     m_watcherFilter.ShowWindow(SW_HIDE);
     const int body = files ? y : y + row + gap + ScaleForDpi(27);
@@ -1577,6 +1574,7 @@ void CMainFrame::RunMultiDestinationTransfer()
                 m_transferSource,[progress]{return progress->IsCancelled();},m_adoptFilingLayout);
             std::vector<std::wstring> jobs;
             std::uint64_t identical=0,different=0,unavailable=0,resumes=0;
+            std::vector<DriveToolkit::CopyConflict> reviewed;
             progress->SetWorkProgress(L"Checking destinations and interrupted jobs",0,choices.size());
             for(const auto& target:choices)
             {
@@ -1589,6 +1587,7 @@ void CMainFrame::RunMultiDestinationTransfer()
                     const auto found=DriveToolkit::CheckFilingListDestination(m_filingList,m_transferSource,target,
                         m_flattenThreshold,m_randomPercent,m_sampleSeed,m_adoptFilingLayout,[progress]{return progress->IsCancelled();});
                     identical+=found.identical;different+=found.different;unavailable+=found.unavailable;
+                    reviewed.insert(reviewed.end(),found.conflicts.begin(),found.conflicts.end());
                 }
                 progress->Increment();
             }
@@ -1597,8 +1596,8 @@ void CMainFrame::RunMultiDestinationTransfer()
                 FormatCount(preview.totals.plannedFiles),FormatBytes(preview.totals.bytes),choices.size());
             const auto conflicts=std::format(L"{} identical · {} different · {} unavailable · {} resumable jobs",
                 FormatCount(identical),FormatCount(different),FormatCount(unavailable),FormatCount(resumes));
-            if(!progress->ConfirmCopy(plan,conflicts,identical!=0,resumes<choices.size(),resumes==choices.size())) return;
-            const auto policy=progress->ReplaceExisting()?DriveToolkit::ExistingFilePolicy::Replace:DriveToolkit::ExistingFilePolicy::Ignore;
+            if(!progress->ConfirmCopy(plan,conflicts,identical!=0,resumes<choices.size(),resumes==choices.size(),std::move(reviewed))) return;
+            const auto policy=DriveToolkit::ExistingFilePolicy::Ignore;
             bool success=true;
             for(size_t i=0;i<choices.size()&&!progress->IsCancelled();++i)
             {
@@ -1613,6 +1612,7 @@ void CMainFrame::RunMultiDestinationTransfer()
                     options.flattenThreshold=m_flattenThreshold;options.sampleSeed=m_sampleSeed;
                     options.adoptLayout=m_adoptFilingLayout;options.cleanCompletedJob=true;
                     options.existingPolicy=policy;
+                    options.reviewedConflicts=&progress->ReviewedConflicts();
                     options.overall=[progress](const DriveToolkit::TransferTotals& totals){
                         progress->SetTransferOverall(totals.scannedFiles,totals.plannedFiles,totals.bytes,totals.verifiedBytes);};
                     item.transfer=DriveToolkit::CopySelection(resume?m_transferSource:m_filingList,choices[i],!resume,
@@ -1738,11 +1738,16 @@ bool CMainFrame::ImportFilingLists()
 void CMainFrame::OnCopyDepth(UINT id)
 {
     if(m_workspacePage!=Transfer) return;
-    const auto index=id==33530?0:1;
+    const int index=(id-33530)/2;
+    if(index<0||index>1) return;
+    m_copyLayer[index]=std::max(0,m_copyLayer[index]+(id%2?1:-1));
+    ApplyCopyDepth(index);Invalidate(false);
+}
+
+void CMainFrame::ApplyCopyDepth(int index)
+{
     const HWND tree=index?m_copyPreview.Handle():m_copySourcePreview.Handle();
-    const auto selected=::SendMessageW(m_copyDepth[index],CB_GETCURSEL,0,0);
-    if(selected<0) return;
-    const int limit=selected==6?INT_MAX:static_cast<int>(selected);
+    const int limit=m_copyLayer[index];
     std::vector<std::pair<HTREEITEM,int>> pending;
     for(auto item=TreeView_GetRoot(tree);item;item=TreeView_GetNextSibling(tree,item))
         pending.emplace_back(item,0);
@@ -1783,7 +1788,7 @@ void CMainFrame::RefreshCopyPreview()
         m_filingList.empty() ? L"Import a filing list from Explorer or Audit." :
         m_randomPercent ? L"No files in this sample. Try a larger percentage." : L"The filing list has no entries.",&m_copyDetails,&preview.sizes);
     m_explorer.PopulatePreview(m_copySourcePreview.Handle(),preview.sourcePaths,error.empty()?L"No selected source files":error.c_str(),&m_copySourceDetails,&preview.sizes);
-    OnCopyDepth(33530);OnCopyDepth(33531);
+    ApplyCopyDepth(0);ApplyCopyDepth(1);
     const auto files = preview.totals.plannedFiles;
     const auto folders = preview.paths.size() - files;
     m_copySelection = m_copyPreviewReady ? FormatCount(files) + (files == 1 ? L" file" : L" files") :
@@ -1870,8 +1875,7 @@ void CMainFrame::RunTransfer(bool verifyOnly, const std::wstring& resumeJob)
                     plan+=L" · Matching interrupted copy found";
                     space=L"Resume "+std::filesystem::path(chosenJob).filename().wstring()+L" · Reverify existing outputs";
                 }
-                if (!progress->ConfirmCopy(plan,space,existing.identical!=0,fromFilingList, resuming)) return;
-                if(progress->ReplaceExisting()) existingPolicy=DriveToolkit::ExistingFilePolicy::Replace;
+                if (!progress->ConfirmCopy(plan,space,existing.identical!=0,fromFilingList,resuming,std::move(existing.conflicts))) return;
             }
             report = DriveToolkit::CopySelection(resuming?folder:source, destination, fromFilingList,
                 [progress] { return progress->TransferCheckpoint(); },
@@ -1880,7 +1884,8 @@ void CMainFrame::RunTransfer(bool verifyOnly, const std::wstring& resumeJob)
                 {fromFilingList ? folder : std::wstring{}, resuming ? 0u : m_randomPercent, nullptr, verifyOnly, reconciliation, chosenJob,
                     [progress](const DriveToolkit::TransferTotals& totals)
                     { progress->SetTransferOverall(totals.scannedFiles, totals.plannedFiles, totals.bytes, totals.verifiedBytes); }, m_flattenThreshold, m_sampleSeed, m_adoptFilingLayout, true,
-                    fromFilingList?existingPolicy:DriveToolkit::ExistingFilePolicy::Separate});
+                    fromFilingList?existingPolicy:DriveToolkit::ExistingFilePolicy::Separate,
+                    fromFilingList&&!verifyOnly?&progress->ReviewedConflicts():nullptr});
             if (!verifyOnly)
                 progress->FinishCopy(std::format(L"{} copied · {} replaced · {} ignored · {} identical · {} failed",
                     FormatCount(report.copied),FormatCount(report.replacedExisting),FormatCount(report.ignoredExisting),FormatCount(report.alreadyCopied),FormatCount(report.failed)),
@@ -2999,8 +3004,8 @@ void CMainFrame::OnWorkspacePaint()
         field(1,L"2   Destination",m_transferTarget.empty()?L"Choose a folder":m_transferTarget);
         field(2,L"3   Sampling",m_copySelection);
         const int pane=(right-x-gap)/2;
-        DrawWorkspaceText(hdc,CRect(x,top+ScaleForDpi(226),x+pane-ScaleForDpi(150),top+ScaleForDpi(253)),L"Source preview",text);
-        DrawWorkspaceText(hdc,CRect(x+pane+gap,top+ScaleForDpi(226),right-ScaleForDpi(150),top+ScaleForDpi(253)),L"Destination preview",text);
+        DrawWorkspaceText(hdc,CRect(x,top+ScaleForDpi(226),x+pane-ScaleForDpi(65),top+ScaleForDpi(253)),std::format(L"Source preview · L{}",m_copyLayer[0]),text);
+        DrawWorkspaceText(hdc,CRect(x+pane+gap,top+ScaleForDpi(226),right-ScaleForDpi(65),top+ScaleForDpi(253)),std::format(L"Destination preview · L{}",m_copyLayer[1]),text);
         DrawWorkspaceText(hdc,CRect(x,top+ScaleForDpi(249),x+pane,top+ScaleForDpi(265)),L"Name",text);
         DrawWorkspaceText(hdc,CRect(x+pane+gap,top+ScaleForDpi(249),right,top+ScaleForDpi(265)),L"Name                          Files / folders / size",text);
         return;

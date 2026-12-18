@@ -404,11 +404,11 @@ void CheckTransfer(const std::wstring& fixture)
             {{photo.wstring(), L"Album\\photo.jpg"}, {other.wstring(), L"Album\\other.jpg"}}, [] { return false; }, true);
         const auto siblings=DriveToolkit::PreviewFilingList(sampledList.wstring(),0,0,0,offline.wstring());
         Require(siblings.totals.plannedFiles==2 && siblings.totals.bytes==2*fs::file_size(photo) &&
-            !siblings.totals.unknownSizes && siblings.paths.empty(),"streamed sibling measurement");
+            !siblings.totals.unknownSizes && siblings.paths.size()==siblings.totals.plannedFiles,"streamed sibling measurement");
         const auto sample = DriveToolkit::PreviewFilingList(sampledList.wstring(), 1, 3, 42);
         Require(sample.paths == std::vector<fs::path>{L"Album_other.jpg"}, "sampling precedes the folder count");
         const auto measured = DriveToolkit::PreviewFilingList(sampledList.wstring(),1,3,42,offline.wstring());
-        Require(measured.paths.empty() && measured.totals.plannedFiles == sample.paths.size() &&
+        Require(measured.paths.size()==sample.paths.size() && measured.totals.plannedFiles == sample.paths.size() &&
             measured.totals.bytes == fs::file_size(other) && !measured.totals.unknownSizes,
             "measurement matches the sampled preview without a second destination tree");
         const auto output = DriveToolkit::CopySelection(sampledList.wstring(), sampledOutput.wstring(), true,
@@ -631,6 +631,27 @@ void CheckTransfer(const std::wstring& fixture)
             catch (const std::exception&) { rejected=true; }
             Require(rejected && !fs::exists(base/L"merge-invalid.tsv"),"conflicting mappings and roots are rejected before output");
         }
+    });
+    Test("reviewed replacements are individual and new conflicts stay untouched", [&]
+    {
+        const auto dest=target/L"reviewed-replace", list=base/L"reviewed-replace.tsv";
+        fs::create_directories(dest/L"Archive");
+        const auto a=dest/L"Archive"/L"chosen.txt", b=dest/L"Archive"/L"other.txt";
+        const auto old=Pattern(2048,4);
+        WriteBytes(a.wstring(),old);WriteBytes(b.wstring(),old);
+        DriveToolkit::WriteRelativeFilingList(source.wstring(),list.wstring(),
+            {{chosen.wstring(),L"Archive\\chosen.txt"},{omitted.wstring(),L"Archive\\other.txt"}},[]{return false;},true);
+        auto check=DriveToolkit::CheckFilingListDestination(list.wstring(),source.wstring(),dest.wstring(),
+            0,0,0,true,[]{return false;});
+        Require(check.conflicts.size()==2,"individual conflicts listed");
+        for(auto& row:check.conflicts)
+            row.replace=fs::path(row.destination).filename()==a.filename()&&row.replaceable;
+        const auto result=DriveToolkit::CopySelection(list.wstring(),dest.wstring(),true,[]{return false;},{},
+            {.sourceScope=source.wstring(),.adoptLayout=true,.cleanCompletedJob=true,
+            .existingPolicy=DriveToolkit::ExistingFilePolicy::Ignore,.reviewedConflicts=&check.conflicts});
+        Require(result.replacedExisting==1&&result.ignoredExisting==1&&ReadBytes(a.wstring())==bytes&&ReadBytes(b.wstring())==old,
+            "only approved destination replaced");
+        Require(ReadBytes(chosen.wstring())==bytes,"source unchanged");
     });
     Test("matching paused filing list is detected without writes and source is protected", [&]
     {

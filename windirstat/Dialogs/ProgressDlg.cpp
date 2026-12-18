@@ -27,7 +27,9 @@ void CProgressDlg::ConfigureCopy(std::wstring source, std::wstring destination, 
 
 void CProgressDlg::LayoutCopy()
 {
-    ModifyStyle(WS_BORDER,WS_CAPTION | WS_SYSMENU,SWP_FRAMECHANGED);
+    ModifyStyle(WS_BORDER,WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,SWP_FRAMECHANGED);
+    ::SetWindowLongPtrW(Handle(),GWL_EXSTYLE,(::GetWindowLongPtrW(Handle(),GWL_EXSTYLE)&~WS_EX_TOOLWINDOW)|WS_EX_APPWINDOW);
+    ::SetWindowPos(Handle(),nullptr,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_FRAMECHANGED);
     RECT frame{0,0,ScaleForDpi(606),ScaleForDpi(370)};
     AdjustWindowRectEx(&frame,GetStyle(),FALSE,::GetWindowLongW(Handle(),GWL_EXSTYLE));
     SetWindowPos(nullptr,0,0,frame.right-frame.left,frame.bottom-frame.top,SWP_NOMOVE|SWP_NOZORDER);
@@ -47,16 +49,27 @@ void CProgressDlg::LayoutCopy()
     field(33407,20,138,566,L"Checking destination space…",SS_ENDELLIPSIS);
     field(33408,20,267,566,L"",SS_CENTER);
     field(33409,20,292,566,L"Originals are preserved. Each new copy is verified with SHA-256.",SS_CENTER);
-    const auto choice=CreateWindowExW(0,WC_COMBOBOXW,L"",WS_CHILD|WS_TABSTOP|CBS_DROPDOWNLIST|WS_VSCROLL,
-        ScaleForDpi(20),ScaleForDpi(324),ScaleForDpi(288),ScaleForDpi(100),Handle(),
-        reinterpret_cast<HMENU>(33410),GetAppInstance(),nullptr);
-    if(choice)
+    const auto control=[&](const wchar_t* klass,const wchar_t* label,DWORD style,int id,int x,int y,int w,int h)
     {
-        ::SendMessageW(choice,WM_SETFONT,reinterpret_cast<WPARAM>(GetAppFont(choice)),0);
-        for(const auto* text:{L"Ignore existing (default)",L"Replace existing after verification"})
-            ::SendMessageW(choice,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(text));
-        ::SendMessageW(choice,CB_SETCURSEL,0,0);
+        const auto window=CreateWindowExW(0,klass,label,WS_CHILD|WS_TABSTOP|style,
+            ScaleForDpi(x),ScaleForDpi(y),ScaleForDpi(w),ScaleForDpi(h),Handle(),
+            reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),GetAppInstance(),nullptr);
+        if(window) ::SendMessageW(window,WM_SETFONT,reinterpret_cast<WPARAM>(GetAppFont(window)),0);
+        return window;
+    };
+    const auto list=control(WC_LISTVIEWW,L"",LVS_REPORT|LVS_SHOWSELALWAYS|WS_BORDER,33410,20,170,566,110);
+    if(list)
+    {
+        ListView_SetExtendedListViewStyle(list,LVS_EX_FULLROWSELECT|LVS_EX_CHECKBOXES|LVS_EX_DOUBLEBUFFER|LVS_EX_LABELTIP);
+        int index=0;
+        for(const auto& [label,width]:std::array<std::pair<const wchar_t*,int>,3>{{{L"Replace / status",145},{L"Source file",205},{L"Existing destination",215}}})
+        {
+            LVCOLUMNW col{};col.mask=LVCF_TEXT|LVCF_WIDTH;col.pszText=const_cast<wchar_t*>(label);col.cx=ScaleForDpi(width);
+            ListView_InsertColumn(list,index++,&col);
+        }
     }
+    control(WC_BUTTONW,L"Select all replacements",BS_PUSHBUTTON,33411,20,282,180,26);
+    control(WC_BUTTONW,L"Ignore all",BS_PUSHBUTTON,33412,208,282,105,26);
     const auto place = [&](int id,int x,int y,int w,int h) {
         ::SetWindowPos(::GetDlgItem(Handle(),id),nullptr,ScaleForDpi(x),ScaleForDpi(y),ScaleForDpi(w),ScaleForDpi(h),
             SWP_NOZORDER|SWP_NOACTIVATE);
@@ -73,12 +86,13 @@ void CProgressDlg::LayoutCopy()
     DarkMode::AdjustControls(Handle());
 }
 
-bool CProgressDlg::ConfirmCopy(std::wstring plan, std::wstring space, bool skipExisting, bool conflictChoice, bool resume)
+bool CProgressDlg::ConfirmCopy(std::wstring plan, std::wstring space, bool skipExisting, bool conflictChoice, bool resume, std::vector<DriveToolkit::CopyConflict> conflicts)
 {
     std::unique_lock lock(m_progressMutex);
     m_plan = std::move(plan);
     m_skipExisting = skipExisting;
     m_conflictChoice=conflictChoice;
+    m_conflicts=std::move(conflicts);
     m_resumeCopy=resume;
     m_space = std::move(space);
     m_waiting = true;
@@ -240,6 +254,12 @@ bool CProgressDlg::OnInitDialog()
     // A modeless dialog sits in the owner's corner, clear of the items the user can still select
     RECT owner{}, own{};
     if (!m_closed && m_source.empty()) LayoutStatusProgress();
+    if(!m_docked&&m_source.empty())
+    {
+        ModifyStyle(0,WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX,SWP_FRAMECHANGED);
+        ::SetWindowLongPtrW(Handle(),GWL_EXSTYLE,(::GetWindowLongPtrW(Handle(),GWL_EXSTYLE)&~WS_EX_TOOLWINDOW)|WS_EX_APPWINDOW);
+        ::SetWindowPos(Handle(),nullptr,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_FRAMECHANGED);
+    }
     if (m_docked) {}
     else if (!m_closed || !::GetWindowRect(GetDialogOwner(m_parent), &owner) || !::GetWindowRect(m_hWnd, &own))
         CenterWindow();
@@ -299,6 +319,17 @@ void CProgressDlg::SetTransferOverall(ULONGLONG attempted, ULONGLONG files, ULON
     m_verifiedBytes = verified;
 }
 
+void CProgressDlg::OnConflictSelection(UINT id)
+{
+    const auto list=::GetDlgItem(Handle(),33410);
+    if(!list||!m_readyShown||!m_waiting) return;
+    ::SendMessageW(list,WM_SETREDRAW,FALSE,0);
+    for(size_t i=0;i<m_conflicts.size();++i)
+        ListView_SetCheckState(list,static_cast<int>(i),id==33411&&m_conflicts[i].replaceable);
+    ::SendMessageW(list,WM_SETREDRAW,TRUE,0);
+    ::InvalidateRect(list,nullptr,TRUE);
+}
+
 void CProgressDlg::OnPause()
 {
     bool paused;
@@ -308,8 +339,11 @@ void CProgressDlg::OnPause()
         if (m_waiting)
         {
             if (!m_readyShown || m_cancelRequested) return;
-            m_replaceExisting=m_conflictChoice&&::SendMessageW(::GetDlgItem(Handle(),33410),CB_GETCURSEL,0,0)==1;
-            ::ShowWindow(::GetDlgItem(Handle(),33410),SW_HIDE);
+            const auto list=::GetDlgItem(Handle(),33410);
+            for(size_t i=0;i<m_conflicts.size();++i)
+                m_conflicts[i].replace=m_conflicts[i].replaceable&&list&&ListView_GetCheckState(list,static_cast<int>(i));
+            for(int id:{33410,33411,33412}) ::ShowWindow(::GetDlgItem(Handle(),id),SW_HIDE);
+            for(int id:{IDC_PROGRESS_MESSAGE,IDC_PROGRESS_BAR,IDC_TOOLKIT_TRANSFER_OVERALL,33408}) ::ShowWindow(::GetDlgItem(Handle(),id),SW_SHOWNA);
             m_startedAt = now;
             m_waiting = false;
             GetDlgItem(IDC_TOOLKIT_TRANSFER_PAUSE).SetText(L"Pause");
@@ -385,9 +419,32 @@ void CProgressDlg::UpdateDisplay()
             GetDlgItem(33400).SetText(m_plan);
             GetDlgItem(33407).SetText(m_space);
             GetDlgItem(IDC_TOOLKIT_TRANSFER_PAUSE).SetText(m_resumeCopy?L"Resume copy":L"Start copy");
-            ::ShowWindow(::GetDlgItem(Handle(),33410),m_conflictChoice?SW_SHOWNA:SW_HIDE);
+            if(m_conflictChoice&&!m_conflicts.empty())
+            {
+                const auto list=::GetDlgItem(Handle(),33410);
+                if(list)
+                {
+                    ::SendMessageW(list,WM_SETREDRAW,FALSE,0);
+                    for(size_t i=0;i<m_conflicts.size();++i)
+                    {
+                        const auto& row=m_conflicts[i];
+                        std::wstring label=row.identical?L"Identical — skip":row.replaceable?L"Different":L"Unavailable — skip";
+                        LVITEMW item{};item.mask=LVIF_TEXT;item.iItem=static_cast<int>(i);item.pszText=label.data();
+                        const auto n=ListView_InsertItem(list,&item);
+                        if(n>=0)
+                        {
+                            ListView_SetItemText(list,n,1,const_cast<wchar_t*>(row.source.c_str()));
+                            ListView_SetItemText(list,n,2,const_cast<wchar_t*>(row.destination.c_str()));
+                            ListView_SetCheckState(list,n,FALSE);
+                        }
+                    }
+                    ::SendMessageW(list,WM_SETREDRAW,TRUE,0);
+                }
+                for(int id:{IDC_PROGRESS_MESSAGE,IDC_PROGRESS_BAR,IDC_TOOLKIT_TRANSFER_OVERALL,33408}) ::ShowWindow(::GetDlgItem(Handle(),id),SW_HIDE);
+                for(int id:{33410,33411,33412}) ::ShowWindow(::GetDlgItem(Handle(),id),SW_SHOWNA);
+            }
             GetDlgItem(IDC_TOOLKIT_TRANSFER_PAUSE).EnableWindow(true);
-            GetDlgItem(33409).SetText(m_resumeCopy?L"Resume uses the saved plan; verified files are rechecked.":L"Identical files are skipped. Choose how to handle existing files.");
+            GetDlgItem(33409).SetText(m_resumeCopy?L"Resume uses the saved plan; verified files are rechecked.":L"Check different files to replace; unchecked and identical files are skipped.");
         }
         UpdateCopyClock(paused,fraction);
         if (!m_startedAt)
