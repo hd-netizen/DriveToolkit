@@ -595,9 +595,11 @@ void CProgressDlg::OnOK()
         UpdateDisplay();
         m_progressCtrl.SetMarquee(false,0);
         m_progressCtrl.ModifyStyle(PBS_MARQUEE,0);
+        m_progressCtrl.SetCompleted(m_success);
         m_progressCtrl.SetPos(m_success ? 100 : 0);
-        m_messageCtrl.SetText(m_result);
-        GetDlgItem(33409).SetText(L"Verification finished. Close to return to the filing list.");
+        m_progressCtrl.RedrawWindow(RDW_INVALIDATE | RDW_NOERASE | RDW_UPDATENOW);
+        m_messageCtrl.SetText(m_success ? L"100% — Copy and verification complete · " + m_result : m_result);
+        GetDlgItem(33409).SetText(m_success ? L"Copy and verification completed successfully." : L"Copy incomplete or verification failed. Review the result.");
         GetDlgItem(IDC_TOOLKIT_TRANSFER_PAUSE).ShowWindow(SW_HIDE);
         ::SetWindowLongPtrW(m_cancelButton.Handle(),GWLP_ID,IDOK);
         m_cancelButton.SetText(L"Close");
@@ -659,7 +661,7 @@ void CWdsProgressCtrl::OnPaint()
     }
 
     // Draw progress fill (square)
-    const COLORREF progColor = DarkMode::SystemColor(COLOR_HIGHLIGHT);
+    const COLORREF progColor = m_completed ? RGB(22,163,74) : DarkMode::SystemColor(COLOR_HIGHLIGHT);
     CRect progRect = rect;
     progRect.Deflate(1, 1);
 

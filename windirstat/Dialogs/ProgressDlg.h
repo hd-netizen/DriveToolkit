@@ -13,6 +13,9 @@ class CWdsProgressCtrl final : public MessageTarget<CWdsProgressCtrl, CProgressC
 {
 public:
     CWdsProgressCtrl() = default;
+    void SetCompleted(bool completed) { m_completed=completed; }
+private:
+    bool m_completed=false;
 
 protected:
     void OnPaint();
