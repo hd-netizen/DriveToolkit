@@ -1409,6 +1409,9 @@ DestinationPrecheck CheckFilingListDestination(const std::wstring& list, const s
     const auto root=LongPath(sourceRoot), target=LongPath(destination);
     const auto rootPins=OpenTransferFolder(sourceRoot,"source"), targetPins=OpenTransferFolder(destination,"destination");
     const auto scope=Canonical(rootPins.back());
+    const auto destScope=Canonical(targetPins.back());
+    if(WithinPath(destScope,scope,true)||WithinPath(scope,destScope,true))
+        Error(ERROR_INVALID_PARAMETER,"Source and destination trees must be separate");
     const auto listPath=LongPath(list);
     const auto listParents=OpenTransferFolder(listPath.parent_path().native(),"filing list parent");
     const auto listPin=OpenJobRecord(listPath);
@@ -1487,7 +1490,9 @@ FilingPreview PreviewFilingList(const std::wstring& file, unsigned threshold, un
             if (line.empty()) continue;
             const auto path = DecodeLine(line);
             if (!IsFilingListPath(path) || path.ends_with(L'\\')) Error(ERROR_INVALID_NAME);
-            if (measureRoot.empty()) result.paths.emplace_back(path);
+            result.paths.emplace_back(path);
+            result.sourcePaths.emplace_back(path);
+            result.sizes.push_back(UINT64_MAX);
             ++result.totals.plannedFiles;
             ++result.totals.unknownSizes;
         }
@@ -1511,9 +1516,11 @@ FilingPreview PreviewFilingList(const std::wstring& file, unsigned threshold, un
     if (measureRoot.empty())
     {
         VisitLayoutEntries(stream, threshold, percent, seed, cancelled, adoptLayout, [&](RelativePlanEntry&& entry) {
-            if (entry.directory) entry.layout += L"\\";
-            else ++result.totals.plannedFiles;
+            if (entry.directory) {entry.layout += L"\\";entry.source += L"\\";}
+            else {++result.totals.plannedFiles;++result.totals.unknownSizes;}
             result.paths.emplace_back(std::move(entry.layout));
+            result.sourcePaths.emplace_back(std::move(entry.source));
+            result.sizes.push_back(entry.directory?0:UINT64_MAX);
         });
     }
     else
@@ -1525,6 +1532,9 @@ FilingPreview PreviewFilingList(const std::wstring& file, unsigned threshold, un
         fs::path current;
         std::vector<Handle> pins;
         VisitLayoutEntries(stream, threshold, percent, seed, cancelled, adoptLayout, [&](const RelativePlanEntry& entry) {
+            result.paths.emplace_back(entry.directory?entry.layout+L"\\":entry.layout);
+            result.sourcePaths.emplace_back(entry.directory?entry.source+L"\\":entry.source);
+            result.sizes.push_back(entry.directory?0:UINT64_MAX);
             if (entry.directory) return;
             ++result.totals.plannedFiles;
             try
@@ -1542,6 +1552,7 @@ FilingPreview PreviewFilingList(const std::wstring& file, unsigned threshold, un
                 if (!GetFileAttributesExW(input.c_str(),GetFileExInfoStandard,&data) ||
                     (data.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) Error(ERROR_INVALID_DATA);
                 const auto bytes = (static_cast<std::uint64_t>(data.nFileSizeHigh)<<32) | data.nFileSizeLow;
+                result.sizes.back()=bytes;
                 result.totals.bytes += std::min(bytes,UINT64_MAX-result.totals.bytes);
             }
             catch (const std::system_error&) { ++result.totals.unknownSizes; }
@@ -1549,6 +1560,71 @@ FilingPreview PreviewFilingList(const std::wstring& file, unsigned threshold, un
     }
     if (cancelled()) return {};
     return result;
+}
+
+std::vector<std::wstring> FindMatchingCopyJobs(const std::wstring& sourceRoot, const std::wstring& destination,
+    const FilingPreview& selection, const std::function<bool()>& cancelled)
+{
+    std::vector<std::wstring> matches;
+    if(selection.paths.empty()||selection.paths.size()!=selection.sourcePaths.size()) return matches;
+    const auto src=OpenTransferFolder(sourceRoot,"source"), dst=OpenTransferFolder(destination,"destination");
+    const auto original=Canonical(src.back()), target=Canonical(dst.back());
+    if(WithinPath(original,target,true)||WithinPath(target,original,true))
+        Error(ERROR_INVALID_PARAMETER,"Source and destination trees must be separate");
+    const auto srcId=GetJobIdentity(src.back()), dstId=GetJobIdentity(dst.back());
+    if(srcId.empty()||dstId.empty()) return matches;
+    TransferResult result;
+    const TransferProgress noProgress{};
+    Transfer reader(result,cancelled,noProgress);
+    std::error_code ec;
+    for(fs::directory_iterator it(LongPath(destination),ec),end;!ec&&it!=end&&!cancelled();it.increment(ec))
+    {
+        const auto job=it->path();
+        if(!job.filename().native().starts_with(L"DriveToolkit-Copy-")) continue;
+        try
+        {
+            const auto jobPin=OpenDirectory(job);
+            if(GetFileAttributesW((job/NetManifest).c_str())!=INVALID_FILE_ATTRIBUTES||
+                GetFileAttributesW((job/CopiedManifest).c_str())!=INVALID_FILE_ATTRIBUTES) continue;
+            const auto records=job/StateFolder;
+            const auto statePin=OpenDirectory(records);
+            // A live job's exclusive lock is not readable. Never offer it.
+            const auto lock=OpenJobRecord(records/L"Job.lock");
+            const auto metaPin=OpenJobRecord(records/L"Job.tsv");
+            std::ifstream meta(records/L"Job.tsv",std::ios::binary);
+            std::string line;
+            ReadJobLine(meta,line,TransferJobHeader);if(!line.empty()) continue;
+            ReadJobLine(meta,line,"job_identity\t");if(line!=GetJobIdentity(jobPin)) continue;
+            ReadJobLine(meta,line,"destination_identity\t");if(line!=dstId) continue;
+            ReadJobLine(meta,line,"source_identity\t");if(line!=srcId) continue;
+            ReadJobLine(meta,line,"container\t");if(!line.empty()) continue;
+            ReadJobLine(meta,line,"plan\t");if(line!="Transfer-plan.tsv"&&line!="Sample-plan.tsv") continue;
+            const auto plan=records/DecodeLine(line);
+            ReadJobLine(meta,line,"plan_sha256\t");
+            const auto pin=OpenJobRecord(plan);
+            if(line.size()!=64||reader.HashFile(pin)!=line||cancelled()) continue;
+            std::ifstream rows(plan,std::ios::binary);
+            ReadJobLine(rows,line,IdentityFilingListHeader);if(!line.empty()) continue;
+            ReadJobLine(rows,line,"root\t");if(line.empty()) continue;
+            size_t index=0;bool equal=true,complete=false;
+            while(!cancelled()&&ReadListLine(rows,line))
+            {
+                if(line==FilingListFooter){complete=true;break;}
+                if(line.empty()||SampleMetadata(line)) continue;
+                const auto entry=ParsePlanEntry(line);
+                if(index>=selection.paths.size()){equal=false;break;}
+                const auto tail=entry.directory?L"\\":L"";
+                if(selection.sourcePaths[index].native()!=entry.source+tail||
+                    selection.paths[index].native()!=entry.layout+tail){equal=false;break;}
+                ++index;
+            }
+            if(equal&&complete&&index==selection.paths.size()&&!ReadListLine(rows,line))
+                matches.push_back(PlainPath(job.native()));
+        }
+        catch(const std::system_error&) { /* malformed, busy or unrelated job */ }
+    }
+    std::ranges::sort(matches,std::greater<>{});
+    return matches;
 }
 
 TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring& destinationPath,
@@ -1667,12 +1743,14 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
             if (SameDirectory(sourceInfo, info))
                 Error(ERROR_INVALID_PARAMETER, "The destination is inside the source folder");
         }
-        if (WithinPath(target, original, true))
-            Error(ERROR_INVALID_PARAMETER, "The destination is inside the source folder");
+        if (WithinPath(target, original, true) || WithinPath(original,target,true))
+            Error(ERROR_INVALID_PARAMETER, "Source and destination trees must be separate");
     }
 
     if (fromFilingList)
     {
+        if(options.existingPolicy==ExistingFilePolicy::Replace&&scopePins.empty())
+            Error(ERROR_INVALID_PARAMETER,"Replacement requires a validated separate source root");
         const auto started = GetTickCount64();
         transfer.LoadHistory(destination);
         if (!options.verifyOnly) { transfer.directDestination=destination; transfer.existingPolicy=options.existingPolicy; }
@@ -1685,6 +1763,8 @@ TransferResult CopySelection(const std::wstring& sourcePath, const std::wstring&
     {
         const auto path = LongPath(options.reconciliationReport);
         reportPins = OpenTransferFolder(path.parent_path().native(), "reconciliation report parent");
+        if(!scope.empty()&&WithinPath(Canonical(reportPins.back()),scope,true))
+            Error(ERROR_INVALID_PARAMETER,"Report output must be outside the source folder");
         transfer.receipt.open(path, std::ios::binary | std::ios::noreplace);
         if (!transfer.receipt) Error(ERROR_OPEN_FAILED, "Creating the reconciliation report");
         result.receiptPath = path.native();

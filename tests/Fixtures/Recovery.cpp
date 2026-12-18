@@ -632,6 +632,36 @@ void CheckTransfer(const std::wstring& fixture)
             Require(rejected && !fs::exists(base/L"merge-invalid.tsv"),"conflicting mappings and roots are rejected before output");
         }
     });
+    Test("matching paused filing list is detected without writes and source is protected", [&]
+    {
+        const auto dest=target/L"auto-resume", list=base/L"auto-resume.tsv";
+        fs::create_directory(dest);
+        DriveToolkit::WriteRelativeFilingList(source.wstring(),list.wstring(),
+            {{chosen.wstring(),L"Archive\\chosen.txt"},{omitted.wstring(),L"Archive\\other.txt"}},[]{return false;},true);
+        const auto preview=DriveToolkit::PreviewFilingList(list.wstring(),0,0,0,source.wstring());
+        Require(preview.paths.size()==2&&preview.sourcePaths.size()==2&&preview.sizes.size()==2&&
+            preview.totals.unknownSizes==0,"paired measured previews");
+        bool stop=false;
+        const auto initial=DriveToolkit::CopySelection(list.wstring(),dest.wstring(),true,[&]{return stop;},
+            [&](bool,auto,auto){stop=true;},{.sourceScope=source.wstring(),.cleanCompletedJob=true});
+        Require(initial.cancelled&&!initial.finalized,"interrupted filing-list job");
+        const auto matches=DriveToolkit::FindMatchingCopyJobs(source.wstring(),dest.wstring(),preview,[]{return false;});
+        Require(matches.size()==1&&fs::equivalent(matches.front(),initial.outputFolder),"only matching paused plan offered");
+        auto other=preview;other.paths.front()=L"Different.txt";
+        Require(DriveToolkit::FindMatchingCopyJobs(source.wstring(),dest.wstring(),other,[]{return false;}).empty(),
+            "changed layout does not resume");
+        const auto done=DriveToolkit::CopySelection(source.wstring(),dest.wstring(),false,[]{return false;},{},
+            {.resumeJob=initial.outputFolder,.cleanCompletedJob=true});
+        Require(done.finalized&&done.cleanupComplete&&ReadBytes(chosen.wstring())==bytes,"resume preserves source");
+        bool rejected=false;
+        try {DriveToolkit::CopySelection(list.wstring(),source.parent_path().wstring(),true,[]{return false;},{},
+            {.sourceScope=source.wstring(),.existingPolicy=DriveToolkit::ExistingFilePolicy::Replace});}
+        catch(const std::system_error&) {rejected=true;}
+        Require(rejected&&ReadBytes(chosen.wstring())==bytes,"ancestor destination rejected before replacement");
+        const auto flatten=DriveToolkit::PreviewFilingList(list.wstring(),3,0,0,source.wstring(),[]{return false;},true);
+        Require(flatten.paths.size()==2&&flatten.sourcePaths==preview.sourcePaths&&flatten.paths!=preview.paths,
+            "flatten applies independently to adopted layout");
+    });
     Test("interrupted clean job retains state and successful resume finalizes", [&]
     {
         const auto destination=target/L"clean-resume";fs::create_directory(destination);

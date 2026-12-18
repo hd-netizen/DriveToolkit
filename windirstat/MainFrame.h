@@ -291,7 +291,9 @@ public:
     void ChooseTransferMethod();
     void RunMultiDestinationTransfer();
     std::wstring m_transferSource, m_transferTarget, m_filingList;
-    CWnd m_copyPreview, m_beforeTree, m_afterTree;
+    CWnd m_copyPreview, m_copySourcePreview, m_beforeTree, m_afterTree;
+    std::array<HWND,2> m_copyDepth{};
+    void OnCopyDepth(UINT id);
     DriveToolkit::GeneralAuditPlan m_sample;
     DriveToolkit::GeneralAuditOptions m_settings;
     std::vector<std::wstring> m_extensions;
@@ -308,7 +310,7 @@ public:
     bool m_adoptFilingLayout = true;
     void RefreshCopyPreview();
     bool ImportFilingLists();
-    std::map<HTREEITEM,std::wstring> m_copyDetails;
+    std::map<HTREEITEM,std::wstring> m_copyDetails,m_copySourceDetails;
     std::wstring m_copyStatus, m_driveStatus, m_savedListStatus;
     ULONGLONG m_savedListUntil = 0;
     MessageResult OnNotify(WPARAM wParam, LPARAM lParam) override;
@@ -492,6 +494,7 @@ inline std::span<const RouteEntry> CMainFrame::Routes()
         Route::Control<&OnPdfTargetChanged>(EN_CHANGE,33518,33518),
         Route::Control<&OnPdfTargetChanged>(EN_CHANGE,33522,33522),
         Route::Control<&OnPdfTargetButton>(BN_CLICKED,33524,33527),
+        Route::Control<&OnCopyDepth>(CBN_SELCHANGE,33530,33531),
         Route::Window<&OnPdfSlider>(WM_HSCROLL),
         Route::Window<&OnPdfScrollBar>(WM_VSCROLL),
         Route::Window<&OnPdfWheel>(WM_MOUSEWHEEL),

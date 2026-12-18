@@ -87,7 +87,8 @@ struct TransferOptions
 struct FilingPreview
 {
     std::wstring root;
-    std::vector<std::filesystem::path> paths;
+    std::vector<std::filesystem::path> paths, sourcePaths;
+    std::vector<std::uint64_t> sizes; // UINT64_MAX means unknown
     TransferTotals totals;
 };
 FilingPreview PreviewFilingList(const std::wstring& file, unsigned threshold,
@@ -138,6 +139,9 @@ struct DestinationPrecheck
 DestinationPrecheck CheckFilingListDestination(const std::wstring& list, const std::wstring& sourceRoot,
     const std::wstring& destination, unsigned threshold, unsigned percent, std::uint64_t seed, bool adoptLayout,
     const std::function<bool()>& cancelled, const std::function<void(std::uint64_t)>& progress = {});
+// Read-only detection: only identity-bound jobs with the exact selected plan.
+std::vector<std::wstring> FindMatchingCopyJobs(const std::wstring& sourceRoot, const std::wstring& destination,
+    const FilingPreview& selection, const std::function<bool()>& cancelled);
 bool IsFilingListPath(std::wstring_view path);
 std::string EncodeFilingPath(std::wstring_view path);
 TransferResult CopySelection(const std::wstring& source, const std::wstring& destination,

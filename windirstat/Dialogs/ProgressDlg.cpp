@@ -47,6 +47,16 @@ void CProgressDlg::LayoutCopy()
     field(33407,20,138,566,L"Checking destination space…",SS_ENDELLIPSIS);
     field(33408,20,267,566,L"",SS_CENTER);
     field(33409,20,292,566,L"Originals are preserved. Each new copy is verified with SHA-256.",SS_CENTER);
+    const auto choice=CreateWindowExW(0,WC_COMBOBOXW,L"",WS_CHILD|WS_TABSTOP|CBS_DROPDOWNLIST|WS_VSCROLL,
+        ScaleForDpi(20),ScaleForDpi(324),ScaleForDpi(288),ScaleForDpi(100),Handle(),
+        reinterpret_cast<HMENU>(33410),GetAppInstance(),nullptr);
+    if(choice)
+    {
+        ::SendMessageW(choice,WM_SETFONT,reinterpret_cast<WPARAM>(GetAppFont(choice)),0);
+        for(const auto* text:{L"Ignore existing (default)",L"Replace existing after verification"})
+            ::SendMessageW(choice,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(text));
+        ::SendMessageW(choice,CB_SETCURSEL,0,0);
+    }
     const auto place = [&](int id,int x,int y,int w,int h) {
         ::SetWindowPos(::GetDlgItem(Handle(),id),nullptr,ScaleForDpi(x),ScaleForDpi(y),ScaleForDpi(w),ScaleForDpi(h),
             SWP_NOZORDER|SWP_NOACTIVATE);
@@ -63,11 +73,13 @@ void CProgressDlg::LayoutCopy()
     DarkMode::AdjustControls(Handle());
 }
 
-bool CProgressDlg::ConfirmCopy(std::wstring plan, std::wstring space, bool skipExisting)
+bool CProgressDlg::ConfirmCopy(std::wstring plan, std::wstring space, bool skipExisting, bool conflictChoice, bool resume)
 {
     std::unique_lock lock(m_progressMutex);
     m_plan = std::move(plan);
     m_skipExisting = skipExisting;
+    m_conflictChoice=conflictChoice;
+    m_resumeCopy=resume;
     m_space = std::move(space);
     m_waiting = true;
     m_transferReady.wait(lock,[this] { return !m_waiting || m_cancelRequested.load(); });
@@ -296,6 +308,8 @@ void CProgressDlg::OnPause()
         if (m_waiting)
         {
             if (!m_readyShown || m_cancelRequested) return;
+            m_replaceExisting=m_conflictChoice&&::SendMessageW(::GetDlgItem(Handle(),33410),CB_GETCURSEL,0,0)==1;
+            ::ShowWindow(::GetDlgItem(Handle(),33410),SW_HIDE);
             m_startedAt = now;
             m_waiting = false;
             GetDlgItem(IDC_TOOLKIT_TRANSFER_PAUSE).SetText(L"Pause");
@@ -370,9 +384,10 @@ void CProgressDlg::UpdateDisplay()
             m_readyShown = true;
             GetDlgItem(33400).SetText(m_plan);
             GetDlgItem(33407).SetText(m_space);
-            GetDlgItem(IDC_TOOLKIT_TRANSFER_PAUSE).SetText(m_skipExisting ? L"Skip existing & copy" : L"Start copy");
+            GetDlgItem(IDC_TOOLKIT_TRANSFER_PAUSE).SetText(m_resumeCopy?L"Resume copy":L"Start copy");
+            ::ShowWindow(::GetDlgItem(Handle(),33410),m_conflictChoice?SW_SHOWNA:SW_HIDE);
             GetDlgItem(IDC_TOOLKIT_TRANSFER_PAUSE).EnableWindow(true);
-            GetDlgItem(33409).SetText(L"Identical files are skipped. Replacement requires explicit approval.");
+            GetDlgItem(33409).SetText(m_resumeCopy?L"Resume uses the saved plan; verified files are rechecked.":L"Identical files are skipped. Choose how to handle existing files.");
         }
         UpdateCopyClock(paused,fraction);
         if (!m_startedAt)

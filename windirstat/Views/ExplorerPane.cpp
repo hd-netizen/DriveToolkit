@@ -1395,7 +1395,7 @@ void CExplorerPane::LoadBasket()
 }
 
 void CExplorerPane::PopulatePreview(HWND tree, const std::vector<std::filesystem::path>& paths, const wchar_t* emptyText,
-    std::map<HTREEITEM,std::wstring>* details) const
+    std::map<HTREEITEM,std::wstring>* details, const std::vector<std::uint64_t>* sizes) const
 {
     if (details) details->clear();
     struct PreviewNode
@@ -1403,6 +1403,7 @@ void CExplorerPane::PopulatePreview(HWND tree, const std::vector<std::filesystem
         HTREEITEM node;
         size_t parent;
         size_t files = 0, children = 0;
+        std::uint64_t bytes=0, unknown=0;
     };
     std::vector<PreviewNode> nodes{{TVI_ROOT,0}};
     const bool visible = (::GetWindowLongPtrW(tree,GWL_STYLE) & WS_VISIBLE) != 0;
@@ -1421,8 +1422,10 @@ void CExplorerPane::PopulatePreview(HWND tree, const std::vector<std::filesystem
         return TreeView_InsertItem(tree,&item);
     };
     if (paths.empty()) insert(TVI_ROOT,emptyText,I_IMAGENONE);
+    size_t index=paths.size();
     for (const auto& path : paths | std::views::reverse)
     {
+        --index;
         std::filesystem::path key;
         size_t parent = 0;
         for (const auto& part : path)
@@ -1439,8 +1442,11 @@ void CExplorerPane::PopulatePreview(HWND tree, const std::vector<std::filesystem
                 {
                     auto type = ext.empty() ? std::wstring(L"File") : ext.substr(1);
                     if (!ext.empty()) for (auto& c : type) c = static_cast<wchar_t>(towupper(c));
-                    (*details)[file] = std::move(type);
+                    const auto bytes=sizes&&index<sizes->size()?(*sizes)[index]:UINT64_MAX;
+                    (*details)[file]=sizes?(bytes==UINT64_MAX?L"Size unknown":FormatBytes(bytes)):std::move(type);
                     ++nodes[parent].files;
+                    if(bytes==UINT64_MAX) ++nodes[parent].unknown;
+                    else nodes[parent].bytes+=std::min(bytes,UINT64_MAX-nodes[parent].bytes);
                 }
                 break;
             }
@@ -1463,6 +1469,9 @@ void CExplorerPane::PopulatePreview(HWND tree, const std::vector<std::filesystem
         (*details)[folder.node] = std::format(L"{} {} · {} {}",FormatCount(folder.files),
             folder.files == 1 ? L"file" : L"files",FormatCount(folder.children),
             folder.children == 1 ? L"folder" : L"folders");
+        parent.bytes+=std::min(folder.bytes,UINT64_MAX-parent.bytes);
+        parent.unknown+=folder.unknown;
+        if(sizes) (*details)[folder.node]+=L" · "+(folder.unknown?L"≥ "+FormatBytes(folder.bytes)+L" (partial)":FormatBytes(folder.bytes));
     }
     for (size_t i=1; i<nodes.size(); ++i)
         if (paths.size() <= 500 || !nodes[i].parent) TreeView_Expand(tree,nodes[i].node,TVE_EXPAND);

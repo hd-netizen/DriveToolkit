@@ -425,6 +425,9 @@ public static class WorkspaceUi {
     $copyTree = [WorkspaceUi]::GetDlgItem($window,33190)
     Wait-For { [WorkspaceUi]::IsWindowVisible($copyTree) -and [int][WorkspaceUi]::Message($copyTree,0x1105,[IntPtr]::Zero,[IntPtr]::Zero) -ge 2050 }
     if ([WorkspaceUi]::IsWindowVisible([WorkspaceUi]::GetDlgItem($window,33010))) { throw 'A snapshot source must follow the filing list.' }
+    $sourceTree = [WorkspaceUi]::GetDlgItem($window,33193)
+    if (![WorkspaceUi]::IsWindowVisible($sourceTree) -or [int][WorkspaceUi]::Message($sourceTree,0x1105,[IntPtr]::Zero,[IntPtr]::Zero) -lt 2050) { throw 'Source preview missing.' }
+    foreach ($id in 33530,33531) { if (![WorkspaceUi]::IsWindowVisible([WorkspaceUi]::GetDlgItem($window,$id))) { throw 'Preview depth control missing.' } }
     Save-WorkspacePreview 'copy-filing-list.png'
     $runCopy = [WorkspaceUi]::GetDlgItem($window,33020)
     Wait-For { [WorkspaceUi]::IsWindowEnabled($runCopy) }
