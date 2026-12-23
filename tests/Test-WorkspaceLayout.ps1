@@ -287,7 +287,9 @@ public static class WorkspaceUi {
         }
         $reviewMarkdown = Wait-Popup 'Review Markdown conversion'
         Save-WorkspacePreview 'markdown-review.png' $reviewMarkdown
-        Accept-Dialog $reviewMarkdown 6
+        if ((Get-ControlText ([WorkspaceUi]::GetDlgItem($reviewMarkdown,1070))) -notmatch 'Convert 3 selected files') { throw 'Markdown review does not list three selected files.' }
+        # CMessageBoxDlg uses fixed control slots rather than IDYES/IDOK.
+        Accept-Dialog $reviewMarkdown 1065
         $resultMarkdown = Wait-Popup 'Markdown conversion results'
         Save-WorkspacePreview 'markdown-results.png' $resultMarkdown
         $batches = @(Get-ChildItem -LiteralPath $markdownOutput -Directory -Filter 'Markdown_*')
@@ -300,7 +302,8 @@ public static class WorkspaceUi {
             $body -notmatch 'Excavation' -or $body -notmatch '17') { throw 'Markdown output lost expected text or table values.' }
         if (Compare-Object $hashes @($inputFiles | ForEach-Object { (Get-FileHash -LiteralPath $_).Hash })) { throw 'Markdown conversion modified a source document.' }
         if ((Get-Content -LiteralPath (Join-Path $markdownOutput '工程 report.md') -Raw) -ne 'Do not replace this file.') { throw 'Existing output was modified.' }
-        Accept-Dialog $resultMarkdown 1
+        if ((Get-ControlText ([WorkspaceUi]::GetDlgItem($resultMarkdown,1070))) -notmatch 'Converted 2 of 3 documents') { throw 'Markdown results did not report two successful conversions and one failure.' }
+        Accept-Dialog $resultMarkdown 1066
         $openFolder = Wait-Popup 'Convert to Markdown'
         Accept-Dialog $openFolder 7
         Wait-For { [WorkspaceUi]::IsWindowEnabled($window) -and [WorkspaceUi]::IsWindowVisible($driveTile) }
