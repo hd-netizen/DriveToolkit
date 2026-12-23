@@ -172,6 +172,94 @@ public static class WorkspaceUi {
     foreach ($id in @(33500,33501,33502,33503,33508)) {
         if (![WorkspaceUi]::IsWindowVisible([WorkspaceUi]::GetDlgItem($window,$id))) { throw 'Missing module tile' }
     }
+
+    # Exercise the real home tile, native pickers and batch output (same binaries shipped in the ZIP).
+    if (!$Dark) {
+        Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+        $markdownInput = Join-Path $fixture 'markdown inputs'
+        $markdownOutput = Join-Path $fixture 'markdown outputs'
+        [void][IO.Directory]::CreateDirectory($markdownInput)
+        [void][IO.Directory]::CreateDirectory($markdownOutput)
+        $inputFiles = @(
+            (Join-Path $markdownInput '工程 report.txt'),
+            (Join-Path $markdownInput '工程 report.html'),
+            (Join-Path $markdownInput 'empty.txt')
+        )
+        [IO.File]::WriteAllText($inputFiles[0], 'Site record: concrete quantity 42.')
+        [IO.File]::WriteAllText($inputFiles[1], '<h1>工程報告</h1><table><tr><th>Item</th><th>Quantity</th></tr><tr><td>Excavation</td><td>17</td></tr></table>')
+        [IO.File]::WriteAllBytes($inputFiles[2], [byte[]]::new(0))
+        $hashes = @($inputFiles | ForEach-Object { (Get-FileHash -LiteralPath $_).Hash })
+        [IO.File]::WriteAllText((Join-Path $markdownOutput '工程 report.md'), 'Do not replace this file.')
+        function Find-PickerEdit([IntPtr]$popup) {
+            $root = [Windows.Automation.AutomationElement]::FromHandle($popup)
+            $condition = [Windows.Automation.PropertyCondition]::new(
+                [Windows.Automation.AutomationElement]::ControlTypeProperty,
+                [Windows.Automation.ControlType]::Edit)
+            $edits = $root.FindAll([Windows.Automation.TreeScope]::Descendants,$condition)
+            foreach ($edit in $edits) {
+                if ($edit.Current.Name -match '^(File name|Folder):?$' -or $edit.Current.AutomationId -eq '1148') { return $edit }
+            }
+            foreach ($edit in $edits) {
+                if ($edit.Current.AutomationId -eq '1001') { return $edit }
+            }
+        }
+        function Set-PickerValue([IntPtr]$popup,[string]$value) {
+            $edit = Find-PickerEdit $popup
+            if (!$edit) { throw 'Could not locate the native picker filename field.' }
+            $pattern = $edit.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+            $pattern.SetValue($value)
+            if ($pattern.Current.Value -ne $value) { throw 'Picker did not accept file selection.' }
+        }
+        function Wait-Popup([string]$title) {
+            for ($i=0; $i -lt 600; $i++) {
+                $process.Refresh()
+                if ($process.HasExited) { throw 'Application exited during Markdown conversion.' }
+                $popup = [WorkspaceUi]::GetLastActivePopup($window)
+                if ($popup -ne $window -and [WorkspaceUi]::IsWindowVisible($popup) -and (Get-ControlText $popup) -eq $title) { return $popup }
+                Start-Sleep -Milliseconds 100
+            }
+            throw "Markdown dialog did not appear: $title. Active: $(Get-ControlText ([WorkspaceUi]::GetLastActivePopup($window)))"
+        }
+        function Accept-Dialog([IntPtr]$popup,[int]$id) {
+            $button = [WorkspaceUi]::GetDlgItem($popup,$id)
+            if ($button -eq [IntPtr]::Zero) { throw "Missing dialog button $id : $(Get-ControlText $popup)" }
+            [void][WorkspaceUi]::PostMessage($popup,0x0111,[IntPtr]$id,$button)
+        }
+        [void][WorkspaceUi]::PostMessage($window,0x0111,[IntPtr]33508,[WorkspaceUi]::GetDlgItem($window,33508))
+        $picker = Wait-Popup 'Select documents to convert to Markdown'
+        Set-PickerValue $picker ('"' + ($inputFiles -join '" "') + '"')
+        Accept-Dialog $picker 1
+        # Folder picker caption can vary; identify it by its editable field.
+        Wait-For {
+            $next = [WorkspaceUi]::GetLastActivePopup($window)
+            $next -ne $window -and $next -ne $picker -and [WorkspaceUi]::IsWindowVisible($next) -and
+                [WorkspaceUi]::GetDlgItem($next,1) -ne [IntPtr]::Zero -and $null -ne (Find-PickerEdit $next)
+        }
+        $folderPicker = [WorkspaceUi]::GetLastActivePopup($window)
+        Set-PickerValue $folderPicker $markdownOutput
+        Accept-Dialog $folderPicker 1
+        $reviewMarkdown = Wait-Popup 'Review Markdown conversion'
+        Save-WorkspacePreview 'markdown-review.png' $reviewMarkdown
+        Accept-Dialog $reviewMarkdown 6
+        $resultMarkdown = Wait-Popup 'Markdown conversion results'
+        Save-WorkspacePreview 'markdown-results.png' $resultMarkdown
+        $batches = @(Get-ChildItem -LiteralPath $markdownOutput -Directory -Filter 'Markdown_*')
+        if ($batches.Count -ne 1) { throw 'Expected exactly one Markdown batch output directory.' }
+        $outputs = @(Get-ChildItem -LiteralPath $batches[0].FullName -File)
+        $names = @($outputs.Name | Sort-Object)
+        if (Compare-Object $names @('工程 report (2).md','工程 report.md')) { throw "Unexpected Markdown names: $names" }
+        $body = ($outputs | ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw -Encoding utf8 }) -join [Environment]::NewLine
+        if ($body -notmatch 'Site record: concrete quantity 42' -or $body -notmatch '工程報告' -or
+            $body -notmatch 'Excavation' -or $body -notmatch '17') { throw 'Markdown output lost expected text or table values.' }
+        if (Compare-Object $hashes @($inputFiles | ForEach-Object { (Get-FileHash -LiteralPath $_).Hash })) { throw 'Markdown conversion modified a source document.' }
+        if ((Get-Content -LiteralPath (Join-Path $markdownOutput '工程 report.md') -Raw) -ne 'Do not replace this file.') { throw 'Existing output was modified.' }
+        Accept-Dialog $resultMarkdown 1
+        $openFolder = Wait-Popup 'Convert to Markdown'
+        Accept-Dialog $openFolder 7
+        Wait-For { [WorkspaceUi]::IsWindowEnabled($window) -and [WorkspaceUi]::IsWindowVisible($driveTile) }
+        Write-Host 'Markdown UI batch passed: two local documents, empty-file rejection, duplicate names, Unicode, table values, unchanged originals and existing output.'
+    }
+
     [void][WorkspaceUi]::PostMessage($window,0x0111,[IntPtr]33501,[IntPtr]::Zero)
     Wait-For { (Get-ControlText $scan) -eq 'Choose PDF…' -and [WorkspaceUi]::IsWindowVisible([WorkspaceUi]::GetDlgItem($window,33523)) }
     if (![WorkspaceUi]::IsWindowVisible([WorkspaceUi]::GetDlgItem($window,33518)) -or
