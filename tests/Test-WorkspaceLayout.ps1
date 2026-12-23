@@ -248,7 +248,10 @@ public static class WorkspaceUi {
                 if ($popup -ne $window -and [WorkspaceUi]::IsWindowVisible($popup) -and (Get-ControlText $popup) -eq $title) { return $popup }
                 Start-Sleep -Milliseconds 100
             }
-            throw "Markdown dialog did not appear: $title. Active: $(Get-ControlText ([WorkspaceUi]::GetLastActivePopup($window)))"
+            $active = [WorkspaceUi]::GetLastActivePopup($window)
+            Save-WorkspacePreview 'markdown-dialog-failed.png' $active
+            Write-Host "Picker diagnostics: $([WorkspaceUi]::PickerDiagnostics($active))"
+            throw "Markdown dialog did not appear: $title. Active: $(Get-ControlText $active)"
         }
         function Accept-Dialog([IntPtr]$popup,[int]$id) {
             $button = [WorkspaceUi]::GetDlgItem($popup,$id)
@@ -268,6 +271,20 @@ public static class WorkspaceUi {
         $folderPicker = [WorkspaceUi]::GetLastActivePopup($window)
         Set-PickerValue $folderPicker $markdownOutput
         Accept-Dialog $folderPicker 1
+        # A folder path in the Explorer picker can first navigate into that folder.
+        # If still open, click Select Folder once more to accept the current location.
+        for ($i=0; $i -lt 20; $i++) {
+            Start-Sleep -Milliseconds 250
+            $active = [WorkspaceUi]::GetLastActivePopup($window)
+            if ($active -ne $folderPicker -or ![WorkspaceUi]::IsWindowVisible($folderPicker)) { break }
+            if ($i -eq 7) {
+                Save-WorkspacePreview 'markdown-folder-picker.png' $folderPicker
+                $edit = [WorkspaceUi]::PickerEdit($folderPicker)
+                Write-Host "Folder picker remains open after path navigation. Field: $(Get-ControlText $edit)"
+                # Selecting the current folder is valid when the path was navigated to.
+                Accept-Dialog $folderPicker 1
+            }
+        }
         $reviewMarkdown = Wait-Popup 'Review Markdown conversion'
         Save-WorkspacePreview 'markdown-review.png' $reviewMarkdown
         Accept-Dialog $reviewMarkdown 6
