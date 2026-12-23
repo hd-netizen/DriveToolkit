@@ -357,11 +357,12 @@ void CWorkspaceButton::DrawItem(LPDRAWITEMSTRUCT item)
         if (moduleIcon == 0) { RoundRect(dc,l,t+side/5,r,bot-side/5,6,6); MoveToEx(dc,l+side/8,cy+side/8,nullptr); LineTo(dc,r-side/8,cy+side/8); Ellipse(dc,r-side/4,cy-side/8,r-side/8,cy); }
         else if (moduleIcon == 1) { Rectangle(dc,l+side/8,t,r-side/8,bot); for (int i=1;i<4;++i) { MoveToEx(dc,l+side/4,t+i*side/5,nullptr); LineTo(dc,r-side/4,t+i*side/5); } }
         else if (moduleIcon == 2) { POINT folder[]{{l,t+side/4},{cx,t+side/4},{cx+side/8,t+side/3},{r,t+side/3},{r,bot},{l,bot},{l,t+side/4}}; Polyline(dc,folder,7); MoveToEx(dc,cx,cy,nullptr); LineTo(dc,cx,bot-side/8); MoveToEx(dc,cx-side/8,bot-side/4,nullptr); LineTo(dc,cx,bot-side/8); LineTo(dc,cx+side/8,bot-side/4); }
+        else if (moduleIcon == 4) { Rectangle(dc,l,t,r,bot); MoveToEx(dc,l+side/6,cy+side/6,nullptr); LineTo(dc,l+side/6,cy-side/6); LineTo(dc,l+side/3,cy); LineTo(dc,cx,cy-side/6); LineTo(dc,cx,cy+side/6); MoveToEx(dc,r-side/4,cy-side/6,nullptr); LineTo(dc,r-side/4,cy+side/6); MoveToEx(dc,r-side/3,cy+side/12,nullptr); LineTo(dc,r-side/4,cy+side/6); LineTo(dc,r-side/6,cy+side/12); }
         else { Ellipse(dc,l,t,r,bot); MoveToEx(dc,cx,t+side/4,nullptr); LineTo(dc,cx,bot-side/4); MoveToEx(dc,l+side/4,cy,nullptr); LineTo(dc,r-side/4,cy); }
         const CFont font(-ScaleForDpi(18), FW_SEMIBOLD, wds::strFontSegoeUI); const GdiObjectSelection tf(dc,&font);
         SetBkMode(dc,TRANSPARENT); SetTextColor(dc,DarkMode::Color(DarkMode::ColorRole::WindowText));
         CRect label(face.left+4,cy+side/2+ScaleForDpi(10),face.right-4,face.bottom-ScaleForDpi(8)); const auto title=GetText();
-        DrawTextW(dc,title.c_str(),-1,&label,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
+        DrawTextW(dc,title.c_str(),-1,&label,DT_CENTER|DT_VCENTER|DT_WORDBREAK|DT_END_ELLIPSIS|DT_NOPREFIX);
         if (focused) DrawFocusRect(dc,&face);
         return;
     }
@@ -411,11 +412,11 @@ bool CMainFrame::CreateWorkspace()
         if (!button.Create(Workspaces[i].title, style, CRect(), this, NavFirst + Workspaces[i].id))
             return false;
     }
-    constexpr std::array<const wchar_t*,4> modules{L"Drive Analysis",L"Compress PDF",L"Pack Downloads",L"Merge & extract PDFs"};
+    constexpr std::array<const wchar_t*,5> modules{L"Drive Analysis",L"Compress PDF",L"Pack Downloads",L"Merge & extract PDFs",L"Convert to Markdown"};
     for (size_t i=0;i<modules.size();++i)
     {
         m_moduleTiles[i].moduleIcon=static_cast<int>(i);
-        if (!m_moduleTiles[i].Create(modules[i],style,CRect(),this,33500+static_cast<UINT>(i))) return false;
+        if (!m_moduleTiles[i].Create(modules[i],style,CRect(),this,i==4?33508:33500+static_cast<UINT>(i))) return false;
         SetWindowSubclass(m_moduleTiles[i].Handle(),TileFeedback,1,0);
     }
     if (!m_homeButton.Create(L"← Home",style,CRect(),this,33504) ||
@@ -517,13 +518,15 @@ void CMainFrame::LayoutClient(const CRect& client)
     const bool pages=m_workspacePage==PdfPages;
     put(m_navigation[5],x+homeWidth+gap,top+gap,ScaleForDpi(116),m_workspacePage==Pdf || pages);
     put(m_navigation[6],x+homeWidth+2*gap+ScaleForDpi(116),top+gap,ScaleForDpi(148),m_workspacePage==Pdf || pages);
-    const int tileW=std::min(ScaleForDpi(340),(available-gap)/2);
-    const int tileH=std::max(ScaleForDpi(80),std::min(ScaleForDpi(168),(client.Height()-ScaleForDpi(120)-gap)/2));
-    const int tileX=x+(available-2*tileW-gap)/2;
-    for(int i=0;i<4;++i)
+    const int columns=available>=ScaleForDpi(660)?3:2;
+    const int tileW=std::max(1,std::min(ScaleForDpi(340),(available-(columns-1)*gap)/columns));
+    const int rows=(static_cast<int>(m_moduleTiles.size())+columns-1)/columns;
+    const int tileH=std::max(1,std::min(ScaleForDpi(168),(client.Height()-ScaleForDpi(120)-(rows-1)*gap)/rows));
+    const int tileX=x+(available-columns*tileW-(columns-1)*gap)/2;
+    for(int i=0;i<static_cast<int>(m_moduleTiles.size());++i)
     {
         auto& tile=m_moduleTiles[i];
-        tile.SetWindowPos(nullptr,tileX+(i%2)*(tileW+gap),top+ScaleForDpi(100)+(i/2)*(tileH+gap),tileW,tileH,position);
+        tile.SetWindowPos(nullptr,tileX+(i%columns)*(tileW+gap),top+ScaleForDpi(100)+(i/columns)*(tileH+gap),tileW,tileH,position);
         tile.ShowWindow(home?SW_SHOWNA:SW_HIDE);
     }
     LayoutPdfSettings(right-std::min(ScaleForDpi(330),available/2),top+ScaleForDpi(128),std::min(ScaleForDpi(330),available/2),m_workspacePage==Pdf);
@@ -2661,9 +2664,137 @@ void CMainFrame::PackLocalDownloads()
         ShellExecuteW(Handle(), L"open", plan.destination.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
+
+void CMainFrame::ConvertLocalMarkdown()
+{
+    namespace fs=std::filesystem;
+    namespace util=DriveToolkit::Utilities;
+    const auto engine=util::ExecutablePath().parent_path()/L"tools"/L"markitdown"/L"markitdown.exe";
+    if (!DriveToolkit::PdfTools::Available(engine))
+    {
+        ShowMessageBox(Handle(),L"Extract the full portable ZIP to use MarkItDown.",L"Convert to Markdown",MB_OK|MB_ICONWARNING);
+        return;
+    }
+    CComPtr<IFileOpenDialog> dialog;
+    DWORD options=0;
+    const COMDLG_FILTERSPEC filter{L"Documents and data",
+        L"*.pdf;*.docx;*.pptx;*.xlsx;*.xls;*.csv;*.html;*.htm;*.json;*.xml;*.txt;*.epub;*.msg"};
+    if (FAILED(dialog.CoCreateInstance(CLSID_FileOpenDialog)) || FAILED(dialog->GetOptions(&options)) ||
+        FAILED(dialog->SetOptions(options|FOS_ALLOWMULTISELECT|FOS_FORCEFILESYSTEM|FOS_DONTADDTORECENT|FOS_FILEMUSTEXIST)) ||
+        FAILED(dialog->SetFileTypes(1,&filter))) return;
+    dialog->SetTitle(L"Select documents to convert to Markdown");
+    if (FAILED(dialog->Show(Handle()))) return;
+    CComPtr<IShellItemArray> items;
+    DWORD count=0;
+    if (FAILED(dialog->GetResults(&items)) || FAILED(items->GetCount(&count)) || !count) return;
+    if (count>1000) { ShowMessageBox(Handle(),L"Select at most 1,000 documents at a time.",L"Convert to Markdown",MB_OK); return; }
+    std::vector<fs::path> inputs;
+    std::vector<std::wstring> rows;
+    for (DWORD i=0;i<count;++i)
+    {
+        CComPtr<IShellItem> item;
+        CComHeapPtr<wchar_t> path;
+        if (FAILED(items->GetItemAt(i,&item)) || FAILED(item->GetDisplayName(SIGDN_FILESYSPATH,&path)) || !path) return;
+        inputs.emplace_back(static_cast<const wchar_t*>(path));
+        rows.push_back(inputs.back().wstring());
+    }
+    const auto chosen=CDialog::PickFolder(this);
+    if (!chosen) return;
+    const auto dest=fs::path(*chosen)/(L"Markdown_"+util::LocalStamp());
+    const auto review=std::format(L"Convert {} selected files to UTF-8 Markdown using Microsoft MarkItDown.\n\nSave to a new folder:\n{}\n\nLocal conversion only. Original files stay unchanged. Scanned PDFs may need OCR; visual layout is not retained.",inputs.size(),dest.wstring());
+    if (CMessageBoxDlg::Show(review,rows,L"",false,MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2,
+        this,CSize(660,440),L"Review Markdown conversion").nID!=IDYES) return;
+    if (!CreateDirectoryW(dest.c_str(),nullptr))
+    {
+        ShowMessageBox(Handle(),util::ErrorText(GetLastError()),L"Cannot create output folder",MB_OK|MB_ICONWARNING);
+        return;
+    }
+    size_t converted=0;
+    std::vector<std::wstring> results;
+    CProgressDlg progress(inputs.size(),CProgressDlg::Flags::None,this,[&](auto* p)
+    {
+        for (const auto& input:inputs)
+        {
+            if (p->IsCancelled()) break;
+            std::wstring error;
+            fs::path output;
+            try
+            {
+                util::Handle source(CreateFileW(input.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,
+                    FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_OPEN_NO_RECALL,nullptr));
+                BY_HANDLE_FILE_INFORMATION info{};
+                if (!input.is_absolute() || !source.Valid() || !GetFileInformationByHandle(source.value,&info) ||
+                    (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_OFFLINE)))
+                    error=L"Cannot open this local document.";
+                else
+                {
+                    DriveToolkit::PdfTools::Scratch scratch;
+                    if (scratch.folder.empty()) error=L"Cannot prepare a temporary folder.";
+                    else
+                    {
+                        const auto trial=scratch.folder/L"document.md";
+                        SECURITY_ATTRIBUTES security{sizeof(SECURITY_ATTRIBUTES),nullptr,TRUE};
+                        util::Handle file(CreateFileW(trial.c_str(),GENERIC_WRITE,FILE_SHARE_READ,&security,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr));
+                        if (!file.Valid()) error=util::ErrorText(GetLastError());
+                        else
+                        {
+                            const auto started=GetTickCount64();
+                            std::wstring diagnostic;
+                            const auto code=util::RunQpdf(engine,{input.wstring()},file.value,
+                                [&]{return p->IsCancelled()||GetTickCount64()-started>300000;},&diagnostic);
+                            const bool flushed=FlushFileBuffers(file.value)!=FALSE;
+                            file.Close();
+                            scratch.Track(trial);
+                            if (p->IsCancelled()) break;
+                            if (code==ERROR_CANCELLED) error=L"Conversion timed out.";
+                            else if (code || !flushed) error=diagnostic.empty()?L"MarkItDown could not extract this document.":diagnostic;
+                            else
+                            {
+                                std::error_code ec;
+                                const auto bytes=fs::file_size(trial,ec);
+                                if (ec||!bytes||bytes>32ULL*1024*1024) error=L"No usable Markdown output.";
+                                else
+                                {
+                                    const auto stem=input.stem().wstring();
+                                    for (unsigned suffix=1;suffix<=1000;++suffix)
+                                    {
+                                        const auto name=stem+(suffix==1?L"":L" ("+std::to_wstring(suffix)+L")");
+                                        const auto candidate=dest/(name+L".md"), partial=dest/(name+L".md.partial");
+                                        if (GetFileAttributesW(candidate.c_str())!=INVALID_FILE_ATTRIBUTES ||
+                                            GetFileAttributesW(partial.c_str())!=INVALID_FILE_ATTRIBUTES) continue;
+                                        if (p->IsCancelled()) break;
+                                        if (!CopyFileW(trial.c_str(),partial.c_str(),TRUE))
+                                        { error=util::ErrorText(GetLastError()); break; }
+                                        if (!MoveFileExW(partial.c_str(),candidate.c_str(),0))
+                                        { error=util::ErrorText(GetLastError())+L" — partial: "+partial.filename().wstring(); break; }
+                                        output=candidate; break;
+                                    }
+                                    if (output.empty()&&error.empty()) error=L"No available output name.";
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            catch (const std::exception& e) { error=Localization::ConvertToWideString(e.what()); }
+            if (!output.empty()) { ++converted; results.push_back(L"Saved: "+output.filename().wstring()); }
+            else results.push_back(L"Not converted: "+input.filename().wstring()+L" — "+error);
+            p->Increment();
+        }
+    });
+    progress.ShowModal();
+    const auto report=std::format(L"Converted {} of {} documents.{}\n\n{}",converted,inputs.size(),
+        progress.WasCancelled()?L" Stopped; completed files are retained.":L"",dest.wstring());
+    CMessageBoxDlg::Show(report,results,L"",false,MB_OK|(converted==inputs.size()?MB_ICONINFORMATION:MB_ICONWARNING),
+        this,CSize(680,440),L"Markdown conversion results");
+    if (converted && ShowMessageBox(Handle(),L"Open the Markdown output folder?",L"Convert to Markdown",MB_YESNO|MB_ICONQUESTION)==IDYES)
+        ShellExecuteW(Handle(),L"open",dest.c_str(),nullptr,nullptr,SW_SHOWNORMAL);
+}
+
 void CMainFrame::OnWorkspaceCommand(UINT id)
 {
     const auto* model = CWinDirStatModel::Get();
+    if (id == 33508) { ConvertLocalMarkdown(); return; }
     if (id >= 33500 && id <= 33504)
     {
         constexpr std::array pages{Start,Pdf,Downloads,PdfPages,Home};

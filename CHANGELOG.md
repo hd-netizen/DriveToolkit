@@ -1,3 +1,8 @@
+## 2.11.22 — Local document-to-Markdown conversion
+
+- Add a Convert to Markdown home module powered by Microsoft MarkItDown: select documents, review, batch convert locally to new UTF-8 Markdown files, and report success/failure individually.
+- Bundle and test the offline worker in the Windows portable package; preserve existing source and output files.
+
 ## 2.11.21 — Photo Audit and Explorer refinements
 
 - Give Photo Audit one selection percentage and keep single-photo folders and companions together by default.
