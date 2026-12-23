@@ -75,6 +75,39 @@ LastComparisonBaseline=$baseline
 using System;
 using System.Runtime.InteropServices;
 public static class WorkspaceUi {
+    private delegate bool EnumChildProc(IntPtr window, IntPtr data);
+    [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr window, EnumChildProc cb, IntPtr data);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr window, System.Text.StringBuilder name, int count);
+    [DllImport("user32.dll")] private static extern IntPtr GetParent(IntPtr window);
+    [DllImport("user32.dll")] private static extern int GetDlgCtrlID(IntPtr window);
+    public static string ClassName(IntPtr window) {
+        var name = new System.Text.StringBuilder(128);
+        GetClassName(window,name,name.Capacity); return name.ToString();
+    }
+    public static IntPtr PickerEdit(IntPtr window) {
+        IntPtr match = IntPtr.Zero;
+        var edits = new System.Collections.Generic.List<IntPtr>();
+        EnumChildWindows(window, (child, data) => {
+            if (ClassName(child) != "Edit" || !IsWindowVisible(child) || !IsWindowEnabled(child)) return true;
+            edits.Add(child);
+            for (IntPtr p = child; p != IntPtr.Zero && p != window; p = GetParent(p)) {
+                int id = GetDlgCtrlID(p);
+                if (id == 1148 || id == 1152) { match = child; return false; }
+            }
+            return true;
+        }, IntPtr.Zero);
+        if (match != IntPtr.Zero) return match;
+        foreach (var edit in edits) if (GetDlgCtrlID(edit) == 1001 && ClassName(GetParent(edit)).Contains("Combo")) return edit;
+        return edits.Count == 1 ? edits[0] : IntPtr.Zero;
+    }
+    public static string PickerDiagnostics(IntPtr window) {
+        var entries = new System.Collections.Generic.List<string>();
+        EnumChildWindows(window, (child, data) => {
+            entries.Add(ClassName(child) + "#" + GetDlgCtrlID(child) + (IsWindowVisible(child) ? ":visible" : ":hidden"));
+            return true;
+        }, IntPtr.Zero);
+        return string.Join(", ", entries);
+    }
     [DllImport("user32.dll")] public static extern IntPtr GetMenu(IntPtr window);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(
         IntPtr parent, IntPtr after, string className, string title);
@@ -117,7 +150,7 @@ public static class WorkspaceUi {
         throw "Timed out waiting for layout: $condition"
     }
     function Get-ControlText([IntPtr]$control) {
-        $buffer = [Text.StringBuilder]::new(128)
+        $buffer = [Text.StringBuilder]::new(4096)
         $result = [IntPtr]::Zero
         [void][WorkspaceUi]::SendMessageTimeout(
             $control, 0x000D, [IntPtr]$buffer.Capacity, $buffer, 2, 1000, [ref]$result)
@@ -175,7 +208,6 @@ public static class WorkspaceUi {
 
     # Exercise the real home tile, native pickers and batch output (same binaries shipped in the ZIP).
     if (!$Dark) {
-        Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
         $markdownInput = Join-Path $fixture 'markdown inputs'
         $markdownOutput = Join-Path $fixture 'markdown outputs'
         [void][IO.Directory]::CreateDirectory($markdownInput)
@@ -191,24 +223,22 @@ public static class WorkspaceUi {
         $hashes = @($inputFiles | ForEach-Object { (Get-FileHash -LiteralPath $_).Hash })
         [IO.File]::WriteAllText((Join-Path $markdownOutput '工程 report.md'), 'Do not replace this file.')
         function Find-PickerEdit([IntPtr]$popup) {
-            $root = [Windows.Automation.AutomationElement]::FromHandle($popup)
-            $condition = [Windows.Automation.PropertyCondition]::new(
-                [Windows.Automation.AutomationElement]::ControlTypeProperty,
-                [Windows.Automation.ControlType]::Edit)
-            $edits = $root.FindAll([Windows.Automation.TreeScope]::Descendants,$condition)
-            foreach ($edit in $edits) {
-                if ($edit.Current.Name -match '^(File name|Folder):?$' -or $edit.Current.AutomationId -eq '1148') { return $edit }
-            }
-            foreach ($edit in $edits) {
-                if ($edit.Current.AutomationId -eq '1001') { return $edit }
-            }
+            $edit = [WorkspaceUi]::PickerEdit($popup)
+            if ($edit -ne [IntPtr]::Zero) { return $edit }
         }
         function Set-PickerValue([IntPtr]$popup,[string]$value) {
-            $edit = Find-PickerEdit $popup
-            if (!$edit) { throw 'Could not locate the native picker filename field.' }
-            $pattern = $edit.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
-            $pattern.SetValue($value)
-            if ($pattern.Current.Value -ne $value) { throw 'Picker did not accept file selection.' }
+            $edit = [IntPtr]::Zero
+            for ($i=0; $i -lt 100; $i++) {
+                $edit = [WorkspaceUi]::PickerEdit($popup)
+                if ($edit -ne [IntPtr]::Zero) { break }
+                Start-Sleep -Milliseconds 100
+            }
+            if ($edit -eq [IntPtr]::Zero) {
+                Save-WorkspacePreview 'markdown-picker-failed.png' $popup
+                throw "Could not locate picker edit. Children: $([WorkspaceUi]::PickerDiagnostics($popup))"
+            }
+            [void][WorkspaceUi]::SetText($edit,0x000C,[IntPtr]::Zero,$value)
+            if ((Get-ControlText $edit) -ne $value) { throw 'Picker did not accept file selection.' }
         }
         function Wait-Popup([string]$title) {
             for ($i=0; $i -lt 600; $i++) {
