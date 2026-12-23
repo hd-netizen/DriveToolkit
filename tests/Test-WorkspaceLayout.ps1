@@ -75,6 +75,39 @@ LastComparisonBaseline=$baseline
 using System;
 using System.Runtime.InteropServices;
 public static class WorkspaceUi {
+    private delegate bool EnumChildProc(IntPtr window, IntPtr data);
+    [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr window, EnumChildProc cb, IntPtr data);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr window, System.Text.StringBuilder name, int count);
+    [DllImport("user32.dll")] private static extern IntPtr GetParent(IntPtr window);
+    [DllImport("user32.dll")] private static extern int GetDlgCtrlID(IntPtr window);
+    public static string ClassName(IntPtr window) {
+        var name = new System.Text.StringBuilder(128);
+        GetClassName(window,name,name.Capacity); return name.ToString();
+    }
+    public static IntPtr PickerEdit(IntPtr window) {
+        IntPtr match = IntPtr.Zero;
+        var edits = new System.Collections.Generic.List<IntPtr>();
+        EnumChildWindows(window, (child, data) => {
+            if (ClassName(child) != "Edit" || !IsWindowVisible(child) || !IsWindowEnabled(child)) return true;
+            edits.Add(child);
+            for (IntPtr p = child; p != IntPtr.Zero && p != window; p = GetParent(p)) {
+                int id = GetDlgCtrlID(p);
+                if (id == 1148 || id == 1152) { match = child; return false; }
+            }
+            return true;
+        }, IntPtr.Zero);
+        if (match != IntPtr.Zero) return match;
+        foreach (var edit in edits) if (GetDlgCtrlID(edit) == 1001 && ClassName(GetParent(edit)).Contains("Combo")) return edit;
+        return edits.Count == 1 ? edits[0] : IntPtr.Zero;
+    }
+    public static string PickerDiagnostics(IntPtr window) {
+        var entries = new System.Collections.Generic.List<string>();
+        EnumChildWindows(window, (child, data) => {
+            entries.Add(ClassName(child) + "#" + GetDlgCtrlID(child) + (IsWindowVisible(child) ? ":visible" : ":hidden"));
+            return true;
+        }, IntPtr.Zero);
+        return string.Join(", ", entries);
+    }
     [DllImport("user32.dll")] public static extern IntPtr GetMenu(IntPtr window);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(
         IntPtr parent, IntPtr after, string className, string title);
@@ -117,7 +150,7 @@ public static class WorkspaceUi {
         throw "Timed out waiting for layout: $condition"
     }
     function Get-ControlText([IntPtr]$control) {
-        $buffer = [Text.StringBuilder]::new(128)
+        $buffer = [Text.StringBuilder]::new(4096)
         $result = [IntPtr]::Zero
         [void][WorkspaceUi]::SendMessageTimeout(
             $control, 0x000D, [IntPtr]$buffer.Capacity, $buffer, 2, 1000, [ref]$result)
@@ -169,9 +202,114 @@ public static class WorkspaceUi {
     Wait-For { [WorkspaceUi]::IsWindowVisible($driveTile) -and ![WorkspaceUi]::IsWindowVisible($scan) }
     [void][WorkspaceUi]::SetWindowPos($window, [IntPtr]::Zero, 20, 20, 940, 725, 0x0014)
     Save-WorkspacePreview 'module-home.png'
-    foreach ($id in 33500..33503) {
+    foreach ($id in @(33500,33501,33502,33503,33508)) {
         if (![WorkspaceUi]::IsWindowVisible([WorkspaceUi]::GetDlgItem($window,$id))) { throw 'Missing module tile' }
     }
+
+    # Exercise the real home tile, native pickers and batch output (same binaries shipped in the ZIP).
+    if (!$Dark) {
+        $markdownInput = Join-Path $fixture 'markdown inputs'
+        $markdownOutput = Join-Path $fixture 'markdown outputs'
+        [void][IO.Directory]::CreateDirectory($markdownInput)
+        [void][IO.Directory]::CreateDirectory($markdownOutput)
+        $inputFiles = @(
+            (Join-Path $markdownInput '工程 report.txt'),
+            (Join-Path $markdownInput '工程 report.html'),
+            (Join-Path $markdownInput 'empty.txt')
+        )
+        [IO.File]::WriteAllText($inputFiles[0], 'Site record: concrete quantity 42.')
+        [IO.File]::WriteAllText($inputFiles[1], '<h1>工程報告</h1><table><tr><th>Item</th><th>Quantity</th></tr><tr><td>Excavation</td><td>17</td></tr></table>')
+        [IO.File]::WriteAllBytes($inputFiles[2], [byte[]]::new(0))
+        $hashes = @($inputFiles | ForEach-Object { (Get-FileHash -LiteralPath $_).Hash })
+        [IO.File]::WriteAllText((Join-Path $markdownOutput '工程 report.md'), 'Do not replace this file.')
+        function Find-PickerEdit([IntPtr]$popup) {
+            $edit = [WorkspaceUi]::PickerEdit($popup)
+            if ($edit -ne [IntPtr]::Zero) { return $edit }
+        }
+        function Set-PickerValue([IntPtr]$popup,[string]$value) {
+            $edit = [IntPtr]::Zero
+            for ($i=0; $i -lt 100; $i++) {
+                $edit = [WorkspaceUi]::PickerEdit($popup)
+                if ($edit -ne [IntPtr]::Zero) { break }
+                Start-Sleep -Milliseconds 100
+            }
+            if ($edit -eq [IntPtr]::Zero) {
+                Save-WorkspacePreview 'markdown-picker-failed.png' $popup
+                throw "Could not locate picker edit. Children: $([WorkspaceUi]::PickerDiagnostics($popup))"
+            }
+            [void][WorkspaceUi]::SetText($edit,0x000C,[IntPtr]::Zero,$value)
+            if ((Get-ControlText $edit) -ne $value) { throw 'Picker did not accept file selection.' }
+        }
+        function Wait-Popup([string]$title) {
+            for ($i=0; $i -lt 600; $i++) {
+                $process.Refresh()
+                if ($process.HasExited) { throw 'Application exited during Markdown conversion.' }
+                $popup = [WorkspaceUi]::GetLastActivePopup($window)
+                if ($popup -ne $window -and [WorkspaceUi]::IsWindowVisible($popup) -and (Get-ControlText $popup) -eq $title) { return $popup }
+                Start-Sleep -Milliseconds 100
+            }
+            $active = [WorkspaceUi]::GetLastActivePopup($window)
+            Save-WorkspacePreview 'markdown-dialog-failed.png' $active
+            Write-Host "Picker diagnostics: $([WorkspaceUi]::PickerDiagnostics($active))"
+            throw "Markdown dialog did not appear: $title. Active: $(Get-ControlText $active)"
+        }
+        function Accept-Dialog([IntPtr]$popup,[int]$id) {
+            $button = [WorkspaceUi]::GetDlgItem($popup,$id)
+            if ($button -eq [IntPtr]::Zero) { throw "Missing dialog button $id : $(Get-ControlText $popup)" }
+            [void][WorkspaceUi]::PostMessage($popup,0x0111,[IntPtr]$id,$button)
+        }
+        [void][WorkspaceUi]::PostMessage($window,0x0111,[IntPtr]33508,[WorkspaceUi]::GetDlgItem($window,33508))
+        $picker = Wait-Popup 'Select documents to convert to Markdown'
+        Set-PickerValue $picker ('"' + ($inputFiles -join '" "') + '"')
+        Accept-Dialog $picker 1
+        # Folder picker caption can vary; identify it by its editable field.
+        Wait-For {
+            $next = [WorkspaceUi]::GetLastActivePopup($window)
+            $next -ne $window -and $next -ne $picker -and [WorkspaceUi]::IsWindowVisible($next) -and
+                [WorkspaceUi]::GetDlgItem($next,1) -ne [IntPtr]::Zero -and $null -ne (Find-PickerEdit $next)
+        }
+        $folderPicker = [WorkspaceUi]::GetLastActivePopup($window)
+        Set-PickerValue $folderPicker $markdownOutput
+        Accept-Dialog $folderPicker 1
+        # A folder path in the Explorer picker can first navigate into that folder.
+        # If still open, click Select Folder once more to accept the current location.
+        for ($i=0; $i -lt 20; $i++) {
+            Start-Sleep -Milliseconds 250
+            $active = [WorkspaceUi]::GetLastActivePopup($window)
+            if ($active -ne $folderPicker -or ![WorkspaceUi]::IsWindowVisible($folderPicker)) { break }
+            if ($i -eq 7) {
+                Save-WorkspacePreview 'markdown-folder-picker.png' $folderPicker
+                $edit = [WorkspaceUi]::PickerEdit($folderPicker)
+                Write-Host "Folder picker remains open after path navigation. Field: $(Get-ControlText $edit)"
+                # Selecting the current folder is valid when the path was navigated to.
+                Accept-Dialog $folderPicker 1
+            }
+        }
+        $reviewMarkdown = Wait-Popup 'Review Markdown conversion'
+        Save-WorkspacePreview 'markdown-review.png' $reviewMarkdown
+        if ((Get-ControlText ([WorkspaceUi]::GetDlgItem($reviewMarkdown,1070))) -notmatch 'Convert 3 selected files') { throw 'Markdown review does not list three selected files.' }
+        # CMessageBoxDlg uses fixed control slots rather than IDYES/IDOK.
+        Accept-Dialog $reviewMarkdown 1065
+        $resultMarkdown = Wait-Popup 'Markdown conversion results'
+        Save-WorkspacePreview 'markdown-results.png' $resultMarkdown
+        $batches = @(Get-ChildItem -LiteralPath $markdownOutput -Directory -Filter 'Markdown_*')
+        if ($batches.Count -ne 1) { throw 'Expected exactly one Markdown batch output directory.' }
+        $outputs = @(Get-ChildItem -LiteralPath $batches[0].FullName -File)
+        $names = @($outputs.Name | Sort-Object)
+        if (Compare-Object $names @('工程 report (2).md','工程 report.md')) { throw "Unexpected Markdown names: $names" }
+        $body = ($outputs | ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw -Encoding utf8 }) -join [Environment]::NewLine
+        if ($body -notmatch 'Site record: concrete quantity 42' -or $body -notmatch '工程報告' -or
+            $body -notmatch 'Excavation' -or $body -notmatch '17') { throw 'Markdown output lost expected text or table values.' }
+        if (Compare-Object $hashes @($inputFiles | ForEach-Object { (Get-FileHash -LiteralPath $_).Hash })) { throw 'Markdown conversion modified a source document.' }
+        if ((Get-Content -LiteralPath (Join-Path $markdownOutput '工程 report.md') -Raw) -ne 'Do not replace this file.') { throw 'Existing output was modified.' }
+        if ((Get-ControlText ([WorkspaceUi]::GetDlgItem($resultMarkdown,1070))) -notmatch 'Converted 2 of 3 documents') { throw 'Markdown results did not report two successful conversions and one failure.' }
+        Accept-Dialog $resultMarkdown 1066
+        $openFolder = Wait-Popup 'Convert to Markdown'
+        Accept-Dialog $openFolder 7
+        Wait-For { [WorkspaceUi]::IsWindowEnabled($window) -and [WorkspaceUi]::IsWindowVisible($driveTile) }
+        Write-Host 'Markdown UI batch passed: two local documents, empty-file rejection, duplicate names, Unicode, table values, unchanged originals and existing output.'
+    }
+
     [void][WorkspaceUi]::PostMessage($window,0x0111,[IntPtr]33501,[IntPtr]::Zero)
     Wait-For { (Get-ControlText $scan) -eq 'Choose PDF…' -and [WorkspaceUi]::IsWindowVisible([WorkspaceUi]::GetDlgItem($window,33523)) }
     if (![WorkspaceUi]::IsWindowVisible([WorkspaceUi]::GetDlgItem($window,33518)) -or

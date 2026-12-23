@@ -135,6 +135,23 @@ jobs:
           Copy-Item tests/Compress-Images.py package/tools/pdf-images
           Copy-Item setup/licenses/AGPL-3.0.txt package/tools/pdf-images
           @("PyMuPDF 1.26.7 / MuPDF, GNU AGPL v3.", "Corresponding source: https://github.com/pymupdf/PyMuPDF/tree/1.26.7", "MuPDF: https://github.com/ArtifexSoftware/mupdf/tree/1.26.12", "Worker source: Compress-Images.py", "Build: Python 3.12, PyInstaller 6.16.0 (https://github.com/pyinstaller/pyinstaller/tree/v6.16.0)") | Set-Content package/tools/pdf-images/SOURCE.txt
+      - name: Bundle and test local MarkItDown conversion
+        shell: pwsh
+        run: |
+          python -m venv intermediate/markdown-venv
+          $py = (Resolve-Path intermediate/markdown-venv/Scripts/python.exe).Path
+          & $py -m pip install --disable-pip-version-check 'markitdown[pdf,docx,pptx,xlsx,xls,outlook]==0.1.10' 'pyinstaller==6.16.0'
+          if ($LASTEXITCODE -ne 0) { throw 'MarkItDown dependencies failed to install' }
+          & $py tests/Test-Markdown.py
+          if ($LASTEXITCODE -ne 0) { throw 'MarkItDown source tests failed' }
+          & $py -m PyInstaller --noconfirm --clean --onedir --name markitdown --distpath package/tools --workpath intermediate/markdown-build --specpath intermediate --collect-all markitdown --collect-all magika --collect-all onnxruntime --collect-all pypdfium2 --collect-all pypdfium2_raw --collect-data pdfminer --recursive-copy-metadata markitdown tests/Convert-Markdown.py
+          if ($LASTEXITCODE -ne 0) { throw 'MarkItDown portable packaging failed' }
+          & $py tests/Test-Markdown.py (Resolve-Path package/tools/markitdown/markitdown.exe).Path
+          if ($LASTEXITCODE -ne 0) { throw 'Frozen MarkItDown conversion tests failed' }
+          Copy-Item tests/Convert-Markdown.py package/tools/markitdown/
+          & $py tests/Markdown-Notices.py package/tools/markitdown
+          if ($LASTEXITCODE -ne 0) { throw 'MarkItDown license collection failed' }
+          & $py -m pip freeze | Set-Content package/tools/markitdown/DEPENDENCIES.txt
       - name: Exercise local PDF and Downloads utilities
         shell: pwsh
         run: |
@@ -214,6 +231,7 @@ jobs:
           Compress-Archive -Path portable-release/* -DestinationPath $name
           $archive = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $name).Path)
           try {
+            if (!$archive.GetEntry('tools/markitdown/markitdown.exe')) { throw 'Release ZIP is missing the Markdown engine' }
             if (!$archive.GetEntry('file_formats/Saved_Scan_Template.tsv')) { throw 'Release ZIP is missing the saved scan template' }
             if (!$archive.GetEntry('file_formats/Filing_List_Template.tsv')) { throw 'Release ZIP is missing the filing-list template' }
           } finally { $archive.Dispose() }

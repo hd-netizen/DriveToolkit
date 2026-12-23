@@ -232,7 +232,7 @@ public:
 
     CWdsSplitterWnd m_subSplitter{ COptions::SubSplitterPos.Ptr() }; // Nested splitter holding two of the panes
     std::array<CWorkspaceButton, 7> m_navigation;
-    std::array<CWorkspaceButton, 4> m_moduleTiles;
+    std::array<CWorkspaceButton, 5> m_moduleTiles;
     CWorkspaceButton m_homeButton;
     std::array<HWND, 8> m_pdfSettings{};
     std::filesystem::path m_pdfSource, m_pdfOutput;
@@ -349,6 +349,7 @@ public:
     void PollWorkspace();
     void CompressLocalPdf();
     void PackLocalDownloads();
+    void ConvertLocalMarkdown();
     void OnWorkspacePaint();
     HBRUSH OnWorkspaceColor(CDC* dc, WindowRef window, UINT type);
 
@@ -493,7 +494,7 @@ inline std::span<const RouteEntry> CMainFrame::Routes()
     {
         Route::Control<&OnWorkspaceCommand>(BN_CLICKED, 33000, 33024),
         Route::Command<&OnWorkspaceCommand>(33001, 33009),
-        Route::Control<&OnWorkspaceCommand>(BN_CLICKED, 33500, 33507),
+        Route::Control<&OnWorkspaceCommand>(BN_CLICKED, 33500, 33508),
         Route::Control<&OnPageSelected>(LBN_SELCHANGE, 33520, 33520),
         Route::Control<&OnPdfTargetChanged>(EN_CHANGE,33518,33518),
         Route::Control<&OnPdfTargetChanged>(EN_CHANGE,33522,33522),
