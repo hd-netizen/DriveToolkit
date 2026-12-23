@@ -11,7 +11,14 @@ for dist in distributions():
     name = dist.metadata["Name"]
     folder = target / name
     folder.mkdir(exist_ok=True)
-    (folder / "METADATA.txt").write_text(str(dist.metadata), encoding="utf-8")
+    # Preserve the original distribution metadata, including multiline descriptions.
+    # Serializing dist.metadata as an email message rejects valid legacy headers.
+    raw_metadata = dist.read_text("METADATA")
+    if raw_metadata is None:
+        raw_metadata = dist.read_text("PKG-INFO")
+    if raw_metadata is None:
+        raise RuntimeError(f"Missing distribution metadata for {name}")
+    (folder / "METADATA.txt").write_text(raw_metadata, encoding="utf-8")
     for entry in dist.files or []:
         if any(word in entry.name.lower() for word in ("license", "licence", "copying", "notice", "copyright")):
             source = dist.locate_file(entry)
