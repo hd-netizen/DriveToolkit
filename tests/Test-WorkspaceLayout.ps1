@@ -202,7 +202,7 @@ public static class WorkspaceUi {
     Wait-For { [WorkspaceUi]::IsWindowVisible($driveTile) -and ![WorkspaceUi]::IsWindowVisible($scan) }
     [void][WorkspaceUi]::SetWindowPos($window, [IntPtr]::Zero, 20, 20, 940, 725, 0x0014)
     Save-WorkspacePreview 'module-home.png'
-    foreach ($id in @(33500,33501,33502,33503,33508)) {
+    foreach ($id in @(33500,33501,33502,33503,33508,33509)) {
         if (![WorkspaceUi]::IsWindowVisible([WorkspaceUi]::GetDlgItem($window,$id))) { throw 'Missing module tile' }
     }
 

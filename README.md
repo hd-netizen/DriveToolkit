@@ -46,6 +46,12 @@ Both files use **UTF-8 tab-separated text (.tsv)**. Keep the header and end mark
 
 **Privacy** — Scans and lists can contain full paths and filenames. Review them before sharing.
 
+## Flat Explorer
+
+Open **Flat Explorer** from Home to browse a live folder without scanning. Use Browse or paste a path and press Enter. Normal folders lists immediate children. Flatten levels brings files up by the specified number of levels and leaves deeper folders available to open. All files recursively lists files only. Small folders replaces immediate nonempty leaf folders containing up to the chosen number of files with their contents. Press Enter after typing a limit.
+
+Search filters names and original folders. Click column headings to sort. Double-click to open, use Show in Explorer to locate the original, or select multiple rows and use Ctrl+C to copy full paths. Alt+Left, Alt+Right, Alt+Up and F5 navigate and refresh. Linked entries are skipped. Flattening only changes the view. No files are moved or renamed.
+
 ## Other tools
 
 - **Convert to Markdown** uses Microsoft MarkItDown 0.1.10 locally. Select one or more PDF, DOCX, PPTX, XLSX/XLS, CSV, HTML, JSON, XML, TXT, EPUB or Outlook MSG files; choose a destination folder and review the selection. A new timestamped folder receives individual UTF-8 `.md` files, with numbered names for collisions. Originals and existing outputs are not replaced. Conversion supports document text, tables and headings where extractable, not page-perfect layout. Image-only PDFs may need OCR. Cloud services, URL conversion, plugins and transcription are disabled. The portable package includes the engine; no Python installation is required. The worker limits inputs to 250 MiB, output to 32 MiB and each conversion to five minutes.

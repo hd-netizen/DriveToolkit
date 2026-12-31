@@ -357,6 +357,15 @@ void CWorkspaceButton::DrawItem(LPDRAWITEMSTRUCT item)
         if (moduleIcon == 0) { RoundRect(dc,l,t+side/5,r,bot-side/5,6,6); MoveToEx(dc,l+side/8,cy+side/8,nullptr); LineTo(dc,r-side/8,cy+side/8); Ellipse(dc,r-side/4,cy-side/8,r-side/8,cy); }
         else if (moduleIcon == 1) { Rectangle(dc,l+side/8,t,r-side/8,bot); for (int i=1;i<4;++i) { MoveToEx(dc,l+side/4,t+i*side/5,nullptr); LineTo(dc,r-side/4,t+i*side/5); } }
         else if (moduleIcon == 2) { POINT folder[]{{l,t+side/4},{cx,t+side/4},{cx+side/8,t+side/3},{r,t+side/3},{r,bot},{l,bot},{l,t+side/4}}; Polyline(dc,folder,7); MoveToEx(dc,cx,cy,nullptr); LineTo(dc,cx,bot-side/8); MoveToEx(dc,cx-side/8,bot-side/4,nullptr); LineTo(dc,cx,bot-side/8); LineTo(dc,cx+side/8,bot-side/4); }
+        else if (moduleIcon == 5)
+        {
+            for (int y : {t+side/5,cy,bot-side/5})
+            {
+                Rectangle(dc,l,y-side/12,l+side/6,y+side/12);
+                MoveToEx(dc,l+side/3,y,nullptr);
+                LineTo(dc,r,y);
+            }
+        }
         else if (moduleIcon == 4) { Rectangle(dc,l,t,r,bot); MoveToEx(dc,l+side/6,cy+side/6,nullptr); LineTo(dc,l+side/6,cy-side/6); LineTo(dc,l+side/3,cy); LineTo(dc,cx,cy-side/6); LineTo(dc,cx,cy+side/6); MoveToEx(dc,r-side/4,cy-side/6,nullptr); LineTo(dc,r-side/4,cy+side/6); MoveToEx(dc,r-side/3,cy+side/12,nullptr); LineTo(dc,r-side/4,cy+side/6); LineTo(dc,r-side/6,cy+side/12); }
         else { Ellipse(dc,l,t,r,bot); MoveToEx(dc,cx,t+side/4,nullptr); LineTo(dc,cx,bot-side/4); MoveToEx(dc,l+side/4,cy,nullptr); LineTo(dc,r-side/4,cy); }
         const CFont font(-ScaleForDpi(18), FW_SEMIBOLD, wds::strFontSegoeUI); const GdiObjectSelection tf(dc,&font);
@@ -412,11 +421,11 @@ bool CMainFrame::CreateWorkspace()
         if (!button.Create(Workspaces[i].title, style, CRect(), this, NavFirst + Workspaces[i].id))
             return false;
     }
-    constexpr std::array<const wchar_t*,5> modules{L"Drive Analysis",L"Compress PDF",L"Pack Downloads",L"Merge & extract PDFs",L"Convert to Markdown"};
+    constexpr std::array<const wchar_t*,6> modules{L"Drive Analysis",L"Compress PDF",L"Pack Downloads",L"Merge & extract PDFs",L"Convert to Markdown",L"Flat Explorer"};
     for (size_t i=0;i<modules.size();++i)
     {
         m_moduleTiles[i].moduleIcon=static_cast<int>(i);
-        if (!m_moduleTiles[i].Create(modules[i],style,CRect(),this,i==4?33508:33500+static_cast<UINT>(i))) return false;
+        if (!m_moduleTiles[i].Create(modules[i],style,CRect(),this,(i>=4?33504u:33500u)+static_cast<UINT>(i))) return false;
         SetWindowSubclass(m_moduleTiles[i].Handle(),TileFeedback,1,0);
     }
     if (!m_homeButton.Create(L"← Home",style,CRect(),this,33504) ||
@@ -2794,6 +2803,17 @@ void CMainFrame::ConvertLocalMarkdown()
 void CMainFrame::OnWorkspaceCommand(UINT id)
 {
     const auto* model = CWinDirStatModel::Get();
+    if (id == 33509)
+    {
+        const auto app=DriveToolkit::Utilities::ExecutablePath().parent_path()/L"tools"/L"flat-explorer"/L"flat-explorer.exe";
+        STARTUPINFOW startup{sizeof(STARTUPINFOW)};
+        PROCESS_INFORMATION child{};
+        if (!app.is_absolute() || !CreateProcessW(app.c_str(),nullptr,nullptr,nullptr,FALSE,0,nullptr,
+            app.parent_path().c_str(),&startup,&child))
+            ShowMessageBox(Handle(),L"Cannot start Flat Explorer. Extract the full portable ZIP.",L"Flat Explorer",MB_OK|MB_ICONWARNING);
+        else { CloseHandle(child.hThread); CloseHandle(child.hProcess); }
+        return;
+    }
     if (id == 33508) { ConvertLocalMarkdown(); return; }
     if (id >= 33500 && id <= 33504)
     {

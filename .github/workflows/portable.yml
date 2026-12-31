@@ -135,6 +135,26 @@ jobs:
           Copy-Item tests/Compress-Images.py package/tools/pdf-images
           Copy-Item setup/licenses/AGPL-3.0.txt package/tools/pdf-images
           @("PyMuPDF 1.26.7 / MuPDF, GNU AGPL v3.", "Corresponding source: https://github.com/pymupdf/PyMuPDF/tree/1.26.7", "MuPDF: https://github.com/ArtifexSoftware/mupdf/tree/1.26.12", "Worker source: Compress-Images.py", "Build: Python 3.12, PyInstaller 6.16.0 (https://github.com/pyinstaller/pyinstaller/tree/v6.16.0)") | Set-Content package/tools/pdf-images/SOURCE.txt
+      - name: Test and package Flat Explorer
+        shell: pwsh
+        run: |
+          python tests/Test-FlatExplorer.py
+          if ($LASTEXITCODE -ne 0) { throw 'Flat Explorer tests failed' }
+          python -m PyInstaller --noconfirm --clean --onedir --windowed --name flat-explorer --distpath package/tools --workpath intermediate/flat-explorer --specpath intermediate tests/flat_explorer.py
+          if ($LASTEXITCODE -ne 0) { throw 'Flat Explorer packaging failed' }
+          Copy-Item tests/flat_explorer.py package/tools/flat-explorer/
+          $app = Start-Process ./package/tools/flat-explorer/flat-explorer.exe -PassThru
+          try {
+            for ($i=0; $i -lt 100; $i++) {
+              $app.Refresh()
+              if ($app.HasExited) { throw 'Flat Explorer exited during startup' }
+              if ($app.MainWindowTitle -like 'Flat Explorer*') { break }
+              Start-Sleep -Milliseconds 200
+            }
+            if ($app.MainWindowTitle -notlike 'Flat Explorer*') { throw 'Flat Explorer window missing' }
+          } finally {
+            if (!$app.HasExited) { $app.Kill() }
+          }
       - name: Bundle and test local MarkItDown conversion
         shell: pwsh
         run: |
@@ -231,6 +251,7 @@ jobs:
           Compress-Archive -Path portable-release/* -DestinationPath $name
           $archive = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $name).Path)
           try {
+            if (!$archive.GetEntry('tools/flat-explorer/flat-explorer.exe')) { throw 'Missing Flat Explorer' }
             if (!$archive.GetEntry('tools/markitdown/markitdown.exe')) { throw 'Release ZIP is missing the Markdown engine' }
             if (!$archive.GetEntry('file_formats/Saved_Scan_Template.tsv')) { throw 'Release ZIP is missing the saved scan template' }
             if (!$archive.GetEntry('file_formats/Filing_List_Template.tsv')) { throw 'Release ZIP is missing the filing-list template' }
